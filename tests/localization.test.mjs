@@ -1,3 +1,4 @@
+import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,9 +27,9 @@ test('startup position is captured before paint and is not tied to live flex cen
 test('language dialog contains only the title and language choices',()=>{
  const source=fs.readFileSync('components/HomePage.tsx','utf8');
  const dialog=source.slice(source.indexOf('{settingsOpen &&'),source.indexOf('{/* --- 聯絡方式'));
- assert.match(dialog,/aria-label=\{SETTINGS_TITLE\[settingsPage\]\}/);
- assert.match(dialog,/setSettingsPage\('language'\)/);
- assert.doesNotMatch(dialog,/<h3|<p /);
+ // v134 起設定改成個人頁分組（常見問題、應用程式詳情有段落文字），標題也經過翻譯
+ assert.match(dialog,/aria-label=\{t\(SETTINGS_TITLE\[settingsPage\]\)\}/);
+ assert.match(dialog,/settingsPage === 'language'[\s\S]*LOCALES\.map/);
  const locale=fs.readFileSync('utils/locale.ts','utf8');
  assert.doesNotMatch(locale,/locale === getLocale\(\).*return/);
  assert.match(locale,/location.reload\(\)/);
@@ -40,7 +41,9 @@ test('font samples start before opening picker and export awaits font CSS',()=>{
  const panel=fs.readFileSync('components/GridLayoutTool.tsx','utf8');
  const card=panel.slice(panel.indexOf('const FontCard:'),panel.indexOf('/* ── 新增符號'));
  assert.doesNotMatch(card,/IntersectionObserver/);
- assert.match(panel,/warmTextFonts\(layer.text/);
+ assert.match(panel,/for \(const c of FONT_CATEGORIES\) void prepareSprite\(c.id\)/);
+ /* 要連這段字本身一起等：中文字體拆成很多小份，不給字只等得到英數那一份 */
+ assert.match(panel,/await waitForFont\(family, f.bold \? 700 : 400, !!f.italic, f.text \|\| ''\)/);
 });
 test('all locales cover every key and preserve all interpolation placeholders',()=>{
  assert.ok(Object.keys(catalog).length>500);
@@ -59,11 +62,15 @@ test('compiler translates UI literals, not object IDs or dynamic project text',(
  assert.match(result.code,/id="crop"/);
  assert.equal(plugin.transform('const text="儲存";',path.resolve('utils/symbolGeometry.ts')),undefined);
 });
-test('font category sizes are multiples of three',()=>{
- const source=fs.readFileSync('utils/fonts.ts','utf8');
- for(const [cat,count] of [['zh',12],['en',54],['ja',42],['ko',30]]){
-  const block=source.match(new RegExp('const '+cat+'[\\s\\S]*?= \\[([\\s\\S]*?)\\n\\];'))[1];
-  assert.equal((block.match(/\['/g)||[]).length,count); assert.equal(count%3,0);
+test('font categories contain complete rows of three with unique names', async()=>{
+ const {FONTS, FONT_CATEGORIES}=await loadUtility('fonts');
+ const minimum={zh:12,en:54,ja:42,ko:30};
+ assert.deepEqual(FONT_CATEGORIES.map(c=>c.id).sort(),Object.keys(minimum).sort());
+ for(const [cat,min] of Object.entries(minimum)){
+  const names=FONTS.filter(f=>f.category===cat).map(f=>f.name);
+  assert.ok(names.length>=min,cat);
+  assert.equal(new Set(names).size,names.length,cat);
+  assert.equal(names.length%3,0,cat);
  }
 });
 test('photo antialias inset is not clamped by global img max-width',()=>{
@@ -76,27 +83,26 @@ test('photo antialias inset is not clamped by global img max-width',()=>{
 test('camera editor escapes camera safe-area and transform container',()=>{
  const source=fs.readFileSync('components/CameraInterface.tsx','utf8');
  assert.match(source,/editingPhoto && createPortal\(/);
- assert.match(source,/<div className="fixed inset-0 z-\[300\] bg-black" data-camera-editor>/);
+ assert.match(source,/<div className=\{\x60fixed inset-0 z-\[300\] bg-black [^\n]*data-camera-editor>/);
  assert.match(source,/<\/div>, document.body/);
 });
-test('startup logo is available with the document, without changing minimum animation duration',()=>{
+test('startup logo is available with the document, and the cover waits for the tools (max 3s)',()=>{
  const html=fs.readFileSync('index.html','utf8');
- const data=html.match(/src="data:image\/png;base64,([^"]+)"/)[1];
- const png=Buffer.from(data,'base64');
- assert.equal(png.subarray(1,4).toString(),'PNG');
- assert.ok(png.length>10000);
- assert.match(html,/BOOT_MIN_MS = 3000/);
+ const svg=html.match(/<div class="boot-logo">(<svg[^]*?<\/svg>)/)?.[1];
+ assert.ok(svg,'first paint must contain the logo');
+ assert.match(svg,/viewBox="0 0 737 342"/);
+ assert.match(svg,/<path [^>]*d="M[^"]{100,}"/);
+ assert.doesNotMatch(svg,/href=|<image|NaN|Infinity/);
+ assert.match(html,/TOOLS_MAX_MS = 3000/);
+ assert.match(html,/if \(!window\.__abaiToolsReady && Date\.now\(\) - bootT0 < TOOLS_MAX_MS\)/);
+ assert.match(fs.readFileSync('App.tsx','utf8'),/__abaiToolsReady = true/);
  assert.match(html,/<style>html,body\{background:#000;margin:0\}/);
 });
-test('all new grid paths remain finite at square, stretched and small dimensions',()=>{
- const source=fs.readFileSync('components/GridLayoutTool.tsx','utf8');
- const start=source.indexOf('export const shapePathD =');
- const end=source.indexOf('\n};',start)+3;
- const js=ts.transpileModule(source.slice(start,end),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const sandbox={exports:{},r3:n=>Math.round(n*1000)/1000,isFrameShape:()=>false,STITCH_LINE_KINDS:new Set(),stitchLineD:()=>'',blurShapeBaseD:()=>''};vm.runInNewContext(js,sandbox);
+test('all new grid paths remain finite at square, stretched and small dimensions',async()=>{
+ const {shapePathD}=await loadUtility('shapePaths');
  const kinds=['grid-dots-staggered','grid-dots-fade-diagonal','grid-diag-cross','grid-plus','grid-orbits','grid-chevron'];
  for(const kind of kinds) for(const [w,h] of [[160,160],[320,160],[160,320],[24,24]]){
-  const d=sandbox.exports.shapePathD(kind,w,h);assert.ok(d.length>20,kind);assert.doesNotMatch(d,/NaN|Infinity/,kind);
+  const d=shapePathD(kind,w,h);assert.ok(d.length>20,kind);assert.doesNotMatch(d,/NaN|Infinity/,kind);
  }
- assert.notEqual(sandbox.exports.shapePathD('grid-dots',160,160),sandbox.exports.shapePathD('grid-dots-staggered',160,160));
+ assert.notEqual(shapePathD('grid-dots',160,160),shapePathD('grid-dots-staggered',160,160));
 });

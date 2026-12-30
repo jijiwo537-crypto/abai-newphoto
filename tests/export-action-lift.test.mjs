@@ -14,7 +14,7 @@ test('all six export screens share one lift, including both collage video result
  assert.match(source,/loadedmetadata/);assert.match(source,/ResizeObserver/);
 });
 test('success results cannot be covered by initial loading overlays or late video progress',()=>{
- assert.match(read('components/ImageEditor.tsx'),/saveState === 'idle' && \(isEditorLoading \|\| !previewLayoutReady\)/);
+ assert.match(read('components/ImageEditor.tsx'),/saveState === 'idle' && !firstReady && !heroCovering && \(isEditorLoading \|\| !previewLayoutReady \|\| !rawFirstDone \|\| !draftPainted\)/);
  assert.match(read('components/ImageEditor.tsx'),/saveBusyRef\.current \|\| saveState !== 'idle'/);
  assert.match(read('components/BeautyStudio.tsx'),/saveState === 'idle' && isLoading/);
  assert.match(read('components/CollageTool.tsx'),/saveState !== 'success' && videoProg !== null/);

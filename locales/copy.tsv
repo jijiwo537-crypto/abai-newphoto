@@ -168,6 +168,8 @@ App 語言	App language	アプリの言語	앱 언어	App 語言
 圖片調整	Image settings	画像調整	이미지 조정	圖片調整
 編輯文字	Edit text	文字編集	텍스트 편집	編輯文字
 編輯符號	Edit symbols	記号編集	기호 편집	編輯符號
+輸入	Type	入力	입력	輸入
+移動	Move	移動	이동	移動
 輸入文字	Enter text	文字を入力	텍스트 입력	輸入文字
 輸入文字...	Enter text…	文字を入力…	텍스트 입력…	輸入文字…
 字體	Font	フォント	글꼴	字體
@@ -304,6 +306,18 @@ AE/AF 鎖定	AE/AF lock	AE/AFロック	AE/AF 잠금	AE/AF 鎖定
 這顆鏡頭沒有閃光燈	Flash is unavailable for this lens	このレンズではフラッシュを使えません	이 렌즈는 플래시를 지원하지 않습니다	這顆鏡頭沒有閃光燈
 相機影像尚未就緒，請再拍一次	Camera not ready. Please try again.	カメラの準備ができていません。もう一度撮影してください。	카메라가 준비되지 않았습니다. 다시 촬영해 주세요.	相機影像尚未就緒，請再拍一次
 未能儲存照片，請再拍一次	Could not save the photo. Please try again.	写真を保存できませんでした。もう一度撮影してください。	사진을 저장하지 못했습니다. 다시 촬영해 주세요.	未能儲存照片，請再拍一次
+相機準備中，請稍等一下再拍	The camera is getting ready. Try again in a moment.	カメラを準備しています。少し待ってから撮影してください。	카메라를 준비하고 있습니다. 잠시 후 촬영해 주세요.	相機準備中，請稍後再拍
+未能拍攝，請再拍一次	Could not take the photo. Please try again.	撮影できませんでした。もう一度撮影してください。	촬영하지 못했습니다. 다시 촬영해 주세요.	沒有拍成功，請再拍一次
+照片處理中，請稍等一下再拍	Still processing your photos. Try again in a moment.	写真を処理しています。少し待ってから撮影してください。	사진을 처리하고 있습니다. 잠시 후 촬영해 주세요.	照片處理中，請稍後再拍
+手機空間不足，照片先留著，有空間會接著處理	Not enough storage. Your photos are kept and will be processed once there is space.	空き容量が不足しています。写真は保管してあり、空きができたら処理を続けます。	저장 공간이 부족합니다. 사진은 보관되어 있으며 공간이 생기면 이어서 처리합니다.	空間不足，照片已保管，有空間後繼續處理
+這張沒有套到濾鏡，原本的照片已經存好	The filter was not applied to this photo. The original has been saved.	この写真にはフィルターを適用できませんでした。元の写真は保存済みです。	이 사진에는 필터가 적용되지 않았습니다. 원본은 저장되었습니다.	這張照片沒有套上濾鏡，原始照片已儲存
+沒有存進手機相簿，照片在相機的相簿裡	Not saved to Photos. The picture is in the camera album.	写真アプリに保存できませんでした。写真はカメラのアルバムにあります。	사진 앱에 저장하지 못했습니다. 사진은 카메라 앨범에 있습니다.	沒有存到「照片」，照片在相機的相簿裡
+沒有存進手機相簿。請到設定允許 ABAI 加入照片	Not saved to Photos. Allow ABAI to add photos in Settings.	写真アプリに保存できませんでした。「設定」でABAIの写真追加を許可してください。	사진 앱에 저장하지 못했습니다. 설정에서 ABAI의 사진 추가를 허용해 주세요.	沒有存到「照片」，請在設定允許 ABAI 加入照片
+未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。	Camera access is off. Allow ABAI to use the camera in iPhone Settings.	カメラへのアクセスがオフです。iPhoneの「設定」でABAIのカメラを許可してください。	카메라 권한이 꺼져 있습니다. iPhone 설정에서 ABAI의 카메라 사용을 허용해 주세요.	相機權限未開啟，請在 iPhone 設定允許 ABAI 使用相機
+其他 App 正在使用相機	Another app is using the camera	ほかのアプリがカメラを使用中です	다른 앱이 카메라를 사용 중입니다	其他 App 正在使用相機
+手機太燙，相機先休息一下，涼下來會自動恢復	iPhone is too hot. The camera is paused and will resume when it cools down.	iPhoneが熱くなっています。カメラを一時停止し、冷めたら自動で再開します。	iPhone이 너무 뜨겁습니다. 카메라를 잠시 멈추고, 식으면 자동으로 다시 시작합니다.	iPhone 過熱，相機暫停，降溫後自動恢復
+相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。	The camera is unavailable. Stop mirroring or close other apps that use the camera, then try again.	カメラを使用できません。ミラーリングを終了するか、カメラを使うほかのアプリを閉じてから、もう一度お試しください。	카메라를 사용할 수 없습니다. 미러링을 끝내거나 카메라를 사용하는 다른 앱을 닫은 뒤 다시 시도해 주세요.	相機無法使用，請結束鏡像或關閉其他使用相機的 App 再試
+原生相機未能啟動，正在嘗試一般相機	The main camera did not start. Trying the basic camera.	標準のカメラを起動できませんでした。簡易カメラを試しています。	기본 카메라를 시작하지 못했습니다. 간이 카메라를 시도하고 있습니다.	主要相機沒有啟動，正在嘗試簡易相機
 尚未拍攝或導入任何照片	No photos yet	写真がありません	아직 사진이 없습니다	尚未拍攝或導入任何照片
 相簿 (	Photos (	写真（	사진 (	相簿 (
 照片資訊	Photo info	写真情報	사진 정보	照片資訊
@@ -1032,3 +1046,94 @@ RAW 解析逾時	RAW processing timed out	RAWの処理がタイムアウトし�
 只能導入 10 秒以內的影片，超過 10 秒的影片已略過。	Only videos up to 10 seconds can be imported. Videos longer than 10 seconds were skipped.	読み込めるのは10秒以内の動画のみです。10秒を超える動画はスキップしました。	10초 이내의 동영상만 가져올 수 있습니다. 10초가 넘는 동영상은 건너뛰었습니다.	只能匯入 10 秒內影片，超過的已略過
 有 {0} 張照片沒能接回，其他的都已經回來了	{0} photos couldn't be restored; everything else is back	{0}枚の写真を復元できませんでした。その他はすべて戻りました	사진 {0}장을 복원하지 못했습니다. 나머지는 모두 복원되었습니다	有 {0} 張照片沒能接回，其他都回來了
 選 1～9 張照片	Select 1–9 photos	写真を1〜9枚選択	사진 1~9장 선택	選 1～9 張照片
+儲存空間不足，請清出空間後重試。	Free up storage and try again.	空き容量を確保してから再試行してください。	저장 공간을 확보한 후 다시 시도하세요.	儲存空間不足，請清出空間後重試。
+請在設定中允許 ABAI 取用這張照片，再重新選取。	Allow ABAI to access this photo in Settings, then select it again.	設定でこの写真へのアクセスを許可してから、もう一度選んでください。	설정에서 ABAI에 이 사진 접근을 허용한 후 다시 선택하세요.	請在設定中允許 ABAI 取用這張照片，再重新選取。
+尚未儲存，請留在編輯頁，確認空間後再試。	Not saved. Stay in the editor, check storage and retry.	未保存です。編集画面を閉じずに空き容量を確認し、再試行してください。	저장되지 않았습니다. 편집 화면에서 저장 공간을 확인하고 다시 시도하세요.	尚未儲存，請留在編輯頁，確認空間後再試。
+請檢查網路，在照片中下載原圖後再選一次。	Check your connection and download the original in Photos, then select it again.	接続を確認し、写真アプリでオリジナルをダウンロードしてから選び直してください。	네트워크를 확인하고 사진 앱에서 원본을 다운로드한 후 다시 선택하세요.	請檢查網路，在照片中下載原圖後再選一次。
+無法讀取照片，請在照片中確認原圖可開啟後重試。	Check that the original opens in Photos, then retry.	写真アプリで元の写真が開くことを確認して再試行してください。	사진 앱에서 원본을 열 수 있는지 확인하고 다시 시도하세요.	無法讀取照片，請在照片中確認原圖可開啟後重試。
+收合	Collapse	閉じる	접기	收合
+相簿	Album	アルバム	앨범	相簿
+更換頭像	Change profile photo	プロフィール写真を変更	프로필 사진 변경	更換頭像
+免費終身使用，不自動扣款。	Free for life. No automatic charges.	永久に無料で利用できます。自動請求はありません。	평생 무료로 이용할 수 있으며 자동 결제되지 않습니다.	免費終身使用，不自動扣款。
+細調曝光、白平衡與明暗	Fine-tune exposure, white balance and tones	露出・ホワイトバランス・明暗を微調整	노출·화이트 밸런스·명암 미세 조정	細調曝光、白平衡與明暗
+重置解鎖	Reset	登録をリセット	등록 재설정	重設會員登記
+終身會員	Lifetime membership	永久会員	평생 멤버십	終身會員
+免費解鎖終身會員	Unlock free lifetime access	永久会員を無料で有効にする	평생 멤버십 무료 등록	免費啟用終身會員
+已解鎖終身會員	Lifetime membership active	永久会員に登録済み	평생 멤버십 등록 완료	已登記為終身會員
+暫時無法儲存，請再試一次。	Could not save. Please try again.	保存できませんでした。もう一度お試しください。	저장할 수 없습니다. 다시 시도해 주세요.	未能儲存，請重試。
+NT$0	Free	無料	무료	免費
+新增貼圖	Add sticker	ステッカー追加	스티커 추가	新增貼圖
+保存當前預設	Save current preset	現在の設定を保存	현재 설정 저장	儲存目前設定
+新增濾鏡	Add filter	フィルターを追加	필터 추가	新增濾鏡
+自訂{0}	Custom {0}	カスタム{0}	사용자 지정 {0}	自訂{0}
+個人資料	Profile	プロフィール	프로필	個人資料
+方案	Plan	プラン	요금제	方案
+目前方案	Current plan	現在のプラン	현재 요금제	目前方案
+方案詳情	Plan details	プランの詳細	요금제 상세	方案詳情
+免費	Free	無料	무료	免費
+關於	About	このアプリについて	정보	關於此 App
+常見問題	FAQ	よくある質問	자주 묻는 질문	常見問題
+法律	Legal	法的情報	법률	法律資訊
+應用程式詳情	App details	アプリの詳細	앱 정보	應用程式詳情
+版本	Version	バージョン	버전	版本
+組建版本	Build number	ビルド番号	빌드 번호	組建編號
+不登入也能修圖嗎？	Can I edit without signing in?	ログインせずに写真を編集できますか？	로그인하지 않고 사진을 편집할 수 있나요?	不登入也能修圖嗎？
+可以。你不需要登入就能使用編輯工具。	Yes. You can use the editing tools without signing in.	はい。編集ツールはログインなしで使えます。	네. 로그인 없이 편집 도구를 사용할 수 있어요.	可以。你不需要登入就能使用編輯工具。
+到哪裡繼續編輯？	Where can I resume editing?	どこから編集を再開できますか？	편집을 어디에서 이어서 할 수 있나요?	到哪裡繼續編輯？
+在「專案」開啟已儲存的草稿。草稿保存在這台裝置，不會跨裝置同步。	Open a saved draft from Projects. Drafts stay on this device and do not sync.	「プロジェクト」から保存済みの下書きを開けます。下書きはこの端末に保存され、他の端末には同期されません。	프로젝트에서 저장된 초안을 열 수 있어요. 초안은 이 기기에만 저장되며 다른 기기와 동기화되지 않아요.	在「專案」開啟已儲存的草稿。草稿保存在這台裝置，不會跨裝置同步。
+刪除專案會影響已匯出的照片嗎？	Does deleting a project remove exported photos?	プロジェクトを削除すると書き出した写真も消えますか？	프로젝트를 삭제하면 내보낸 사진도 삭제되나요?	刪除專案會影響已匯出的照片嗎？
+不會。刪除的是可續編的草稿，不會刪除相簿裡的成品。	No. Only the editable draft is removed. Exports already in Photos are kept.	いいえ。削除されるのは下書きだけで、写真ライブラリに保存した画像は残ります。	아니요. 편집 가능한 초안만 삭제되며 사진 보관함의 결과물은 그대로 남아요.	不會。刪除的是可續編的草稿，不會刪除相簿裡的成品。
+所有	All	すべて	전체	所有
+草稿	Drafts	下書き	초안	草稿
+專案分類	Project filters	プロジェクトの分類	프로젝트 분류	專案分類
+還沒有草稿	No drafts yet	下書きはありません	초안이 없어요	沒有草稿
+還沒有已儲存的專案	No saved projects yet	保存済みのプロジェクトはありません	저장된 프로젝트가 없어요	沒有已儲存的專案
+還沒有專案	No projects yet	プロジェクトはありません	프로젝트가 없어요	沒有專案
+新增專案	New project	新規プロジェクト	새 프로젝트	新增專案
+模板分類	Template categories	テンプレートの分類	템플릿 분류	模板分類
+還沒有收藏的模板	No saved templates yet	お気に入りのテンプレートはありません	즐겨찾는 템플릿이 없습니다	沒有收藏的模板
+瀏覽模板	Browse templates	テンプレートを見る	템플릿 둘러보기	瀏覽模板
+無法在這台裝置儲存收藏	Favorites couldn’t be saved on this device	この端末にお気に入りを保存できません	이 기기에 즐겨찾기를 저장할 수 없습니다	無法在這台裝置儲存收藏項目
+最多選擇 {0} 張照片	Choose up to {0} photos	写真は最大 {0} 枚	사진 최대 {0}장	最多 {0} 張照片
+收藏模板	Save template	テンプレートをお気に入りに追加	템플릿 즐겨찾기	將模板加入收藏
+選擇預覽照片	Choose a preview photo	プレビュー写真を選ぶ	미리보기 사진 선택	選擇預覽照片
+選擇第 {0} 格預覽照片	Choose preview photo {0}	{0} 枚目のプレビュー写真を選ぶ	{0}번째 미리보기 사진 선택	選擇第 {0} 張預覽照片
+更換預覽照片	Replace preview photo	プレビュー写真を変更	미리보기 사진 변경	更換預覽照片
+預覽頁數	Preview pages	プレビューページ	미리보기 페이지	預覽頁面
+原圖與成品對照	Compare before and after	編集前後を比較	편집 전후 비교	比較編輯前後
+原圖	Before	編集前	원본	編輯前
+成品	After	編集後	편집본	編輯後
+{0} 頁	Pages: {0}	{0} ページ	{0}페이지	{0} 頁
+無法在這台裝置儲存預覽	Preview couldn’t be saved on this device	この端末にプレビューを保存できません	이 기기에 미리보기를 저장할 수 없습니다	無法在這台裝置儲存預覽
+無法讀取這張預覽照片	Couldn’t open this preview photo	プレビュー写真を読み込めません	미리보기 사진을 읽을 수 없습니다	無法讀取這張預覽照片
+有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：	{0} could not be processed and were skipped. The other {1} opened normally:	{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：	{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:	有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：
+有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：	{0} could not be processed and were skipped. The other {1} were added normally:	{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：	{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:	有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：
+…等 {0} 張	…{0} in total	…など計 {0} 枚	…등 총 {0}장	…等共 {0} 張
+無法讀取相簿。	Couldn't load the album.	アルバムを読み込めません。	앨범을 불러올 수 없습니다.	無法讀取相簿。
+影片準備中	Preparing video	動画を準備中	동영상 준비 중	影片準備中
+正在載入影片	Loading video	動画を読み込み中	동영상 불러오는 중	影片讀取中
+馬上就好	Almost ready	もうすぐ完了	거의 다 됐어요	快要完成
+向前一層	Bring forward	1つ前面へ	한 단계 앞으로	往前面一層
+向後一層	Send backward	1つ背面へ	한 단계 뒤로	往後面一層
+媒體	Media	メディア	미디어	媒體
+減少一頁	Remove a page	ページを減らす	페이지 줄이기	減少頁面
+結束頁面排序	Finish reordering	並べ替えを終了	순서 변경 종료	結束重新排列
+關閉面板	Close panel	パネルを閉じる	패널 닫기	關閉面板
+上	Up	上	위	上
+下	Down	下	아래	下
+左	Left	左	왼쪽	左
+右	Right	右	오른쪽	右
+居中	Center	中央	가운데	中央
+向左新增	Add to left	左に追加	왼쪽에 추가	在左邊新增
+向右新增	Add to right	右に追加	오른쪽에 추가	在右邊新增
+向左移動	Move left	左へ移動	왼쪽으로 이동	往左移動
+向右移動	Move right	右へ移動	오른쪽으로 이동	往右移動
+圖層	Layers	レイヤー	레이어	圖層
+新增圖層	Add layer	レイヤーを追加	레이어 추가	新增圖層
+無法匯入檔案：	Couldn’t import files: 	ファイルを読み込めません：	파일을 가져올 수 없음: 	檔案讀不進來：
+向前	Forward	前面へ	앞으로	往前面
+向後	Backward	背面へ	뒤로	往後面
+尚未加入圖層	No layers yet	レイヤーはまだありません	아직 레이어가 없음	還沒有圖層
+微調	Nudge	微調整	미세 조정	微調
+進階	Advanced	詳細設定	고급	詳細設定
+一次最多匯入 {0} 個檔案，已匯入前 {1} 個。	You can import up to {0} files at a time. The first {1} were imported.	一度に読み込めるのは{0}件までです。最初の{1}件を読み込みました。	한 번에 최대 {0}개까지 가져올 수 있습니다. 처음 {1}개를 가져왔습니다.	一次最多讀取{0}件，已讀取最前面{1}件。

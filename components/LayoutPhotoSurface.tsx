@@ -1,14 +1,15 @@
 import React,{useLayoutEffect,useEffect,useRef} from 'react';
 import {applyPhotoFx,hasPhotoFx,releasePhotoFxSurface,settlePhotoFx,getLoadedLut,type PhotoFx} from '../utils/photoFx';
+import {LayoutPhotoJobs,prepareLayoutPhoto} from '../utils/layoutPhotoJobs';
 import {awaitPhotoIdle} from '../utils/photoInteractionIdle';
 import {subscribeCellPhoto,subscribeCellPrime,isEditingCell,subscribeEditingCell} from '../utils/liveCellPhoto';
 import {resolveSeamSurface} from '../utils/seamlessSurfaceGeometry';
-import {drawSeamShared,releaseSeamShared,drawSeamPreview,seamTextureEpoch,seamTextureReady,warmSeamTextures,seamSharedPartial,type SeamTexture} from '../utils/seamlessPreview';
+import {drawSeamShared,drawSeamStrips,SEAM_STRIP_PIXELS,releaseSeamShared,drawSeamPreview,seamTextureEpoch,waitForSeamTexture,seamSharedPartial,seamSharedIncomplete,seamPhotosDrawable,type SeamTexture} from '../utils/seamlessPreview';
 import {previews as seamlessPreviews} from './SeamlessLayout';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import {get2dWide} from '../utils/colorSpace';
 import {cellPhotoPlacement} from '../utils/layoutCellPhoto';
-import {previewSrc,previewZoom,usePreviewCopies} from '../utils/previewCopies';
+import {sharpNeed,previewPhotoCount,markPreviewMove,previewSrc,previewZoom,usePreviewCopies,whenPreviewStill} from '../utils/previewCopies';
 
 /* 拖融合程度滑桿的那幾格：共用的 GPU 畫面每格都要複製進這個佈局的 2D 畫布（iOS 上是一次
    同步讀回）。拖曳中改成整個編輯器共用的一張 WebGL 畫布直接疊在原位顯示，同一組像素；
@@ -21,7 +22,7 @@ type Cell={id:string;url:string;naturalWidth?:number;naturalHeight?:number;zoom:
 type Rect={x:number;y:number;w:number;h:number};
 type Resource={url:string;src0?:string;image:HTMLImageElement;input:HTMLCanvasElement;key:string;output:CanvasImageSource|null;
   /** 按住滑桿時用的編輯器大小代理（跟首頁編輯器的預覽一樣大） */
-  preview?:HTMLCanvasElement;previewKey?:string;previewOutput?:HTMLCanvasElement|null;pending?:string;primed?:boolean};
+  preview?:HTMLCanvasElement;previewKey?:string;previewOutput?:HTMLCanvasElement|null;jobs:LayoutPhotoJobs;bakeFailures?:number;primed?:boolean};
 // 首頁編輯器用 1800px 預覽。用一樣的大小，每格滑桿就跟照片原始尺寸（手機上 1200 萬像素以上）無關
 const LIVE_PREVIEW=1800;
 /** 每個佈局畫布（含畫面外多畫的那一圈）最多幾個實體像素 */
@@ -32,15 +33,53 @@ const GESTURE_PIXELS=6_000_000;
  *  傳的是佈局本身的值（還沒乘佈局縮放），null＝放開、回到 props。 */
 export const layoutGeomPreviews=new Map<string,(g:{gap?:number;radius?:number}|null)=>void>();
 /* 底圖（整個佈局一張、跟著佈局一起縮放、不因視角重畫）：所有佈局共用的總像素預算。
-   一個佈局最多 4M，佈局多時平分 12M（每張 2D 畫布 4 bytes/px）。iOS Safari 所有畫布加起來有記憶體上限，
+   一個佈局最多 6.6M（佈局三個以上平分 12M，跟以前一樣；每張 2D 畫布 4 bytes/px）。iOS Safari 所有畫布加起來有記憶體上限，
    超過時畫布會默默畫不出來（整個佈局消失），所以底圖夠用時，上面那張清晰畫布的點陣也會釋放掉。 */
-const BASE_PIXELS=4_000_000,BASE_TOTAL=12_000_000;
+const BASE_PIXELS=6_600_000,BASE_TOTAL=12_000_000;
+/* 底圖的密度（12/24 用數值模擬對過實機與電腦的量測）：系統把畫布縮放顯示時是雙線性取樣，
+   點陣只比螢幕密 1.05～1.2 倍會糊成 76～84%（這就是「按著比放手糊」和靜止時偏軟），1.4～2 倍才有 90～100%；
+   剛好 1 倍或 2 倍而且對齊螢幕像素＝跟直接畫一樣清楚。
+   所以底圖只畫「螢幕的 1 倍或 2 倍、對齊螢幕像素」。
+   手勢中（12/24 實機）：補畫一次要卡 45ms，而且補的那張密度落在 1.05～1.3 倍，停手那一刻只有 76% 清楚，
+   還不如 2 倍底圖直接縮放（1.4 倍時 92%）→ 手指在動時，現有的那張只要不低於螢幕的 0.9 倍就不補畫；
+   停手 0.16 秒（按著停住也算）再照實際倍率畫到最清楚。
+   12/24 晚：0.9 時整頁放大 2 倍會補畫兩次（各 420 萬像素、各掉一格），第二次補完停手那一刻仍是 77%；
+   0.75 只補一次，停手時那張的密度落在螢幕的 1 倍附近，沒有比較糊 */
+const MOTION_CLEAR=.75;
+/* 第六十輪：放大中補畫的那張改成分條畫（見 seamlessPreview 的 drawSeamStrips）—— 一口氣畫 420 萬像素，實機上手指底下會停 74～78 毫秒。
+   畫好要八、九格，所以密度掉到 0.9 倍就先開始（這時還看不出軟），畫好那一刻才整張換上；
+   換上之後，底圖要真的有 1 倍才換回底圖，手指在門檻附近來回時才不會一直重畫 */
+const STRIP_EARLY=.9;
+/* 12/26 第六十二輪試過底圖剩 1.2 倍就先準備清楚那張：手機真螢幕上停手前就換上了，剛停手照樣 87%（換上那張停手時密度約 1.2 倍，一樣軟），撤掉 */
+/** 清晰那張在手勢中補畫一次：密度最多多給 1.8 倍、最多這麼多像素（少一點，補的那一格才不頓） */
+const GESTURE_SHARP=1.8,ZOOM_PIXELS=4_200_000;
+/** 底圖四邊固定往外多畫的量（佈局單位）：縮到 0.33 倍仍有 2 個螢幕點，裁切線只需要半個 */
+const BASE_GROW=6;
+/** 背後正在分條畫的一張：key＝畫的是什麼、照哪個位置畫 */
+type Behind={key:string;stop:()=>void};
+const retire=(c:HTMLCanvasElement)=>{releaseSeamShared(c);c.style.display='none';c.style.visibility='';c.width=c.height=1;for(const k of ['seamPainted','edges','clip'])delete c.dataset[k];};
+/** 在 back 分條畫，好了叫 ready；畫不成（貼圖還沒好、GPU 掉了）叫 failed */
+const paintBehind=(slot:{current:Behind|null},back:HTMLCanvasElement,key:string,start:(done:(ok:boolean)=>void)=>()=>void,ready:()=>void,failed:()=>void)=>{
+  slot.current?.stop();
+  const job:Behind={key,stop:()=>{cancel();slot.current=null;retire(back);}};slot.current=job;
+  const cancel=start(ok=>{if(slot.current!==job)return;slot.current=null;if(ok)ready();else{retire(back);failed();}});
+};
+type EdgeState={l:boolean;t:boolean;r:boolean;b:boolean}|undefined;
+/** 底圖在畫布裡的位置：佈局左上角（ox, oy）、右下角，單位是畫布像素 */
+type BaseBox={x0:number;y0:number;x1:number;y1:number;w:number;h:number;d:number};
+/** 底圖現在該裁在哪裡：在整條頁面最外圈的那幾邊不裁（交給頁面），貼著頁邊的多留半個螢幕像素，其他裁在佈局自己的邊上 */
+const baseClip=(q:BaseBox,outer:EdgeState,onPage:EdgeState)=>{
+  const side=(k:'l'|'t'|'r'|'b',edge:number,sign:number,open:number)=>
+    outer?.[k]?`${open}px`:onPage?.[k]?`calc(${edge}px ${sign<0?'-':'+'} var(--preview-inverse-half, 0.5px) * ${q.d})`:`${edge}px`;
+  const L=side('l',q.x0,-1,0),T=side('t',q.y0,-1,0),R=side('r',q.x1,1,q.w),B=side('b',q.y1,1,q.h);
+  return `polygon(${L} ${T},${R} ${T},${R} ${B},${L} ${B})`;
+};
 let liveBases=0;
 const previewSize=(im:HTMLImageElement)=>{const k=Math.min(1,LIVE_PREVIEW/Math.max(im.naturalWidth,im.naturalHeight));return [Math.max(1,Math.round(im.naturalWidth*k)),Math.max(1,Math.round(im.naturalHeight*k))];};
 // 特效像素只取決於這一格自己的 LUT 有沒有解碼好，不受其他背景 LUT 載入讓整個編輯器版本號變動的影響
 const fxKey=(fx:PhotoFx)=>JSON.stringify([fx,fx.lut?!!getLoadedLut(fx.lut):0]);
 const releasePreview=(r:Resource)=>{if(!r.preview)return;releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;r.preview=undefined;r.previewKey=undefined;r.previewOutput=null;};
-const releaseResource=(r:Resource)=>{r.image.onload=null;r.pending=undefined;releasePhotoFxSurface(r.input);r.input.width=r.input.height=1;if(r.preview){releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;}};
+const releaseResource=(r:Resource)=>{r.image.onload=null;r.image.removeAttribute('src');r.jobs.dispose();releasePhotoFxSurface(r.input);r.input.width=r.input.height=1;if(r.preview){releasePhotoFxSurface(r.preview);r.preview.width=r.preview.height=1;}};
 /**
  * 每一格都畫在同一個不變的版面平面上。選取絕不會換 SVG／HTML 幾何，相鄰的邊也不會各自合成
  */
@@ -56,13 +95,26 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   const baseRef=useRef<HTMLCanvasElement>(null);
   /* 預覽用「夠清楚就好」的那一份（見 utils/previewCopies）。換了（小副本做好、放大到要換原圖）就重畫 */
   const copiesVersion=usePreviewCopies();
-  /** 底圖目前畫的是什麼：內容簽章、密度（每個佈局單位幾個像素）、邊緣狀態（哪幾邊往外多蓋） */
-  const baseState=useRef<{key:string;s:number;edges:string;partial?:number;clip?:string;inv?:number[]}|null>(null),baseDirty=useRef(true);
-  const ref=useRef<HTMLCanvasElement>(null),editSurface=useRef<HTMLCanvasElement>(null),editPresentation=useRef(false),lastView=useRef(''),plane=useRef<SVGSVGElement>(null),clipHost=useRef<HTMLDivElement>(null),resources=useRef(new Map<string,Resource>()),live=useRef(new Map<string,PhotoFx>()),frame=useRef(0),drawRef=useRef<(viewOnly?:boolean)=>void>(()=>{});
+  /** 底圖目前畫的是什麼：內容簽章、密度（每個佈局單位幾個像素）、對齊螢幕像素時的倍數與相位（0＝沒對齊，只當襯底） */
+  const baseState=useRef<{key:string;look:string;dark:boolean;s:number;m:number;fx:number;fy:number;box:BaseBox;partial?:number}|null>(null),baseDirty=useRef(true);
+  /* 第六十輪：大張的都在背後分條畫（見 drawSeamStrips），畫好那一格才換上來 → 清晰層、底圖各有兩張輪流，
+     swapped／baseSwapped＝現在顯示的是第二張；strips／baseStrips＝背後正在畫的（stop＝不要了，點陣馬上放掉） */
+  const refB=useRef<HTMLCanvasElement>(null),baseRefB=useRef<HTMLCanvasElement>(null),swapped=useRef(false),baseSwapped=useRef(false);
+  const strips=useRef<Behind|null>(null),baseStrips=useRef<Behind|null>(null);
+  /** 清晰那張畫的是哪一份內容（照片、特效、裁切、間距…）；當時有照片還沒完整上傳的話記下是第幾版（-1＝都完整） */
+  const frontKey=useRef(''),frontPartial=useRef(-1);
+  /** 最後一次移動、縮放的時間 */
+  const movedAt=useRef(-1e9);
+  const ref=useRef<HTMLCanvasElement>(null),editSurface=useRef<HTMLCanvasElement>(null),editPresentation=useRef(false),lastView=useRef(''),plane=useRef<SVGSVGElement>(null),clipHost=useRef<HTMLDivElement>(null),resources=useRef(new Map<string,Resource>()),live=useRef(new Map<string,PhotoFx>()),frame=useRef(0),drawRef=useRef<(viewOnly?:boolean,settle?:boolean)=>void>(()=>{});
   /** 上一次真的畫出來的範圍（佈局座標）與當時的倍率／旋轉：純平移時拿來判斷要不要重畫 */
-  const paintedView=useRef<{fwd:number[];gesture:boolean;headroom?:number;cover:{x0:number;y0:number;x1:number;y1:number}}|null>(null),settleTimer=useRef<ReturnType<typeof setTimeout>|0>(0),lastPaintAt=useRef(-1e9);
+  const paintedView=useRef<{fwd:number[];at:number[];gesture:boolean;headroom?:number;cover:{x0:number;y0:number;x1:number;y1:number}}|null>(null),settleTimer=useRef<ReturnType<typeof setTimeout>|0>(0),lastPaintAt=useRef(-1e9);
   /** 底圖重畫的計時：最後一次內容變動後 400ms 都沒再動才畫（拖滑桿中間停一下不會突然卡一下） */
   const baseTimer=useRef<ReturnType<typeof setTimeout>|0>(0),lastEditAt=useRef(-1e9),retries=useRef(0);
+  /** 畫面上現在是哪一組照片和版型（同一組才可以在貼圖沒準備好時先留著舊畫面）；holder：等的時候佔住貼圖 */
+  const shownId=useRef(''),texHolder=useRef<HTMLCanvasElement|null>(null);
+  /** 畫面上還有格子是深色底（照片第一次上傳中）：好了要馬上畫，不等 */
+  const darkCells=useRef(false),cellsDark=()=>darkCells.current||!shownId.current;
+  useEffect(()=>()=>{if(texHolder.current){releaseSeamShared(texHolder.current);texHolder.current=null;}},[]);
   // 版面畫布是一般的 2D 點陣，由整個編輯器共用的 GPU 繪製（drawSeamShared）餵進來，
   // 所以永遠不會掉 context 或變灰
   const fusionLive=useRef(fusion),liveDrag=useRef(false);
@@ -79,16 +131,25 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   // 融合滑桿直接重畫 uniform，不經過 React render
   useLayoutEffect(()=>{if(!previewId||fusion===undefined)return;seamlessPreviews.set(previewId,(v,isLive)=>{fusionLive.current=v;liveDrag.current=!!isLive;drawRef.current();});return()=>{seamlessPreviews.delete(previewId);};},[previewId,fusion===undefined]);
   const schedule=()=>{if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;drawRef.current();});};
-  useEffect(()=>{liveBases++;const b=baseRef.current;return()=>{liveBases--;if(baseTimer.current)clearTimeout(baseTimer.current);if(b){releaseSeamShared(b);b.width=b.height=1;}};},[]);
-  useEffect(()=>{const element=ref.current;return()=>{cancelAnimationFrame(frame.current);if(settleTimer.current)clearTimeout(settleTimer.current);for(const r of resources.current.values())releaseResource(r);resources.current.clear();if(element){releaseSeamShared(element);dropLiveSeam(element);}dropLiveCell();};},[]);
+  /* 照片換成更清楚的那份之後的重畫：手指還在動就等停下來；好幾張前後腳好了只畫一次（每畫一次都是好幾百萬像素） */
+  const swapTimer=useRef<ReturnType<typeof setTimeout>|0>(0);
+  const scheduleSwap=useRef(()=>{if(!swapTimer.current)swapTimer.current=setTimeout(()=>{swapTimer.current=0;whenPreviewStill(runSwap.current);},50);});
+  const gone=useRef(false),runSwap=useRef(()=>{if(!gone.current)drawRef.current(false,true);});
+  useEffect(()=>{gone.current=false;return()=>{gone.current=true;if(swapTimer.current)clearTimeout(swapTimer.current);swapTimer.current=0;};},[]);
+  useEffect(()=>{liveBases++;const both=[baseRef.current,baseRefB.current];return()=>{liveBases--;if(baseTimer.current)clearTimeout(baseTimer.current);baseStrips.current?.stop();for(const b of both)if(b){releaseSeamShared(b);b.width=b.height=1;}};},[]);
+  useEffect(()=>{const both=[ref.current,refB.current];return()=>{cancelAnimationFrame(frame.current);strips.current?.stop();if(settleTimer.current)clearTimeout(settleTimer.current);for(const r of resources.current.values())releaseResource(r);resources.current.clear();for(const element of both)if(element){releaseSeamShared(element);dropLiveSeam(element);element.width=element.height=1;}dropLiveCell();};},[]);
   useEffect(()=>{
     // 在「同一個」transform 畫格裡重畫，不要晚一格另排 rAF。來源和特效照樣快取，縮放只是重新取樣看得到的像素
-    const paint=()=>drawRef.current(true);
+    // 縮放、移動、捲動都算「正在動」：換成更清楚那份要等停手（見 previewCopies 的 whenPreviewStill）
+    const paint=()=>{markPreviewMove();movedAt.current=performance.now();drawRef.current(true);};
     window.addEventListener('abai-preview-transform',paint,true);window.addEventListener('abai-layout-visual',paint);
     // 原圖的完整解析度材質剛準備好（見 seamlessPreview 的 stripPixels）：照新的材質重畫
-    const texReady=()=>schedule();window.addEventListener('abai-seam-texture',texReady);
+    // 只管自己正在用的照片：別的佈局、還在背景準備的候選圖好了不關這裡的事
+    const texReady=(e:Event)=>{const im=(e as CustomEvent).detail;if(im&&![...resources.current.values()].some(r=>r.image===im||r.output===im||r.previewOutput===im))return;
+      if(cellsDark())schedule();else scheduleSwap.current();};
+    window.addEventListener('abai-seam-texture',texReady);
     window.addEventListener('scroll',paint,true);window.addEventListener('resize',paint);
-    const observer=new ResizeObserver(paint);if(plane.current)observer.observe(plane.current);
+    const observer=new ResizeObserver(()=>drawRef.current(true));if(plane.current)observer.observe(plane.current);
     return()=>{observer.disconnect();window.removeEventListener('abai-preview-transform',paint,true);window.removeEventListener('abai-layout-visual',paint);window.removeEventListener('abai-seam-texture',texReady);window.removeEventListener('scroll',paint,true);window.removeEventListener('resize',paint);};
   },[]);
   useLayoutEffect(()=>{
@@ -107,56 +168,52 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   // 編輯結束（或換編輯別格）：之前延後的原尺寸成品現在排進去
   useEffect(()=>subscribeEditingCell(()=>schedule()),[]);
   useLayoutEffect(()=>{
-    const active=new Set(cells.map(c=>c.id));
+    const active=new Set(cells.filter(c=>c.url).map(c=>c.id));
     for(const [id,r] of resources.current)if(!active.has(id)){releaseResource(r);resources.current.delete(id);}
     cells.forEach((c,i)=>{
       if(!c.url)return;
       /* 這一格的照片在畫面上實際多大（裝置像素長邊）：格子大小、照片鋪滿格子的倍率、格子裡的放大、畫面放大 */
       const rc=rects[i];
       const cw=(rc?.w||1)*width,ch=(rc?.h||1)*height,pw=c.naturalWidth||1,ph=c.naturalHeight||1;
-      const need=Math.max(cw/pw,ch/ph)*Math.max(pw,ph)*Math.max(1,c.zoom||1)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
-      const src=previewSrc(c.url,need);
-      const old=resources.current.get(c.id);if(old?.url===src)return;
-      // decode()：解碼在背景執行緒做完才通知重畫，第一次畫這張時主執行緒不必同步解碼整張原圖
-      const image=new Image();image.src=src;
-      /* 同一張照片換另一份（小副本↔原圖）：新的那份解碼好之前舊的照畫，不會空一格 */
-      if(old&&old.image.naturalWidth&&old.src0===c.url){
-        old.url=src;
-        void image.decode().catch(()=>{}).then(()=>{
-          const current=()=>resources.current.get(c.id)===old&&old.url===src;
-          if(!current())return;
-          const swap=()=>{releaseResource(old);resources.current.set(c.id,{url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null});schedule();};
-          /* 放大縮小時換成另一份解析度：大張的原圖在 GPU 上是先放一格深色、再 1024 的小材質、最後才是完整的
-             （見 seamlessPreview 的背景上傳）。直接換過去，畫面就會先閃一下深色／糊的。
-             所以先在背景把新的那份上傳完整，這段期間畫面上照樣畫舊的那份，好了才一次換過去。
-             有特效的格子畫的是特效成品（畫布，當下就上傳完），不用等。 */
-          const fx=live.current.get(c.id)||c.fx||{};
-          if(!image.naturalWidth||hasPhotoFx(fx)){swap();return;}
-          const holder=document.createElement('canvas');
-          warmSeamTextures(holder,cells.map((_,k)=>k===i?{image,width:image.naturalWidth,height:image.naturalHeight}:null));
-          let done=false;
-          const finish=()=>{
-            if(done)return;done=true;window.removeEventListener('abai-seam-texture',check);clearTimeout(timer);
-            if(current())swap();
-            // 等換過去的那一格真的畫好、新的貼圖算「在用」了，才放掉暫存目標（不然可能被當成沒在用而淘汰）
-            requestAnimationFrame(()=>requestAnimationFrame(()=>{releaseSeamShared(holder);holder.width=holder.height=0;}));
-          };
-          const check=()=>{if(!current()||seamTextureReady(image))finish();};
-          const timer=setTimeout(finish,5000);
-          window.addEventListener('abai-seam-texture',check);check();
-        });
+      // 旋轉後的長寬方向與出血倍率必須跟實際裁切一致。
+      const cover=cellPhotoPlacement(cw,ch,pw,ph,c).scale;
+      const need=cover*Math.max(pw,ph)*Math.min(3,window.devicePixelRatio||1)*previewZoom()*1.1;
+      /* 12/23：照片少的時候先準備可以再放大一倍的那份（最多到 2048）：按著放大跟放手一樣清楚，不會放手才變清楚。照片多時照舊，顧記憶體 */
+      const src=previewSrc(c.url,sharpNeed(need,cells.length*Math.max(1,liveBases)<=6?Math.max(cells.length*Math.max(1,liveBases)*2,previewPhotoCount()):99));
+      const old=resources.current.get(c.id);
+      const makeResource=(image:HTMLImageElement):Resource=>({
+        url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null,jobs:new LayoutPhotoJobs(),
+      });
+      if(old&&old.src0===c.url&&old.image.naturalWidth){
+        // 候選圖失敗或被下一次縮放取代時，不動已畫好的格子。
+        void old.jobs.changeSource(old.url,src,signal=>{
+          const image=new Image();image.src=src;
+          /* 候選圖被取消（離開頁面、被下一次取代）就立刻放掉解碼記憶體，不讓卡住的等待一直抓著它 */
+          signal.addEventListener('abort',()=>{if(resources.current.get(c.id)?.image!==image){image.onload=null;image.src='';}},{once:true});
+          return prepareLayoutPhoto(image,signal,async()=>{
+            if(hasPhotoFx(live.current.get(c.id)||c.fx||{}))return true;
+            return waitForSeamTexture(image,i,cells.length,signal);
+          },()=>{
+            if(resources.current.get(c.id)!==old)return;
+            /* 12/23 實機：放大後照片變成深色空格。收掉舊的那份會連帶取消「正在換圖」的工作，取消時看到登記的還是舊圖，
+               就把剛載好的新圖清空了 → 一定要先登記新的，再收舊的 */
+            strips.current?.stop();baseStrips.current?.stop();resources.current.set(c.id,makeResource(image));releaseResource(old);scheduleSwap.current();
+          });
+        })?.catch(error=>console.warn('layout photo upgrade failed',error));
         return;
       }
+      if(old?.url===src&&old.src0===c.url&&!old.image.complete)return;
       if(old)releaseResource(old);
+      const image=new Image();image.src=src;
       void image.decode().catch(()=>{}).then(()=>{if(resources.current.get(c.id)?.image===image)schedule();});
-      resources.current.set(c.id,{url:src,src0:c.url,image,input:document.createElement('canvas'),key:'',output:null});
+      resources.current.set(c.id,makeResource(image));
     });
     const drawImpl=(viewOnly=false,settle=false)=>{
       const gl=geomLive.current;
       const gap=gl?.gap!==undefined?gl.gap*geomScaleRef.current:gapProp,radius=gl?.radius!==undefined?gl.radius*geomScaleRef.current:radiusProp;
-      const cv=ref.current,flat=editSurface.current,root=plane.current;if(!cv||!flat||!root||width<=0||height<=0)return;
+      const cv=(swapped.current?refB:ref).current,back=(swapped.current?ref:refB).current,flat=editSurface.current,root=plane.current;if(!cv||!back||!flat||!root||width<=0||height<=0)return;
       const aw=Math.max(1,width-gap),ah=Math.max(1,height-gap);
-      const points=Array.from(root.querySelectorAll<SVGCircleElement>('[data-layout-probe]')).map(n=>{const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};});
+      const points=Array.from<SVGCircleElement>(root.querySelectorAll<SVGCircleElement>('[data-layout-probe]')).map(n=>{const b=n.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};});
       const bounds=root.getBoundingClientRect(),clip=root.closest('[data-grid-preview-viewport]')?.getBoundingClientRect();
       // 一律用實體螢幕密度直接從原圖畫，絕不用固定大小的中間圖再靠 CSS 拉伸。配置大小以看得到的 viewport 為限，
       // 不是可能很大的整個版面
@@ -175,6 +232,7 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       const sameScale=!!fwd&&!!painted&&fwd.every((v,i)=>Math.abs(v-painted.fwd[i])<=1e-7*Math.max(1,Math.abs(v)));
       const vw=Math.max(0,vis.right-vis.left),vh=Math.max(0,vis.bottom-vis.top);
       const settleLater=()=>{if(settleTimer.current)clearTimeout(settleTimer.current);settleTimer.current=setTimeout(()=>{settleTimer.current=0;drawRef.current(false,true);},160);};
+      if(settle&&strips.current){settleLater();return;}   // 停下來了，清楚的那張還差幾條：先讓它畫完換上，再照實際倍率畫
       /* 佈局貼齊（或超出）頁面邊緣的那幾邊往外多蓋（見 resolveSeamSurface 的 grow）。
          只在沒有外圈間距、沒轉角度時做：有間距時邊上本來就該露出頁面底色。
          整條頁面的最外圈（第一頁左邊、最後一頁右邊、上下）跟照片同一招：往外多蓋一大圈，
@@ -222,70 +280,88 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
          它的解析度夠用（每個佈局單位的像素 ≥ 螢幕上需要的）就只顯示它，上面那張「看得到的範圍」的
          清晰畫布整個關掉、完全不畫 —— 縮小、平移、進出排頁面都不必再每一格重畫幾百萬像素。
          放大到超過它的解析度時，才用上面那張只畫看得到的範圍補清楚。 */
-      const bc=baseRef.current,bs=baseState.current;
-      const scr=fwd?Math.hypot(fwd[0],fwd[1]):0;
-      const baseEdgesOk=!!bs&&bs.edges===edges;
-      /* 底圖貼著頁面邊緣時往外多畫了一圈（讓頁面邊緣切掉）。佈局一離開邊緣（例如貼滿整頁後快速縮小），
-         新的還沒畫好之前舊底圖可能還顯示著，多畫的那圈就跑進頁面裡、看起來佈局四周被延伸了。
-         所以邊緣狀態一不同，底圖就先裁回佈局自己的範圍；邊緣狀態相同時才用原本那個裁切。 */
-      if(bc&&bs?.inv&&bs.clip){
-        const [a,b,c,d,e,f]=bs.inv;
-        const want=bs.edges===edges?bs.clip:`polygon(${[[0,0],[width,0],[width,height],[0,height]].map(([x,y])=>`${a*x+c*y+e}px ${b*x+d*y+f}px`).join(',')})`;
-        if(bc.style.clipPath!==want)bc.style.clipPath=want;
-      }
-      /* 邊緣狀態變了（佈局被拖離頁面邊緣等）或內容改了還沒重畫：底圖要藏起來（不然清晰那張透明的地方 ——
-         間距、圓角 —— 會透出舊的那張，看起來像兩張圖）。但一定要等清晰那張「這一格真的畫成功」才藏（見最後），
-         兩張絕不能同時看不到。清晰那張已經顯示著有效的畫面時，可以馬上藏。 */
-      if(bc&&!(baseEdgesOk&&!baseDirty.current)&&cv.style.display==='block'&&cv.style.visibility!=='hidden'&&paintedView.current)bc.style.visibility='hidden';
-      const baseSharp=baseEdgesOk&&!baseDirty.current&&bs!.s>=dpr*scr*.999;
+      const bc=(baseSwapped.current?baseRefB:baseRef).current,bcBack=(baseSwapped.current?baseRef:baseRefB).current,bs=baseState.current;
+      const scr=fwd?Math.hypot(fwd[0],fwd[1]):0,need=dpr*scr;
+      /* 底圖四邊都多畫了一圈，每一格照「現在」貼不貼頁邊決定裁在哪裡：佈局放大到碰到頁邊、縮小離開頁邊，
+         底圖都不必重畫（以前邊緣狀態一變就整張作廢，手勢中途要重畫好幾百萬像素，就是那一頓）。 */
+      if(bc&&bs){const want=baseClip(bs.box,outer,onPage);if(bc.style.clipPath!==want)bc.style.clipPath=want;}
+      /* 內容改了還沒重畫：底圖要藏起來（不然清晰那張透明的地方 —— 間距、圓角 —— 會透出舊的那張，看起來像兩張圖）。
+         但一定要等清晰那張「這一格真的畫成功」才藏（見最後），兩張絕不能同時看不到。
+         清晰那張已經顯示著有效的畫面時，可以馬上藏。 */
+      const baseValid=!!bs&&!baseDirty.current;
+      if(bc&&!baseValid&&cv.style.display==='block'&&cv.style.visibility!=='hidden'&&paintedView.current)bc.style.visibility='hidden';
+      /** 佈局左上角落在螢幕像素格的哪裡（m 倍密度的格子） */
+      const phase=(v:number,m:number)=>{const q=v*dpr*m;return q-Math.floor(q);};
+      const near=(p:number,q:number)=>{const d=Math.abs(p-q);return Math.min(d,1-d)<.08;};
+      /** 這張底圖現在是不是剛好 1 倍／2 倍、對齊螢幕像素（跟直接畫一樣清楚） */
+      const aligned=(b:typeof bs)=>!!b&&b.m>0&&axisScreen&&need>0&&Math.abs(b.s/need-b.m)<=.0015*b.m&&near(phase(pa.x,b.m),b.fx)&&near(phase(pa.y,b.m),b.fy);
+      /** 靜止時可以只顯示底圖：對齊的，或密很多（排頁面的小縮圖） */
+      const restSharp=(b:typeof bs)=>aligned(b)||!!b&&need>0&&b.s>=need*2.002;
+      const baseSharp=baseValid&&(aligned(bs)||bs!.s>=need*MOTION_CLEAR);
       let basePainted=false;
       const detailOff=()=>{
         if(bc)bc.style.visibility='';
-        cv.style.display='none';flat.style.display='none';dropLiveSeam(cv);cv.style.visibility='';dropLiveCell();
+        strips.current?.stop();cv.style.display='none';flat.style.display='none';dropLiveSeam(cv);cv.style.visibility='';dropLiveCell();
         paintedView.current=null;flatState.current=null;
         // 只顯示底圖時，清晰那兩張的點陣放掉（各可能是幾 MB 到二十幾 MB），要用時再配置
         if(cv.width>1||cv.height>1){cv.width=cv.height=1;lastView.current='';delete cv.dataset.seamPainted;}
         if(flat.width>1||flat.height>1)flat.width=flat.height=1;
         cv.removeAttribute('data-layout-photo-surface');flat.removeAttribute('data-layout-photo-surface');bc?.setAttribute('data-layout-photo-surface','');
       };
-      if(viewOnly&&baseSharp&&!editPresentation.current&&!liveDrag.current){detailOff();return;}
-      if(viewOnly&&!baseEdgesOk)settleLater();
+      /** 可以分條補畫的時候（手勢中、不是在拖特效或融合程度） */
+      const canStrip=viewOnly&&!!fwd&&!editPresentation.current&&!liveDrag.current;
+      /** 底圖還撐得住，但快不夠清楚了：先在背後把清晰那張畫起來。已經有清晰那張（或正在畫）就用到底圖真的有 1 倍 */
+      const onScreen=bounds.right>vis.left&&bounds.left<vis.right&&bounds.bottom>vis.top&&bounds.top<vis.bottom;
+      const soon=canStrip&&onScreen&&baseSharp&&!aligned(bs)&&bs!.s<need*(painted||strips.current?1:STRIP_EARLY)&&(!!painted||need*(bs!.m||1)>bs!.s);
+      if(viewOnly&&baseSharp&&!soon&&!editPresentation.current&&!liveDrag.current){detailOff();if(!restSharp(bs))settleLater();return;}
+      if(viewOnly&&!baseValid)settleLater();
       const worldBox=(corners:number[][],m:DOMMatrix)=>{const q=corners.map(([x,y])=>({x:m.a*x+m.c*y+m.e,y:m.b*x+m.d*y+m.f}));
         return {x0:Math.max(0,Math.min(...q.map(v=>v.x))),y0:Math.max(0,Math.min(...q.map(v=>v.y))),x1:Math.min(width,Math.max(...q.map(v=>v.x))),y1:Math.min(height,Math.max(...q.map(v=>v.y)))};};
+      /** 看得到的範圍換算成佈局自己的座標 */
+      const seen=fwd?worldBox([[vis.left,vis.top],[vis.right,vis.top],[vis.left,vis.bottom],[vis.right,vis.bottom]],new DOMMatrix([fwd[0],fwd[1],fwd[2],fwd[3],pa.x,pa.y]).inverse()):null;
+      /** 畫面上現在的東西（清晰那張、底圖）蓋得住整個看得到的範圍：可以先用著，慢慢補畫 */
+      let covered=baseValid;
       if(viewOnly&&fwd&&painted){
-        const inv=new DOMMatrix([fwd[0],fwd[1],fwd[2],fwd[3],pa.x,pa.y]).inverse();
-        const n=worldBox([[vis.left,vis.top],[vis.right,vis.top],[vis.left,vis.bottom],[vis.right,vis.bottom]],inv),c=painted.cover;
-        /* 現在比畫好的那張「放大」了多少。瀏覽器把它拉大超過它多畫的那份解析度（headroom）
-           就會糊 —— 那就是快速放大時看到的「先糊再變清楚」。縮小時拉小不會糊，直接沿用。 */
-        const mag=Math.hypot(fwd[0],fwd[1])/Math.max(1e-9,Math.hypot(painted.fwd[0],painted.fwd[1]));
+        const n=seen!,c=painted.cover;
+        /* 現在比畫好的那張「放大」了多少 → 畫好的那張剩下幾倍密度。剩太少（見 MOTION_CLEAR 的說明）
+           系統縮放顯示就會糊，要補畫；縮小時密度只會變多，直接沿用。 */
+        const mag=Math.hypot(fwd[0],fwd[1])/Math.max(1e-9,Math.hypot(painted.fwd[0],painted.fwd[1])),head=painted.headroom||1;
         /* 提早補畫：不是等看得到的範圍「已經」超出畫好的那張（那一格邊上就是白的）才畫，
            而是快要碰到時（還差一成）就先補 —— 剛滑進畫面的部分一出現就已經畫好了。 */
-        const ex=(n.x1-n.x0)*.1,ey=(n.y1-n.y0)*.1;
+        const lead=mag>1.0005?.02:.1;   // 放大時看得到的範圍只會變小，不必提早那麼多
+        const ex=(n.x1-n.x0)*lead,ey=(n.y1-n.y0)*lead;
         const need={x0:Math.max(0,n.x0-ex),y0:Math.max(0,n.y0-ey),x1:Math.min(width,n.x1+ex),y1:Math.min(height,n.y1+ey)};
         /* 底圖有效時，清晰那張蓋不到的地方底下一直有底圖（不會空白），縮小時清晰那張只是變小、仍然清楚：
            手勢中只有「放大到超過清晰那張的解析度」才需要重畫。 */
-        const baseUnder=baseEdgesOk&&!baseDirty.current;
-        if((baseUnder||need.x0>=c.x0-1e-6&&need.y0>=c.y0-1e-6&&need.x1<=c.x1+1e-6&&need.y1<=c.y1+1e-6)&&mag<=(painted.headroom||1)*1.0005){
+        const baseUnder=baseValid;
+        covered=baseUnder||need.x0>=c.x0-1e-6&&need.y0>=c.y0-1e-6&&need.x1<=c.x1+1e-6&&need.y1<=c.y1+1e-6;
+        if(covered&&(sameScale||head/mag>=(canStrip?STRIP_EARLY:MOTION_CLEAR))){
           // 畫好的那張還蓋得住、也夠清楚：手勢中不重畫。倍率變了停下來再照實際倍率畫一張
           if(!sameScale||painted.gesture)settleLater();
           return;
         }
       }
+      if(canStrip&&strips.current&&covered){settleLater();return;}   // 新的那張正在一條一條畫
       if(settleTimer.current){clearTimeout(settleTimer.current);settleTimer.current=0;}
       /* 手勢中真的要補畫（畫好的範圍蓋不住了）：盡量一次畫整個佈局，之後整段手勢都不必再畫。 */
-      const gesture=viewOnly&&!!painted&&!sameScale;
+      /* 停著時只有底圖（清晰那張已經放掉）：拿底圖畫的倍率當「手勢開始前」，第一格就直接多給密度，不要先照原樣畫一張、下一格再畫一張 */
+      const baseMoved=!painted&&!!bs&&need>0&&Math.abs(need*(bs.m||1)/bs.s-1)>5e-4;
+      const gesture=viewOnly&&!!fwd&&(painted?!sameScale:baseMoved);
       let density=dpr,area={left:vis.left,top:vis.top,right:vis.right,bottom:vis.bottom},mx=8,my=8;
-      let headroom=1,settleAfterPaint=false;
-      const liveEdit=!gesture&&!settle&&performance.now()-lastPaintAt.current<250;
+      let headroom=1,settleAfterPaint=false,growing=false;
+      const liveEdit=!gesture&&!settle&&(performance.now()-lastPaintAt.current<250||!viewOnly&&(!!painted||!!bs));
       if(gesture){
-        const zoomingIn=!!painted&&Math.hypot(fwd![0],fwd![1])>Math.hypot(painted.fwd[0],painted.fwd[1])*1.0005;
+        const zoomingIn=growing=painted?Math.hypot(fwd![0],fwd![1])>Math.hypot(painted.fwd[0],painted.fwd[1])*1.0005:need*(bs!.m||1)>bs!.s;
         if(zoomingIn){
-          /* 正在放大：只畫看得到的那一塊，但密度一次多給到 GESTURE_PIXELS 的上限（最多 2.5 倍）——
-             接下來放大到那個倍數之前，瀏覽器拉大這張都還是清楚的，不必每一格重畫
+          /* 正在放大：只畫佈局看得到的那一塊，密度多給（預算內最多 1.8 倍）——
+             接下來再放大一段，系統縮放這張都還夠清楚，不必每一格重畫
              （每重畫一次都要把整張從共用的 GPU 畫面抄過來，iPhone 上很貴）。 */
-          // 範圍＝看得到的那塊四周再多兩成（手勢中邊放大邊移動，剛移進來的地方已經畫好）
-          headroom=vw*vh>0?Math.max(1,Math.min(2.5,Math.sqrt(GESTURE_PIXELS/(vw*vh*1.96*dpr*dpr)))):1;
-          density=dpr*headroom;mx=vw*.2;my=vh*.2;
+          // 四周再多半成（手勢中邊放大邊移動，剛移進來的地方已經畫好；再外面底下有底圖）
+          const sw=Math.max(1,Math.min(vis.right,bounds.right)-Math.max(vis.left,bounds.left)),sh=Math.max(1,Math.min(vis.bottom,bounds.bottom)-Math.max(vis.top,bounds.top));
+          // 底下沒有底圖可墊時要多畫一點，不然下一格看得到的範圍又超出去、每一格都重畫
+          const more=baseValid?.05:.14,most=baseValid?24:90;mx=Math.min(vw*more,most);my=Math.min(vh*more,most);
+          headroom=Math.max(1,Math.min(GESTURE_SHARP,Math.sqrt(ZOOM_PIXELS/((sw+2*mx)*(sh+2*my)*dpr*dpr))));
+          density=dpr*headroom;
         }else{
           /* 縮小或平移到畫好的範圍外：一律照螢幕密度（清楚）。整個佈局畫得下就一次畫完，
              接下來整段手勢都蓋得住；畫不下就畫看得到的那塊再往外多一大圈（最多 2.5 倍），
@@ -312,13 +388,13 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       if(surface&&fwd){
         const [ia,ib,ic,id,ie,iff]=surface.rasterView;const sw=surface.width,sh=surface.height;
         const cs=[[0,0],[sw,0],[0,sh],[sw,sh]].map(([x,y])=>({x:ia*x+ic*y+ie,y:ib*x+id*y+iff}));
-        paintedView.current={fwd,gesture,headroom,cover:{x0:Math.min(...cs.map(q=>q.x)),y0:Math.min(...cs.map(q=>q.y)),x1:Math.max(...cs.map(q=>q.x)),y1:Math.max(...cs.map(q=>q.y))}};
+        paintedView.current={fwd,at:[pa.x,pa.y],gesture,headroom,cover:{x0:Math.min(...cs.map(q=>q.x)),y0:Math.min(...cs.map(q=>q.y)),x1:Math.max(...cs.map(q=>q.x)),y1:Math.max(...cs.map(q=>q.y))}};
       }else paintedView.current=null;
       if(surface){
         const viewKey=JSON.stringify(surface.rasterView);
         if(lastView.current!==viewKey){editPresentation.current=false;lastView.current=viewKey;}
       }
-      const sources:SeamTexture[]=[],clips:Rect[]=[],radii:number[]=[],crops:{tx:number;ty:number;scale:number;angle:number}[]=[],contents:string[]=[],previewCells:number[]=[];
+      const sources:SeamTexture[]=[],clips:Rect[]=[],radii:number[]=[],crops:{tx:number;ty:number;scale:number;angle:number}[]=[],contents:string[]=[],looks:string[]=[],previewCells:number[]=[];
       // GPU 路線是一張不透明的點陣：相鄰格子共用精確的浮點邊，每個取樣點都有歸屬（sealEdges），
       // 瀏覽器重新取樣這張畫布時格子之間不可能裂開。只有下面的 2D 特效畫布會各自對每個裁切反鋸齒，
       // 需要次像素重疊；有真正的間距或圓角時不重疊
@@ -328,13 +404,13 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         const x=gap+r.x*aw,y=gap+r.y*ah,cw=Math.max(0,r.w*aw-gap),ch=Math.max(0,r.h*ah-gap);
         const resource=c.url?resources.current.get(c.id):undefined,im=resource?.image;
         clips.push({x:x/width,y:y/height,w:cw/width,h:ch/height});
-        if(!im?.naturalWidth){sources.push(null);radii.push(radius);crops.push({tx:0,ty:0,scale:1,angle:0});contents.push('empty');return;}
+        if(!im?.naturalWidth){sources.push(null);radii.push(radius);crops.push({tx:0,ty:0,scale:1,angle:0});contents.push('empty');looks.push('empty');return;}
         const liveFx=live.current.get(c.id),fx=liveFx||c.fx||{},key=fxKey(fx),r0=resource!;
+        r0.jobs.select(key,!!liveFx);
         const bake=()=>{
-          r0.pending=undefined;
           r0.output=hasPhotoFx(fx)?settlePhotoFx(applyPhotoFx(im,im.naturalWidth,im.naturalHeight,fx,{cacheSource:true,gpuSurface:true,out:r0.input}),r0.input):im;
           if(r0.output instanceof HTMLCanvasElement)r0.output.dataset.seamRevision=key;
-          r0.key=key;
+          r0.key=key;r0.bakeFailures=0;
         };
         let shown:CanvasImageSource|null=null;
         if(liveFx&&hasPhotoFx(fx)){
@@ -351,12 +427,14 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
           if(hasPhotoFx(fx)&&r0.previewKey===key&&r0.previewOutput){
             // 剛放開：畫面上維持同一份代理，原解析度的像素等編輯器閒置時再做完，不在 pointerup 時做
             editPresentation.current=true;shown=r0.previewOutput;
-            if(r0.pending!==key){r0.pending=key;void awaitPhotoIdle().then(()=>{
-              if(r0.pending!==key||resources.current.get(c.id)!==r0||live.current.has(c.id))return;
-              // 還在編輯這一格：先不算原尺寸成品（見 liveCellPhoto 的 setEditingCell），編輯結束會再排一次
-              if(isEditingCell(c.id)){r0.pending=undefined;return;}
+            if(!isEditingCell(c.id))void r0.jobs.afterIdle(key,awaitPhotoIdle,()=>{
+              if(resources.current.get(c.id)!==r0||live.current.has(c.id)||isEditingCell(c.id))return;
               bake();schedule();
-            });}
+            }).catch(error=>{
+              console.warn('layout photo settle failed',error);
+              r0.bakeFailures=(r0.bakeFailures||0)+1;
+              if(resources.current.get(c.id)===r0&&r0.bakeFailures<=2)schedule();
+            });
           }else{
             if(hasPhotoFx(fx))editPresentation.current=true;
             bake();
@@ -368,66 +446,137 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
         const cr=c.imgRadius?Math.min(cw,ch)*Math.min(.5,Math.max(0,c.imgRadius/100)):Math.min(radius,cw/2,ch/2);
         sources.push({image:source,width:iw,height:ih});radii.push(cr);
         contents.push(`${surfaceToken(source)}|${shown?r0.previewKey:source===im?'image':r0.key}`);
+        looks.push(`${c.url}|${shown?`p:${r0.previewKey}`:source===im?'image':r0.key}|${(dx/(r.w*aw)).toFixed(5)},${(dy/(r.h*ah)).toFixed(5)},${(iw*scale/(r.w*aw)).toFixed(4)},${angle.toFixed(5)}`);
         if(shown)previewCells.push(i);
         crops.push({tx:dx*Math.cos(angle)+dy*Math.sin(angle),ty:-dx*Math.sin(angle)+dy*Math.cos(angle),scale,angle});
       });
       const fused=fusionLive.current!==undefined;
+      const contentId=JSON.stringify([width,height,gap,radius,rects,cells.map(c=>c.url)]);
+      const visible=(cv.style.display==='block'&&cv.dataset.seamPainted==='1'&&cv.style.visibility!=='hidden')||(!!bc&&!!baseState.current&&bc.style.display==='block'&&bc.style.visibility!=='hidden');
+      /** 照片的貼圖還不能畫、畫面上已經有同一組照片 → 這次不要動任何畫布，等貼圖好了（abai-seam-texture）再畫 */
+      const waitTex=!(editPresentation.current&&!fused)&&!(baseValid&&restSharp(bs))&&visible&&shownId.current===contentId&&!seamPhotosDrawable(texHolder.current??=document.createElement('canvas'),sources);
+      if(!waitTex&&texHolder.current){const h=texHolder.current;texHolder.current=null;requestAnimationFrame(()=>requestAnimationFrame(()=>releaseSeamShared(h)));}   // 等這次畫好、換它佔著才放手
+      if(waitTex){
+        paintedView.current=painted;lastView.current='';if(!viewOnly)baseDirty.current=true;
+        if(settleTimer.current)clearTimeout(settleTimer.current);settleTimer.current=setTimeout(()=>{settleTimer.current=0;drawRef.current(false,true);},500);
+        return;
+      }
+      const key=JSON.stringify([width,height,gap,radius,rects,crops,radii,contents,dims||[],fused?fusionLive.current:-1,cells.map(c=>c.opacity??100),noVisibleGutter]);
+      const BIG=SEAM_STRIP_PIXELS*2,allIn=sources.every(s=>!!s),film=(ev:string,px:number,sig='')=>{const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev,px,sig});};
+      /** 分條畫的參數（跟一口氣畫的那條完全一樣） */
+      const inStrips=(target:HTMLCanvasElement,W:number,H:number,view:NonNullable<typeof surface>['view'],first:boolean)=>(done:(ok:boolean)=>void)=>
+        drawSeamStrips(target,W,H,cells,clips,sources,fused?fusionLive.current!:-1,{...view,dims,...(fused?{}:{isolated:true,sealEdges:noVisibleGutter,radii,crops})},done,first);
+      /** 清晰那張在背後一格畫一條，畫好那一刻整張換上（同一格裡換，不會閃）；這段時間現在這張（或底圖）照樣頂著 */
+      const detailBehind=()=>{
+        const next=paintedView.current,q=surface!,W=q.pixelWidth,H=q.pixelHeight,since=performance.now();paintedView.current=painted;
+        paintBehind(strips,back,key,inStrips(back,W,H,q.view,true),()=>{
+          Object.assign(back.style,{width:`${q.raster.width}px`,height:`${q.raster.height}px`,transform:`matrix(${q.raster.transform.join(',')})`,clipPath:`polygon(${q.raster.clip})`,visibility:'',display:'block'});
+          back.dataset.edges=edges;back.dataset.clip=back.style.clipPath;
+          dropLiveSeam(cv);retire(cv);flat.style.display='none';
+          for(const c of [cv,flat,bc])c?.removeAttribute('data-layout-photo-surface');back.setAttribute('data-layout-photo-surface','');
+          swapped.current=!swapped.current;paintedView.current=next;frontKey.current=key;frontPartial.current=seamSharedPartial()?seamTextureEpoch():-1;if(allIn)shownId.current=contentId;
+          film('swap',W*H,`${W}x${H} hr${headroom.toFixed(2)}`);
+          if(viewOnly||movedAt.current>since)drawRef.current(true);   // 同一格：照手指現在的位置更新裁切，順便看這張還夠不夠清楚
+        },settleLater);
+      };
+      if(canStrip&&growing&&covered&&surface&&!editPresentation.current&&surface.pixelWidth*surface.pixelHeight>BIG){detailBehind();settleLater();return;}
+      /** frontOk：清晰那張正顯示著、畫的就是現在的內容、也蓋得住看得到的範圍 → 底圖可以慢慢在背後畫。
+          frontExact：連位置、倍率都一樣，不用重畫；frontFull：周圍多畫的那一圈也夠大。baseComing：底圖馬上會換成對齊的 */
+      let frontOk=false,frontExact=false,frontFull=false,baseComing=false;
       /* 底圖：內容（照片、特效成品、裁切、融合程度、變暗）或邊緣狀態變了才重畫。
          正在連續編輯（拖滑桿、拖照片、拖融合程度）時先不畫，只標記過期，停下來（settle）再畫一次。 */
       if(bc&&!viewOnly){
-        const key=JSON.stringify([width,height,gap,radius,rects,crops,radii,contents,dims||[],fused?fusionLive.current:-1,cells.map(c=>c.opacity??100),noVisibleGutter]);
+        /* 看起來是不是同一張（同一張照片、同一個構圖，只是換成更清楚的那份）：舊的底圖照樣能用，停下來再換成清楚的。
+           以前當成內容變了、整張藏起來，那段時間縮放每一格都要重畫好幾百萬像素（12/24） */
+        const look=JSON.stringify([width,height,gap,radius,rects,radii,looks,dims||[],fused?fusionLive.current:-1,cells.map(c=>c.opacity??100),noVisibleGutter]);
         if(!settle)lastEditAt.current=performance.now();
-        const busy=!settle||performance.now()-lastEditAt.current<350||live.current.size>0||liveDrag.current;
         const baseLater=()=>{if(baseTimer.current)clearTimeout(baseTimer.current);baseTimer.current=setTimeout(()=>{baseTimer.current=0;drawRef.current(false,true);},400);};
         /* 底圖畫的時候有照片還只是深色底／小材質（背景上傳中）：那些貼圖好了要重畫一次。
            其他照片（例如別的佈局、放大時換的另一份解析度）上傳好不關它的事，不能因此把它當成過期藏起來。 */
         const partialStale=bs?.partial!==undefined&&bs.partial!==seamTextureEpoch();
-        if(bs&&bs.key===key&&bs.edges===edges&&!partialStale)baseDirty.current=false;
+        /* 密度：螢幕的 2 倍（預算不夠就 1 倍），對齊螢幕像素；連 1 倍都畫不下（放很大）就用預算內最高的，只當襯底，
+           清楚的由上面那張只畫看得到的範圍。單邊不超過 4096（GPU 上限）。 */
+        const gu=sealed?BASE_GROW:0,ew=width+2*gu,eh=height+2*gu;
+        const most=Math.max(.05,Math.min(Math.sqrt(Math.min(BASE_PIXELS,BASE_TOTAL/Math.max(1,liveBases))/(ew*eh)),4090/ew,4090/eh));
+        const wantM=axisScreen&&need>0&&Math.abs(fwd![0]-fwd![3])<=1e-4*need?(most>=need*2?2:most>=need?1:0):0;
+        if(painted&&seen&&frontKey.current===key&&cv.style.display==='block'&&cv.style.visibility!=='hidden'&&cv.dataset.seamPainted==='1'&&!editPresentation.current&&!liveDrag.current){
+          const c=painted.cover,holds=(q:typeof c,m:number)=>q.x0>=c.x0-m&&q.y0>=c.y0-m&&q.x1<=c.x1+m&&q.y1<=c.y1+m;frontOk=holds(seen,1e-6);
+          frontExact=frontOk&&sameScale&&!painted.gesture&&Math.abs(pa.x-painted.at[0])*dpr<.02&&Math.abs(pa.y-painted.at[1])*dpr<.02&&cv.dataset.edges===edges&&(frontPartial.current<0||frontPartial.current===seamTextureEpoch());
+          frontFull=frontExact&&!!paintedView.current&&holds(paintedView.current.cover,.5/Math.max(1e-6,need));
+        }
+        if(strips.current&&strips.current.key!==key)strips.current.stop();   // 內容變了：背後畫到一半的那張作廢
+        /* 清晰那張頂著的時候底圖是在背後分條畫的，不會卡住手指：停下來就開始，不用再多等 */
+        const busy=!settle||performance.now()-lastEditAt.current<(frontOk?120:350)||live.current.size>0||liveDrag.current;
+        const same=!!bs&&bs.key===key&&!partialStale,usable=same||!!bs&&bs.look===look&&!bs.dark;
+        // 內容一樣：已經對齊、或本來就只當襯底而且夠密，就不用重畫
+        const keep=same&&(restSharp(bs)||(wantM?false:bs!.s>=Math.min(most,need||most)*.95));
+        if(usable)baseDirty.current=false;
+        if(baseStrips.current&&(keep||!baseStrips.current.key.startsWith(key)))baseStrips.current.stop();   // 背後那張畫的是舊的內容，或根本不用換了
+        if(keep){/* 沒事 */}
         else if(busy){
           /* 內容變了：舊的底圖立刻藏起來（這一格由清晰那張顯示新的內容），底圖等真的停下來才畫 ——
-             不在拖滑桿、拖照片的任何一格裡多畫一張整個佈局的大圖。 */
-          baseDirty.current=true;baseLater();
+             不在拖滑桿、拖照片的任何一格裡多畫一張整個佈局的大圖。只是沒對齊的話底圖還是對的，留著當襯底。 */
+          if(!usable)baseDirty.current=true;
+          baseLater();baseComing=wantM>0&&frontExact;   // 現在這張已經是最清楚的，等底圖換上就好
         }
         else{
-          /* 密度：每個佈局單位幾個像素。預算內盡量高（最多螢幕密度的 6 倍），單邊不超過 4096（GPU 上限）。
-             往外多蓋的量用佈局單位：最外圈 12（縮到 0.33 倍仍有 4 個螢幕像素），頁與頁交界 3（裁切線在半個螢幕像素外）。 */
-          const budget=Math.min(BASE_PIXELS,BASE_TOTAL/Math.max(1,liveBases));
-          const BG=12,Bg=3;
-          const gu=onPage?{l:outer?.l?BG:onPage.l?Bg:0,t:outer?.t?BG:onPage.t?Bg:0,r:outer?.r?BG:onPage.r?Bg:0,b:outer?.b?BG:onPage.b?Bg:0}:{l:0,t:0,r:0,b:0};
-          const ew=width+gu.l+gu.r,eh=height+gu.t+gu.b;
-          const d=Math.max(.05,Math.min(dpr*6,Math.sqrt(budget/(ew*eh)),4096/ew,4096/eh));
-          const pts=[{x:0,y:0},{x:width*d,y:0},{x:0,y:height*d}];
-          const bsurf=resolveSeamSurface(pts,width,height,width,height,{left:0,top:0,right:width*d,bottom:height*d},{left:-1e7,top:-1e7,right:1e7,bottom:1e7},1,
-            onPage?{l:gu.l*d,t:gu.t*d,r:gu.r*d,b:gu.b*d,open:outer}:undefined);
+          const d=wantM?need*wantM:Math.min(most,need?need*2:most),fx=wantM?phase(pa.x,wantM):0,fy=wantM?phase(pa.y,wantM):0;
+          const pts=[{x:fx,y:fy},{x:fx+width*d,y:fy},{x:fx,y:fy+height*d}];
+          const bsurf=resolveSeamSurface(pts,width,height,width,height,{left:fx,top:fy,right:fx+width*d,bottom:fy+height*d},{left:-1e7,top:-1e7,right:1e7,bottom:1e7},1,
+            gu?{l:gu*d,t:gu*d,r:gu*d,b:gu*d}:undefined);
           if(bsurf){
+            const left=Math.floor(fx-gu*d),top=Math.floor(fy-gu*d);
+            const box:BaseBox={x0:fx-left,y0:fy-top,x1:fx+width*d-left,y1:fy+height*d-top,w:bsurf.width,h:bsurf.height,d};
+            const style={width:`${bsurf.width}px`,height:`${bsurf.height}px`,transform:`matrix(${bsurf.transform.join(',')})`,clipPath:baseClip(box,outer,onPage)};
+            if((usable||frontOk)&&bcBack&&bsurf.pixelWidth*bsurf.pixelHeight>BIG){
+              /* 畫面上已經有對的東西（舊底圖或清晰那張）：新的底圖在背後一條一條畫，好了才換上 */
+              const jobKey=`${key}|${d},${fx},${fy}`;baseComing=wantM>0;
+              if(baseStrips.current?.key!==jobKey)paintBehind(baseStrips,bcBack,jobKey,inStrips(bcBack,bsurf.pixelWidth,bsurf.pixelHeight,bsurf.view,false),()=>{
+                Object.assign(bcBack.style,style,{visibility:'',display:'block'});
+                if(bc.hasAttribute('data-layout-photo-surface')){bc.removeAttribute('data-layout-photo-surface');bcBack.setAttribute('data-layout-photo-surface','');}
+                const px=bcBack.width*bcBack.height;retire(bc);baseSwapped.current=!baseSwapped.current;darkCells.current=false;
+                baseState.current={key,look,dark:false,s:d,m:wantM,fx,fy,box,partial:seamSharedPartial()?seamTextureEpoch():undefined};baseDirty.current=false;if(allIn)shownId.current=contentId;
+                film('baseSwap',px);drawRef.current(true);   // 對齊的話清晰那張就收掉；沒對齊就當襯底
+              },baseLater);
+            }else{
+            baseStrips.current?.stop();
             // 尺寸要變時先記下：畫失敗的話這張的像素已被清空，要當成沒有底圖
             const resized=bc.width!==bsurf.pixelWidth||bc.height!==bsurf.pixelHeight;
             (bsurf.view as {dims?:number[]}).dims=dims;
-            const style={width:`${bsurf.width}px`,height:`${bsurf.height}px`,transform:`matrix(${bsurf.transform.join(',')})`,clipPath:`polygon(${bsurf.clip})`};
             if(resized){bc.width=bsurf.pixelWidth;bc.height=bsurf.pixelHeight;delete bc.dataset.seamPainted;}
             const ok=fused?drawSeamShared(bc,cells,clips,sources,fusionLive.current!,bsurf.view)
               :drawSeamShared(bc,cells,clips,sources,-1,{...bsurf.view,isolated:true,sealEdges:noVisibleGutter,radii,crops});
             if(ok){
               Object.assign(bc.style,style);bc.style.display='block';
-              {const t=bsurf.transform,inv=new DOMMatrix([t[0],t[1],t[2],t[3],t[4],t[5]]).inverse();
-              baseState.current={key,s:d,edges,partial:seamSharedPartial()?seamTextureEpoch():undefined,clip:style.clipPath,inv:[inv.a,inv.b,inv.c,inv.d,inv.e,inv.f]};}baseDirty.current=false;basePainted=true;
+              darkCells.current=seamSharedIncomplete();
+              baseState.current={key,look,dark:darkCells.current,s:d,m:wantM,fx,fy,box,partial:seamSharedPartial()?seamTextureEpoch():undefined};baseDirty.current=false;basePainted=true;if(!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
+              film('base',bc.width*bc.height);
               if((import.meta as any).env?.DEV)bc.dataset.paintCount=String(Number(bc.dataset.paintCount||0)+1);
             }else{
               // 沒畫成：尺寸沒變的話原本的像素還在，照舊；尺寸變了就當作沒有底圖。等一下再試
               if(resized){baseState.current=null;bc.style.display='none';}
-              baseDirty.current=true;baseLater();
+              baseDirty.current=resized||!usable;baseLater();
+            }
             }
           }
         }
       }
       const bsNow=baseState.current;
-      const baseOnly=!!bsNow&&!baseDirty.current&&bsNow.edges===edges&&bsNow.s>=dpr*scr*.999&&!editPresentation.current&&!(fused&&liveDrag.current);
+      const baseOnly=!!bsNow&&!baseDirty.current&&restSharp(bsNow)&&!editPresentation.current&&!(fused&&liveDrag.current);
       if(baseOnly||!surface){
         detailOff();
         if(!surface)bc?.removeAttribute('data-layout-photo-surface');
-        if(!basePainted&&(baseDirty.current||!bsNow||bsNow.edges!==edges))settleLater();
+        if(!basePainted&&(baseDirty.current||!bsNow))settleLater();
         return;
       }
+      if(!viewOnly&&!editPresentation.current&&!liveDrag.current&&(frontOk||!!bsNow&&!baseDirty.current&&!bsNow.dark)){
+        /* 底圖馬上會換成對齊的（換上就是最清楚的），或現在這張已經是最清楚的：不用再畫一次 */
+        if(baseComing||frontFull){paintedView.current=painted;return;}
+        /* 畫面上的內容是對的，只是還能更清楚：不在這一格畫，停下來再補 */
+        if(!settle||strips.current){paintedView.current=painted;settleLater();return;}
+        if(surface.pixelWidth*surface.pixelHeight>BIG){detailBehind();return;}
+      }
+      strips.current?.stop();   // 這次要當場整張畫：背後那張用不到了
       cv.style.display='block';
       // 長按互換時要變暗的格子跟著這一次的畫面參數一起交給著色器（見 seamlessPreview 的 dim）
       (surface.view as {dims?:number[]}).dims=dims;
@@ -435,8 +584,8 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       let detailOk=true;const detailResized=cv.width!==W||cv.height!==H;
       if(cv.width!==W)cv.width=W;if(cv.height!==H)cv.height=H;
       if(detailResized)delete cv.dataset.seamPainted;
-      cv.style.width=`${surface.width}px`;cv.style.height=`${surface.height}px`;
-      cv.style.transform=`matrix(${surface.transform.join(',')})`;cv.style.clipPath=`polygon(${surface.clip})`;
+      const place=surface.raster;cv.style.width=`${place.width}px`;cv.style.height=`${place.height}px`;
+      cv.style.transform=`matrix(${place.transform.join(',')})`;cv.style.clipPath=`polygon(${place.clip})`;
       // 記下這張是在哪一種「貼邊狀態」下畫的、當時的裁切（見下面 boxClipIfEdgesChanged）
       cv.dataset.edges=edges;cv.dataset.clip=cv.style.clipPath;
       if(editPresentation.current&&!fused){
@@ -561,17 +710,19 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
       if(import.meta.env.DEV){shown.dataset.paintCount=String(Number(shown.dataset.paintCount||0)+1);shown.dataset.rasterView=JSON.stringify(surface.rasterView);shown.dataset.sourceKeys=JSON.stringify([...resources.current.values()].map(r=>r.key));}
       if(settleAfterPaint||(!basePainted&&baseDirty.current))settleLater();
       // 清晰那張這一格畫成功，過期的底圖才藏；沒畫成就讓底圖（就算舊一點）繼續顯示，下一格再試
-      if(bc){const b=baseState.current,stale=!b||baseDirty.current||b.edges!==edges;bc.style.visibility=detailOk&&stale?'hidden':'';}
+      if(bc){const b=baseState.current,stale=!b||baseDirty.current;bc.style.visibility=detailOk&&stale?'hidden':'';}
       /* 12/15 re79：佈局放大中有一格最上面那張照片邊緣露出底下的顏色 → 逐格錄影時記下每次真的重畫（時間、尺寸、是不是手勢中、底圖藏了沒、畫成功沒） */
-      {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev:'lay',sig:`${viewOnly?'v':''}${gesture?'g':''} ${cv.width}x${cv.height} hr${headroom.toFixed(2)} ok${+detailOk} rs${+detailResized} base${bc?bc.style.visibility||'shown':'-'}`});}
+      {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),ev:'lay',ms:performance.now()-lastPaintAt.current,px:cv.width*cv.height,sig:`${viewOnly?'v':''}${gesture?'g':''} ${cv.width}x${cv.height} hr${headroom.toFixed(2)} ok${+detailOk} rs${+detailResized} base${bc?bc.style.visibility||'shown':'-'}`});}
+      if(detailOk){darkCells.current=seamSharedIncomplete();frontKey.current=flatShown||darkCells.current?'':key;frontPartial.current=seamSharedPartial()?seamTextureEpoch():-1;}
+      if(detailOk&&!sources.some(s=>!s)&&!seamSharedIncomplete())shownId.current=contentId;
       if(!detailOk&&retries.current++<5)schedule();else if(detailOk)retries.current=0;
     };
     // 任何一格出錯（例如畫布記憶體不夠）都不能讓佈局整個不見：底圖留著，下一格再試
     drawRef.current=(viewOnly=false,settle=false)=>{
-      try{drawImpl(viewOnly,settle);}
-      catch(e){const b=baseRef.current;if(b&&baseState.current)b.style.visibility='';console.warn('layout paint failed',e);if(retries.current++<5)schedule();}
+      try{drawImpl(viewOnly,settle);if(clipHost.current)clipHost.current.dataset.photosReady=String(!cellsDark());}
+      catch(e){const b=(baseSwapped.current?baseRefB:baseRef).current;if(b&&baseState.current)b.style.visibility='';console.warn('layout paint failed',e);if(retries.current++<5)schedule();}
     };
     drawRef.current();
   },[cells,rects,width,height,gapProp,radiusProp,revision,fusion,(dims||[]).join(','),copiesVersion]);
-  return <div ref={clipHost} data-layout-photo-clip style={{position:'absolute',left:0,top:0,width:`${width}px`,height:`${height}px`,pointerEvents:'none',zIndex:0}}><svg ref={plane} data-layout-photo-plane viewBox={`0 0 ${width} ${height}`} width={width} height={height} preserveAspectRatio="none" aria-hidden style={{position:'absolute',left:0,top:0,pointerEvents:'none',zIndex:0,overflow:'hidden'}}><g opacity={0}><circle data-layout-probe cx={0} cy={0} r={.005}/><circle data-layout-probe cx={width} cy={0} r={.005}/><circle data-layout-probe cx={0} cy={height} r={.005}/></g></svg><canvas ref={baseRef} data-layout-base style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0,display:'none'}}/><canvas ref={ref} data-layout-photo-surface style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0}}/><canvas ref={editSurface} style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0,display:'none'}}/></div>;
+  return <div ref={clipHost} data-layout-photo-clip style={{position:'absolute',left:0,top:0,width:`${width}px`,height:`${height}px`,pointerEvents:'none',zIndex:0}}><svg ref={plane} data-layout-photo-plane viewBox={`0 0 ${width} ${height}`} width={width} height={height} preserveAspectRatio="none" aria-hidden style={{position:'absolute',left:0,top:0,pointerEvents:'none',zIndex:0,overflow:'hidden'}}><g opacity={0}><circle data-layout-probe cx={0} cy={0} r={.005}/><circle data-layout-probe cx={width} cy={0} r={.005}/><circle data-layout-probe cx={0} cy={height} r={.005}/></g></svg><canvas ref={baseRef} data-layout-base style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0,display:'none'}}/><canvas ref={baseRefB} data-layout-base width={1} height={1} style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0,display:'none'}}/><canvas ref={ref} data-layout-photo-surface style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0}}/><canvas ref={refB} width={1} height={1} style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0,display:'none'}}/><canvas ref={editSurface} style={{position:'absolute',left:0,top:0,transformOrigin:'0 0',pointerEvents:'none',zIndex:0,display:'none'}}/></div>;
 }

@@ -31,6 +31,7 @@ void main() {
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
+import { retireGl } from './glRetire';
 import { GRADE_GLSL, bindGradeUniforms, type GradeFast } from './colorGrade';
 import type { LocalBase } from './localTone';
 
@@ -241,6 +242,18 @@ const compile = (gl: WebGL2RenderingContext, type: number, src: string) => {
   }
   return sh;
 };
+/** 只把編譯、連結丟出去，不問結果（問的那一下主執行緒會停下來等編完） */
+const beginProgram = (gl: WebGL2RenderingContext): WebGLProgram => {
+  const prog = gl.createProgram()!;
+  for (const [type, src] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, FRAG]] as const) {
+    const sh = gl.createShader(type)!;
+    gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh); gl.deleteShader(sh);   // 掛著的時候不會真的被刪
+  }
+  gl.bindAttribLocation(prog, 0, 'aPos');
+  gl.linkProgram(prog);
+  return prog;
+};
+const started = new WeakMap<WebGLRenderingContext, WebGLProgram>();
 
 /* 來源畫布這一格只有一小塊變了（例如拼圖裡只調了一張照片）：呼叫端標記那一塊，
    setSourceImage 就只重傳那一塊（texSubImage2D），不必整張重傳 —— 結果跟整張重傳逐位元相同。
@@ -312,7 +325,7 @@ export class LutGpu {
     /* 建不起來（著色器編不過等）：把剛拿到的 GPU 環境交還給系統，不然它會一直佔著一個名額 */
     let g: LutGpu | null = null;
     try { g = LutGpu.build(canvas, gl, false); } finally {
-      if (!g) { try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* 收不掉算了 */ } canvas.width = canvas.height = 1; }
+      if (!g) { retireGl(gl); canvas.width = canvas.height = 1; }
     }
     return g;
   }
@@ -324,6 +337,18 @@ export class LutGpu {
   static createOn(gl: WebGL2RenderingContext): LutGpu | null {
     if (!(gl.canvas instanceof HTMLCanvasElement)) return null;
     return LutGpu.build(gl.canvas, gl, true);
+  }
+
+  /** 空檔預熱的前半：先把著色器丟給顯示卡編，編好才回來（主執行緒不用停下來等），之後 createOn 只是收結果 */
+  static async start(gl: WebGLRenderingContext | null, stale: () => boolean): Promise<void> {
+    if (!(gl instanceof WebGL2RenderingContext) || started.has(gl)) return;
+    const p = beginProgram(gl); started.set(gl, p); gl.flush();
+    const ext = gl.getExtension('KHR_parallel_shader_compile');
+    for (let n = 0; n < 40; n++) {
+      await new Promise(r => setTimeout(r, 50));
+      if (stale() || gl.isContextLost() || started.get(gl) !== p) return;
+      if (ext ? gl.getProgramParameter(p, ext.COMPLETION_STATUS_KHR) !== false : n >= 3) return;
+    }
   }
 
   private static build(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, shared: boolean): LutGpu | null {
@@ -342,15 +367,9 @@ export class LutGpu {
       if (/swiftshader|llvmpipe|softpipe|software|microsoft basic/.test(name) && !(globalThis as any).__ABAI_ALLOW_SOFT_GL) return null;
     } catch { /* 拿不到就當作是真的顯示卡 */ }
 
-    const vs = compile(gl, gl.VERTEX_SHADER, VERT);
-    const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG);
-    if (!vs || !fs) return null;
-    const prog = gl.createProgram()!;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.bindAttribLocation(prog, 0, 'aPos');
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+    const prog = started.get(gl) ?? beginProgram(gl);
+    started.delete(gl);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.warn('[lutGpu] shader failed:', gl.getProgramInfoLog(prog)); gl.deleteProgram(prog); return null; }
     gl.useProgram(prog);
 
     // 一個覆蓋整個畫面的三角形，比兩個三角形的方塊少一次頂點處理
@@ -958,8 +977,7 @@ precision highp float;uniform sampler2D uImage;in vec2 vUv;out vec4 fragColor;vo
       if (this.quad) gl.deleteBuffer(this.quad); gl.deleteProgram(this.prog);
       this.lost = true; return;
     }
-    const ext = this.gl.getExtension('WEBGL_lose_context');
-    try { ext?.loseContext(); } catch { /* 收不掉算了 */ }
+    retireGl(this.gl);
     /* 跟 LutRenderer.dispose 一樣：畫布本身也縮成 1×1。只交還 GPU 環境時，畫布還留著原尺寸
        （實機紀錄：修圖關掉後還佔著 3265×2449、30MB，回主頁也不放） */
     this.lost = true;

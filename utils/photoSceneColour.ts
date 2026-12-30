@@ -1,3 +1,4 @@
+import { retireGl } from './glRetire';
 import {uniformLocation} from './uniformLocation';
 import {bakePhotoFxLut,colorKeyOf,getLoadedLut,getPreparedFilterPair,hasPhotoFx,photoFxParams,type PhotoFx} from './photoFx';
 import {copyPixelDither} from './photoPixelCore';
@@ -122,7 +123,7 @@ export class PhotoSceneColour {
   const gl=this.gl;if(!this.ready||main.width>gl.getParameter(gl.MAX_TEXTURE_SIZE)||main.height>gl.getParameter(gl.MAX_TEXTURE_SIZE))return false;
   this.canvas.width=main.width;this.canvas.height=main.height;
   for(let i=0;i<3;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,this.textures[i]);
-   if(this.colourSpace.colorSpace==='display-p3'&&!this.colourSpace.directUpload){const data=scenes[i].getContext('2d')!.getImageData(0,0,scenes[i].width,scenes[i].height).data;gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,scenes[i].width,scenes[i].height,0,gl.RGBA,gl.UNSIGNED_BYTE,data);}
+   if(this.colourSpace.colorSpace==='display-p3'&&!this.colourSpace.directUpload){const data=scenes[i].getContext('2d')!.getImageData(0,0,scenes[i].width,scenes[i].height,{colorSpace:'display-p3'}).data;gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,scenes[i].width,scenes[i].height,0,gl.RGBA,gl.UNSIGNED_BYTE,data);}
    else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,scenes[i]);}
   this.signature=signature;this.width=main.width;this.height=main.height;this.scale=scale;this.key='';this.film=undefined;
   this.generation++;this.requestedKey='';this.pending=null;
@@ -249,5 +250,5 @@ export class PhotoSceneColour {
   this.paired=!!plain;gl.uniform1i(uniformLocation(gl,this.program!,'paired'),plain?1:0);
   if(plain){gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_3D,this.plainLut);gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,32,32,32,gl.RGBA,gl.FLOAT,plain);}
  }
- dispose(){this.worker?.terminate();this.worker=null;this.pending=null;this.canvas.remove();this.canvas.width=this.canvas.height=1;this.gl?.getExtension('WEBGL_lose_context')?.loseContext();this.gl=null;this.program=null;this.signature='';}
+ dispose(){this.worker?.terminate();this.worker=null;this.pending=null;this.canvas.remove();retireGl(this.gl);this.canvas.width=this.canvas.height=1;this.gl=null;this.program=null;this.signature='';}
 }

@@ -10,15 +10,16 @@ import { SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { isDarkSwatch } from '../utils/swatch';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { ImportSpinner } from './BusySpinner';
+import { editorTurn } from '../utils/editorWarmup';
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect } from 'react';
-import { saveDraft as saveToolDraft } from '../utils/toolDraft';
+import { saveDraft as saveToolDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { Icon } from './Icon';
 import { useAlignPad, ALIGN_FILL_CSS, paintedWhenDecoded, useOriginalImage, drawOriginalInto, centerViewToShared, sharedToCenterView, type AlignRect, type StudioViewApi } from './studioAlign';
 import { ChevronLeft } from 'lucide-react';
 import { SaveButton } from './SaveButton';
 import { ExportActionLift } from './ExportActionLift';
 import {useStandaloneToolViewport,standaloneToolViewportCSS} from '../utils/useStandaloneToolViewport';
-import type { ExitChoice } from '../types';
+import type { RequestExit } from '../types';
 import {
   Rect, LiquifyMode, LiquifyField,
   BRUSH_REF_WIDTH, DEFAULT_BRUSH, BRUSH_RANGE, LIP_PRESETS, LIQUIFY_SCALE,
@@ -32,7 +33,7 @@ import { findHealSource, fallbackHealSource, sideHealSource, applyHeal, strokeCo
 import { safeScale } from '../utils/exportLimits';
 import { useStudioGeo } from './studioGeo';
 import { isGeoIdentity, type GeoParams } from '../utils/compose';
-import { fullResFromProcessed } from '../utils/fullResExport';
+import { fullResFromProcessed, requireFullSize } from '../utils/fullResExport';
 import { StrokeLayer, STROKE_INNER, wrinkleStrength, smoothStrength, smoothInvalidate, type StrokeKind } from '../utils/beauty/strokeFilter';
 
 // 互動時的運算解析度。全解析度即時運算會爆手機記憶體，所以要縮，
@@ -149,13 +150,19 @@ interface Session {
   opsApplied: number;
 }
 
+// 第一次真正寫像素以前只持有原圖。縮放、調筆刷大小都不必配置第二份。
+function makeWritable(s: Session) {
+  if (s.base === s.orig) s.base = new ImageData(new Uint8ClampedArray(s.orig.data), s.W, s.H);
+}
+
 interface BeautyStudioProps {
+  onPainted?: () => void;
   imageSrc: string;
   /** 嵌在編輯器裡：照片目前的構圖（畫面照構圖顯示，作畫仍在原圖座標，見 studioGeo） */
   geo?: GeoParams | null;
   onCancel: (keepDraft?: boolean) => void;
   onHome: (keepDraft?: boolean) => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onImportNew: () => void;
   onSendToEditor: (dataUrl: string) => void;
   /** 接續上次：把存下來的操作記錄餵回來（跳出應用再回來用的） */
@@ -163,6 +170,8 @@ interface BeautyStudioProps {
   /** 嵌在「編輯」的「人像」分頁裡：不佔整個畫面、不存草稿、不導出，
       上面一列換成「取消／復原／完成」，編輯器切分頁時呼叫 commitRef 拿成品 */
   embedded?: {
+    isVisible?: () => boolean;
+    previewFor?: (src: string, w: number, h: number) => ImageData | null;
     commitRef: React.MutableRefObject<(() => StudioResult | null) | null>;
     onDone: (res: StudioResult | null) => void;
     onCancel: () => void;
@@ -209,7 +218,7 @@ export async function renderBeautyOn(src: string, ops: Op[], count: number, sess
   ctx.drawImage(img, 0, 0, FW, FH);
   const base = ctx.getImageData(0, 0, FW, FH);
   // 超過手機畫布上限的大照片：先在上限內算，最後用導向上採樣做出原尺寸（見 utils/fullResExport）
-  const big = safeScale(img.width, img.height) < 1;
+  const big = sc < 1;
   const orig = big ? base.data.slice() : null;
   const field = createLiquifyField(FW, FH);
   replayOps(ops, count, base, field, FW, FH, FW / sessionW);
@@ -220,8 +229,7 @@ export async function renderBeautyOn(src: string, ops: Op[], count: number, sess
   } else ctx.putImageData(base, 0, 0);
   if (orig) {
     const P = ctx.getImageData(0, 0, FW, FH).data; c.width = c.height = 0;
-    const u = await fullResFromProcessed(img, P, orig, FW, FH, 'image/png');
-    if (u) return u;
+    return requireFullSize(await fullResFromProcessed(img, P, orig, FW, FH, 'image/png'));
   }
   const url = await canvasToUrl(c);
   c.width = c.height = 0;
@@ -292,7 +300,7 @@ const unionRect = (a: Rect | null, b: Rect): Rect => {
 export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   imageSrc, onCancel, onHome, onRequestExit, onImportNew, onSendToEditor, initialState, embedded, align, onPainted, geo,
 }) => {
-  const initialOpsCountRef = useRef(Array.isArray(initialState?.ops) ? initialState!.ops!.length : 0);
+
   const [tool, setTool] = useState<BeautyTool>('blemish');
   const [brush, setBrush] = useState<Record<string, number>>({ ...DEFAULT_BRUSH });
   // 力度分工具記錄。共用一個值的話，液化套用預設會連帶改掉去皺的力度。
@@ -345,6 +353,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const [formatOpen, setFormatOpen] = useState(false);
   const [finalImage, setFinalImage] = useState<string | null>(null);
   /* 成品是 blob 網址：重新導出時先回收上一張，離開時也要回收 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalUrlRef = useRef<string | null>(null);
   /* 離開時晚一點再回收：導出紀錄的縮圖與分享用的檔案都是非同步去讀這個
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
@@ -528,7 +537,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const rebuild = useCallback(() => {
     const s = sessionRef.current;
     if (!s) return;
-    s.base.data.set(s.orig.data);
+    if (s.base === s.orig) makeWritable(s);
+    else s.base.data.set(s.orig.data);
     s.lq.data.fill(0);
     s.lq.max = 0;
     replayOps(s.ops, s.opsApplied, s.base, s.lq, s.W, s.H, 1);
@@ -586,20 +596,32 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const sc = Math.min(1, WORK_MAX / Math.max(img.width, img.height));
       const W = Math.max(2, Math.round(img.width * sc));
       const H = Math.max(2, Math.round(img.height * sc));
-      const c = document.createElement('canvas');
-      c.width = W; c.height = H;
-      const cx = c.getContext('2d', { willReadFrequently: true })!;
-      cx.imageSmoothingQuality = 'high';
-      cx.drawImage(img, 0, 0, W, H);
-      let orig = cx.getImageData(0, 0, W, H);
-      const blank = (d: Uint8ClampedArray) => { for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.75], [0.25, 0.75], [0.75, 0.25]]) { const i = ((Math.floor(fy * H) * W) + Math.floor(fx * W)) * 4; if (d[i + 3] !== 0 || d[i] || d[i + 1] || d[i + 2]) return false; } return true; };
-      if (blank(orig.data) && typeof createImageBitmap === 'function') {
+      const urgent = () => cancelled || !embedded || embedded.isVisible?.() !== false;
+      if (!urgent()) await editorTurn(urgent);
+      if (cancelled) return;
+      let orig = embedded?.previewFor?.(imageSrc, W, H);
+      if (!orig) {
+        const c = document.createElement('canvas');
         try {
-          const bmp = await createImageBitmap(await (await fetch(imageSrc)).blob());
-          if (cancelled) { bmp.close?.(); return; }
-          cx.clearRect(0, 0, W, H); cx.drawImage(bmp, 0, 0, W, H); bmp.close?.();
+          c.width = W; c.height = H;
+          const cx = c.getContext('2d', { willReadFrequently: true })!;
+          cx.imageSmoothingQuality = 'high';
+          cx.drawImage(img, 0, 0, W, H);
+          if (!urgent()) await editorTurn(urgent);
+          if (cancelled) return;
           orig = cx.getImageData(0, 0, W, H);
-        } catch { /* 讀不到就用原本那張 */ }
+          if (!orig.data.some((v, i) => i % 4 === 3 && v !== 0) && typeof createImageBitmap === 'function') {
+            try {
+              const bmp = await createImageBitmap(await (await fetch(imageSrc)).blob());
+              try {
+                if (cancelled) return;
+                cx.clearRect(0, 0, W, H);
+                cx.drawImage(bmp, 0, 0, W, H);
+                orig = cx.getImageData(0, 0, W, H);
+              } finally { bmp.close(); }
+            } catch { /* 保留原本讀到的像素 */ }
+          }
+        } finally { c.width = c.height = 0; }
       }
       /* 12/8 深夜：像素已經複製到工作畫布，原圖用不到了，馬上放掉（實機：留在記憶體 47MB，4800 萬像素 190MB） */
       img.onload = img.onerror = null; img.removeAttribute('src');
@@ -607,7 +629,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
 
       sessionRef.current = {
         W, H, orig,
-        base: new ImageData(new Uint8ClampedArray(orig.data), W, H),
+        base: orig,
         lq: createLiquifyField(W, H),
         ops: [], opsApplied: 0,
       };
@@ -621,7 +643,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       const saved = initialState?.ops;
       if (Array.isArray(saved) && saved.length) {
         const s2 = sessionRef.current;
-        s2.ops = saved as any;
+        makeWritable(s2);
+        s2.ops = saved.slice();
         s2.opsApplied = saved.length;
         replayOps(s2.ops, s2.opsApplied, s2.base, s2.lq, s2.W, s2.H, 1);
         setCanUndo(true);
@@ -629,7 +652,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       }
       // 還沒動任何筆刷也要先存一份：跳出去再回來至少照片還在
       saveBeautyDraft();
-      requestAnimationFrame(() => render());
+      // 先畫好才通知父層可切換，避免快切時露出未繪製的畫布。
+      render();
     };
     img.onerror = () => { if (!cancelled) setIsLoading(false); };
     img.src = imageSrc;
@@ -827,7 +851,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return pr;
   }, [brushRadius, toBase]);
 
-  const localPoint = (e: React.PointerEvent) => {
+  const localPoint = (e: Pick<PointerEvent, 'clientX' | 'clientY'>) => {
     const view = viewRef.current!;
     const s = sessionRef.current!;
     const gw = sgRef.current.clientToWork(e.clientX, e.clientY);
@@ -925,6 +949,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const beginStroke = useCallback((p: { x: number; y: number }) => {
     const s = sessionRef.current;
     if (!s || startedRef.current) return;
+    makeWritable(s);
     startedRef.current = true;
     if (cfg.current.tool === 'liquify') {
       lqBeforeRef.current = s.lq.data.slice();
@@ -1447,6 +1472,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           const [bx, by] = toBase(d.x, d.y);
           const pr = healRect(bx, by, R);
           if (pr.x >= 0 && pr.y >= 0 && pr.x + pr.w <= s.W && pr.y + pr.h <= s.H) {
+            makeWritable(s);
             if (healAt(s.base, s.W, s.H, bx, by, R)) {
               pushOp({ k: 'heal', x: bx, y: by, r: R });
               renderPixelRect(pr);
@@ -1562,17 +1588,17 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   }, [showOriginal, isLoading, render]);
 
   const requestLeave = useCallback(async () => {
-    const currentOps = sessionRef.current?.opsApplied ?? 0;
-    if (currentOps === initialOpsCountRef.current) {
+    const session = sessionRef.current;
+    const initialOps = initialState?.ops ?? [];
+    // 復原後再畫一筆，筆數可能相同，內容已經不同。
+    if (!session || (session.opsApplied === initialOps.length &&
+        initialOps.every((op, i) => op === session.ops[i]))) {
       onCancel(Boolean(initialState));
       return;
     }
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(() =>
+      saveExitDraft('beauty', imageSrc, { ops: session.ops.slice(0, session.opsApplied), __histKey:(initialState as {__histKey?:string}|null|undefined)?.__histKey })) : 'discard';
     if (choice === 'cancel') return;
-    if (choice === 'save') {
-      const s = sessionRef.current;
-      if (s) await saveToolDraft('beauty', imageSrc, { ops: s.ops.slice(0, s.opsApplied) });
-    }
     onCancel(choice === 'save');
   }, [initialState, onRequestExit, onCancel, imageSrc]);
 
@@ -1611,7 +1637,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const base = ctx.getImageData(0, 0, FW, FH);
     const k = FW / s.W;
     // 超過手機畫布上限的大照片：先在上限內算，最後用導向上採樣做出原尺寸（見 utils/fullResExport）
-    const big = safeScale(img.width, img.height) < 1;
+    const big = sc < 1;
     const orig = big ? base.data.slice() : null;
 
     const field = createLiquifyField(FW, FH);
@@ -1626,8 +1652,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     }
     if (orig) {
       const P = ctx.getImageData(0, 0, FW, FH).data; c.width = c.height = 0;
-      const u = await fullResFromProcessed(img, P, orig, FW, FH, type);
-      if (u) return u;
+      return requireFullSize(await fullResFromProcessed(img, P, orig, FW, FH, type));
     }
     try { return await canvasToUrl(c, type, q); } finally { c.width = c.height = 0; }
     } finally { img.removeAttribute('src'); }
@@ -1661,7 +1686,12 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const ops = s.ops.slice(0, s.opsApplied), W = s.W;
     return { preview: c, session: sessionIdRef.current, bake: (src: string) => renderBeautyOn(src, ops, ops.length, W), aligned: !beautyMovesPixels(ops) && !(s.lq.max > 0) };
   };
-  if (embedded) embedded.commitRef.current = takeResult;
+  useLayoutEffect(() => {
+    if (!embedded) return;
+    const ref = embedded.commitRef;
+    ref.current = takeResult;
+    return () => { if (ref.current === takeResult) ref.current = null; };
+  });
   if (embedded?.viewApi) embedded.viewApi.current.beauty = {
     get: () => { const v = viewTRef.current; return centerViewToShared(v.k, v.tx, v.ty, stageCenter()); },
     set: (sv) => { const v = sharedToCenterView(sv, stageCenter()); applyView(v.k, v.tx, v.ty); },
@@ -1669,7 +1699,6 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
   const geoReady = !sg.gh || !!sg.wrapStyle?.transform;
   useEffect(() => { if (!isLoading && geoReady) onPaintedRef.current?.(); }, [isLoading, geoReady]);
-  useEffect(() => () => { if (embedded) embedded.commitRef.current = null; }, []);
   const finishEmbedded = () => { if (embedded) embedded.onDone(takeResult()); };
 
   const handleSave = () => {
@@ -1677,28 +1706,36 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     setShowOriginal(false);
     setSaveState('processing');
     setTimeout(async () => {
-      /* 「儲存中」那一層確定畫到螢幕上才開始算 */
-      await afterBusyPainted();
-      const fmt = exportFormatRef.current;
-      /* App 裡：先做無損 PNG，交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）；做不到才照舊用網頁編碼 */
-      const png = isNative() || fmt !== 'jpg' ? await exportFullRes('image/png') : null;
-      /* 有搬過像素（液化、修補、去痘）：原圖的位置對不上成品，不補廣色域，只交給原生編碼、寫入拍攝資訊 */
-      const moved = !!sessionRef.current && (beautyMovesPixels(sessionRef.current.ops.slice(0, sessionRef.current.opsApplied)) || sessionRef.current.lq.max > 0);
-      const fin = png ? (moved ? await nativeEncodeWithMeta(png, nativePathOf(imageSrc), fmt) : await nativeFinish(png, imageSrc, fmt)) : null;
-      let url = fin ?? (fmt !== 'jpg' ? png : await exportFullRes('image/jpeg'));
-      if (!fin && fmt === 'jpg' && png) revokeUrl(png);
-      if (fin && png) revokeUrl(png);
-      /* HEIC：先做無損 PNG，再交給原生編碼器（跟編輯器同一條） */
-      if (url && fmt === 'heic' && !fin) {
-        try { const h = await exportHeicFromUrl(url); if (h) { revokeUrl(url); url = h; } } catch { /* 轉不了就存 PNG */ }
-      }
-      if (url) {
+      let png: string | null = null;
+      try {
+        /* 「儲存中」那一層確定畫到螢幕上才開始算 */
+        await afterBusyPainted();
+        const fmt = exportFormatRef.current;
+        /* App 裡：先做無損 PNG，交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）；做不到才照舊用網頁編碼 */
+        png = isNative() || fmt !== 'jpg' ? await exportFullRes('image/png') : null;
+        /* 有搬過像素（液化、修補、去痘）：原圖的位置對不上成品，不補廣色域，只交給原生編碼、寫入拍攝資訊 */
+        const moved = !!sessionRef.current && (beautyMovesPixels(sessionRef.current.ops.slice(0, sessionRef.current.opsApplied)) || sessionRef.current.lq.max > 0);
+        const fin = png ? (moved ? await nativeEncodeWithMeta(png, nativePathOf(imageSrc), fmt) : await nativeFinish(png, imageSrc, fmt)) : null;
+        let url = fin ?? (fmt !== 'jpg' ? png : await exportFullRes('image/jpeg'));
+        /* HEIC：先做無損 PNG，再交給原生編碼器（跟編輯器同一條） */
+        if (url && fmt === 'heic' && !fin) {
+          try { const h = await exportHeicFromUrl(url); if (h) { url = h; } } catch { /* 轉不了就存 PNG */ }
+        }
+        if (!url || url === 'data:,') throw new Error('無法建立成品');
+        if (url === png) png = null;
         revokeUrl(finalUrlRef.current);
         finalUrlRef.current = url;
         setFinalImage(url);
+        const project = sessionRef.current;
+        if (!embedded && project) await saveExportProject('beauty',imageSrc,{ops:project.ops.slice(0,project.opsApplied),
+          __histKey:(initialState as {__histKey?:string}|null|undefined)?.__histKey},id=>{ savedProjectRef.current={id,output:url}; });
         setSaveState('success');
+      } catch {
+        setSaveState('idle');
+        alert('人像成品儲存失敗，已保留編輯，請重試。');
+      } finally {
+        if (png) revokeUrl(png);
       }
-      else setSaveState('idle');
     }, 40);
   };
 
@@ -1807,7 +1844,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         <div data-export-screen className="absolute inset-0 z-[110] bg-black flex flex-col">
           <ExportActionLift />
           <header className="h-14 flex items-center px-5 shrink-0 z-20 bg-black/40 backdrop-blur-xl">
-            <button
+            <button aria-label="返回"
               onClick={() => { onHome(); }}
               className="p-2 -ml-2 text-[#888] hover:text-white transition-colors active:scale-90"
             >
@@ -1821,7 +1858,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
             </div>
           </div>
           <div data-export-actions className="flex flex-col gap-3 px-6 pb-8">
-            <SaveButton urls={finalImage ? [finalImage] : []} />
+            <SaveButton onSaved={savedProjectRef.current?.output === finalImage && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={finalImage ? [finalImage] : []} />
             <button
               onClick={() => onSendToEditor(finalImage)}
               className="h-12 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase hover:bg-white/10 active:scale-95 transition-all text-xs"
@@ -1880,7 +1917,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
         <header className="h-14 relative flex items-center justify-between px-4 shrink-0 bg-black/40 backdrop-blur-xl z-20">
           <div className="w-24">
             {/* 退出鍵跟經典拼圖同一顆：左箭頭、同樣的顏色與按壓回饋 */}
-            <button onClick={requestLeave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
+            <button aria-label="返回" onClick={requestLeave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
               <ChevronLeft size={22} />
             </button>
           </div>

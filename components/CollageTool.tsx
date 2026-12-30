@@ -1,3 +1,10 @@
+import type { AdjustmentInput } from '../utils/layoutLogic';
+import type { CollageTemplate } from '../utils/homeTemplates';
+import { aperturePhoto, releaseQueue } from '../utils/collageHandoff';
+import { regionPinchAxis } from '../utils/regionPinch';
+import { pinchRotation } from '../utils/pinchTransform';
+import { collectRecording, videoReachesEnd } from '../utils/videoCompletion';
+import {RegionLiveRange} from './RegionLiveRange';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { measureCollageRasterWeights } from '../utils/collageRasterAudit';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -10,7 +17,8 @@ import { swatchEdge } from '../utils/swatch';
 import { paintTextBg, paintTextShadow, layoutText, drawTextRuns, drawUnderline, needsTextLayout, textInkShift, textInkShiftX, inkExtent, drawTextRunsAnimated, textFillStyle, setRunGradient, paintOuterStroke, paintTextDepth, paintDecoLines, textEffectPad } from '../utils/textDeco';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from '../utils/waveWarp';
-import { snapHaptic } from '../utils/haptics';
+import { snapHaptic, haptic } from '../utils/haptics';
+import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { nativeImage, blobToNativeFile } from '../utils/nativeImage';
@@ -20,10 +28,10 @@ import { exportTiled, lastTiledFailure, TILE_MAX_SIDE, type InspectTiledOriginal
 import { frameBudgetOk, runMeasured } from '../utils/frameBudget';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { reframeBasePhoto } from '../utils/reframeBasePhoto';
-import {MASK_SHAPE_ITEMS,isBackdropMask,maskSampleReach,maskGeometry,maskDefaults,drawBackdropMask,drawBackdropMaskBatch,disposeBackdropMasks,type BackdropMaskLayer,type BackdropPhotoLayer} from '../utils/backdropMasks';
+import {MASK_SHAPE_ITEMS,isBackdropMask,maskSampleReach,maskGeometry,maskDefaults,drawBackdropMask,drawBackdropMaskBatch,disposeBackdropMasks,trimBackdropMasks,type BackdropMaskLayer,type BackdropPhotoLayer} from '../utils/backdropMasks';
 import {sliderHeld,SLIDER_RELEASE_EVENT} from '../utils/sliderTouch';
 import {BackdropMaskControls} from './BackdropMaskControls';
-import { previewViewport } from '../utils/previewViewport';
+import { previewViewport, type SceneWindow } from '../utils/previewViewport';
 import { LinkGlowTiles } from '../utils/linkGlowTiles';
 import { useKeyboardRecovery } from '../utils/useKeyboardRecovery';
 import { KeyboardSafeInput } from './KeyboardSafeInput';
@@ -44,11 +52,15 @@ import { patternEntranceRanks, type PatternDirection } from '../utils/patternEnt
 import { PREMIUM_GLASS } from '../utils/premiumGlass';
 import { exportHeic } from '../utils/heicExport';
 import { CreativeSeamless } from '../utils/creativeSeamless';
-import { StableSceneTiles, SCENE_TILE_MAX_PIXELS, type SceneWindow } from '../utils/stableSceneTiles';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
+import { frameLine, crispStroke, snapFrame, refitFrames } from '../utils/selectionFrame';
+import { imgShapeXform as frameShapeXform } from '../utils/gridShapePaint';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
-import { setCoarseCube, punchWorking, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, type LayerSpatial } from '../utils/nativeCollageLayer';
+import { holdTimeout } from '../utils/holdTimer';
+import { panLimit, rubber, rubberK, settleAt, settled, settleTarget, SETTLE_MS } from '../utils/viewElastic';
+import { canvasCopy, canvasDissolve, canvasFree, canvasMix, smooth } from '../utils/canvasDissolve';
+import { overlayTheme, canvasPngOffMain, setCoarseCube, setWebMotion, isWebMotion, punchWorking, setLayerCamProvider, setLayerCamSetter, setLayerFitSetter, NativeCollageLayer, nativeCollageLayerWanted, nativeCellPath, splitPhotoOptics, nativeSeriesOk, type LayerSpatial, type LayerGlobal } from '../utils/nativeCollageLayer';
 import { nativePathOf, rememberNativePath } from '../utils/nativeBridge';
 import { surfaceGl } from '../utils/fxSurfaceGl';
 import {emptyCellSeparators,SOLID_PLUS_PATH} from '../utils/photoCellChrome';
@@ -65,7 +77,7 @@ import { scoreRandomFeedback, SCORE_RANDOM_BTN } from '../utils/scoreFeedback';
 import {DEFAULT_COLORS,CREATIVE_MASK_COLORS,STROKE_COLORS,TEXT_COLORS as NEW_TEXT_COLORS} from '../utils/colorPalettes';
 import type { PhotoRegion } from '../utils/creativePhotoLayout';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
-import { saveDraft as saveToolDraftImpl } from '../utils/toolDraft';
+import { saveDraft as saveToolDraftImpl, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
 import { patternDefaultSize } from '../utils/patternDefaults';
 import { Download, RefreshCw, Type, Circle, Heart, Star, Square, Shapes, Hexagon, Blocks, Sparkles, Asterisk, Crop, Palette, X, Plus, ChevronLeft, ArrowLeft, Paintbrush, Eraser, MousePointer, Link, Link2Off, SlidersHorizontal, MoveUp, MoveDown, Copy, Sliders, Trash2, Play, Pause, ImageIcon, Film } from 'lucide-react';
 import { Icon } from './Icon';
@@ -86,16 +98,6 @@ import {
   SymbolPicker, symbolFontReady, compositeOutlineInk, releaseGridPreviewCaches, reopenGridPreviews,
   shapePathD, shapeMiterLimit, shapeGlowBlurs, shapeFeatherBlur, drawFeatheredShapeBody, strokeCompositeShape, shapeSupportsFeather, SHAPE_DEFAULT_LINEW, SHAPE_DEFAULT_RATIO, SHAPE_DEFAULT_COLOR, shapeDefaultColorFor, SHAPE_FIT, measureShapeInk, shapeSupportsStretch, SPECIAL_LINE_KINDS, WAVE_LIKE_KINDS, STITCH_LINE_KINDS, stitchKindD, stitchGapDefault, stitchWidthForGap, GapSlider, PolaroidFormatPicker, PolaroidPhotoControls, LINE_GLOW_CAP, GRID_GLOW_CAP, lineWFromUi, lineWToUi, lineEndsOf, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, DOUBLE_CONTOUR_SHAPE_KINDS, COMPOSITE_SHAPE_KINDS, compositeInnerDefault,
 } from './GridLayoutTool';
-/* 真機 iOS 的 Canvas 字形取整與桌面 WebKit 不同；只在動畫 raster 與靜止
-   fillText 之間補回同一個實測中心。 */
-const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
-  /* 箭頭與圓弧是同一個 path、一次描邊；半透明時交接處不會累加變白。 */
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth={1.7}
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14" />
-  </svg>
-);
 
 import { DEFAULT_FONT, SYMBOL_FONT, ensureFont, fontStack, primeCanvasFont, fontEpoch, ensureTextFonts } from '../utils/fonts';
 import { drawStableText, drawGlowText, hasEmoji, shadowOnly } from '../utils/stableText';
@@ -126,9 +128,10 @@ import { ImportSpinner } from './BusySpinner';
 /* 影片：包成一個「長得跟 <img> 一樣」的來源，畫布那邊一行都不必改。
    詳細的理由與做法寫在 utils/videoSource.ts 的檔頭。 */
 import {
-  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
+  isVideoFile, isVideoEl, loadVideoEl, releaseVideoEl, videoPainted, isDark, videoToken, videoTokenOf, enablePreviewAudio, suspendPreviewAudio, resumePreviewAudio, setPreviewAudioActive,
   videosIn, rewindVideos, playVideos, pauseVideos, longestDuration, videoFrame,
 } from '../utils/videoSource';
+import { closeOnLeave } from '../utils/videoClose';
 /* IG 預覽跟經典拼圖共用同一顆元件 —— 同一份程式碼，兩邊不可能有差 */
 import { IgPreview } from './IgPreview';
 import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas } from '../utils/compose';
@@ -153,11 +156,7 @@ import { PatternIcon, patternIconUrl } from './PatternIcon';
 import { PATTERN_ORDER } from '../utils/pickerOrder';
 import { isBlurShape, blurShapeDefault } from '../utils/blurShapes';
 import { ExportActionLift } from './ExportActionLift';
-import type { ExitChoice } from '../types';
-
-// 內嵌圖示的資料保持原樣，但第一次排面板時不要每次重新解析超大的 base64 CSS 遮罩。
-// 這些小的固定資源網址跟著模組存一份就好
-const warmedPatternIcons=new Set<string>();
+import type { RequestExit } from '../types';
 
 import { pushHistory as pushHistoryEntry } from '../utils/history';
 import { randomHoles } from '../utils/collageHoleGen';
@@ -175,927 +174,24 @@ import { makeMaskTopPainter } from '../utils/collageMaskTop';
 import { renderCollageScene } from '../utils/collageScene';
 import { holeSizeOf, holeFullyInsideMask } from '../utils/collageHoles';
 import { holeHit, objectAtIn } from '../utils/collageHit';
-const PREVIEW_TIER_CAP = 4096;
+import { PREVIEW_TIER_CAP, MAX_FINAL_DIM, MAX_EXPORT_PIXELS, EXPORT_MIN_DIM, IG_GAP, IG_EDGE, MAX_VIDEO_SECONDS, MAX_PREVIEW_PIXELS, SUPERSAMPLE, ZOOM_COMP_PIXELS, previewPixelsAt } from '../utils/creativeLimits';
+import { glowSpeedToUi, glowSpeedFromUi, GLOW_SPEED_DEFAULT, GLOW_IDLES, GLOW_IDLES_OBJ, DASH_ANIMS, patternBreathSpeedFromUi, speedFromDur, motionTargetCtxOf, sharedUi, sharedFromUi, motionSwitchPatch, startMotion, motionFromUi, motionKindLists, moEnd } from '../utils/creativeMotion';
+import { warmedPatternIcons, DEFAULT_MASK_SCALE, lutIds, maskPxFor, type VidScratch, globalSettleMs, TIER_SINGLE_START, TIER_MULTI_START, TIER_OBJECT_START, whenIdle, sameHoles, objKeyOf, creativeSymbolPlacementCache, prepareCreativeSymbolPlacement, symBox, HOLE_GLOW_LEGACY_ON, CREATIVE_DUAL_INNER, creativeShapeColorFor, PARAM_GLYPH_URL, CREATIVE_MASK_DEFAULT, CREATIVE_GLOW_DEFAULT, MASK_SWATCHES, type ColorPickerProps, KOREAN_PRESETS, type CollageToolProps, texFollow, revokeOwnedLater } from '../utils/creativeLogic';
+import { ReplayIcon, shapeSlider, ParamGlyph, type ParamItem, ParamStrip, ColorPickerEmbedded, CreativeShapePicker, LiveChrome, TunePrewarm, IdleOnce, CompactSlider, LayoutIcon } from './creativeParts.tsx';
+import { lutObjectId, plainTextBox } from './creativeTextMeasure.tsx';
+export { IN_KINDS, MASK_SWATCHES, glowSpeedToUi, glowSpeedFromUi, symbolBreathe2SpeedToUi, symbolBreathe2SpeedFromUi, GLOW_SPEED_DEFAULT, GLOW_IDLES, GLOW_IDLES_OBJ, DASH_ANIMS, IDLE_KINDS, speedFromDur, nonGridWaveSpeedToUi, nonGridWaveSpeedFromUi, type MotionTargetCtx, motionTargetCtxOf, PATTERN_MO_DEFAULT, motionPickPatch, motionDefaultUi, sharedUi, sharedFromUi, motionSwitchPatch, startMotion, motionUi, motionFromUi, motionKindLists } from '../utils/creativeLogic';
 export { LINK_EASES, linkEase } from '../utils/collageAnim';
 export type { MoFrame } from '../utils/collageAnim';
 // 原本在這個檔、別的地方也在用的：照舊從這裡匯出
 export { shapePathBox, hugsShapeInk, selectionFrameGap, durFromSpeed, MO_DEFAULT, moOf };
 export type { MoCfg };
 
-/* 按鈕仍只顯示五種比例；每顆內部各有直式／橫式兩個實際方向。
-   按鈕上寫的是直式（第一次點擊）的比例，跟其他幾顆一致：9:16 第一次是直式，第二次才是橫式 16:9。 */
-/* 比例按鈕與「按了變成哪個比例」在 utils/collageActions（原生拼圖畫面同一份） */
-/* ── 四周包圍的「比例」 ────────────────────────────────────────────────
-   跟其他排版一致：滑桿上的 1/N 指的都是「遮罩那一塊相對於圖片」。
-   四周包圍的遮罩就是圖片周圍那一圈，所以 1/N ＝ 單邊的邊框寬度是圖片的 1/N。
-
-   內部仍然只存一個 maskScale ＝「中間那張照片佔畫布的比例 k」，
-   兩者的關係： k = 1 / (1 + 2b)   （b = 邊框 / 圖片）
-   b = 0 就是圖片剛好滿版，所以滑桿要比其他排版多一段尾巴走到 0 —— 也就是
-   AROUND_STEPS 比別人的 100 長一點。 */
-const AROUND_STEPS = 125;
-/** 四周包圍的預設：邊框是圖片的 1/3 */
-const AROUND_SCALE = aroundK(1 / 3);
-/** 四邊那四種排版的預設比例：遮罩佔一半（1/2） */
-const DEFAULT_MASK_SCALE = 0.5;
-/** 單邊上限（Safari Mobile 安全值） */
-/** 色表物件的編號（同一個 id 的色表重新載入會是新物件 → 新編號）：拿來當快取鍵 */
-const lutIds = new WeakMap<object, number>();
-let lutIdNext = 1;
-const lutObjectId = (lut: unknown) => { if (!lut || typeof lut !== 'object') return 0; let n = lutIds.get(lut as object); if (!n) { n = lutIdNext++; lutIds.set(lut as object, n); } return n; };
-const MAX_FINAL_DIM = 4096;
-/** 導出畫布的總像素上限。真正把分頁殺掉的是「面積」不是「邊長」 */
-/* 手機（iPhone 單張畫布上限約 1677 萬像素）壓在 1600 萬，超過畫布是空的、記憶體也會爆而閃退；電腦維持 2000 萬 */
-const MAX_EXPORT_PIXELS = isMobileDevice() ? MOBILE_MAX_PIXELS : 20_000_000;
-/* 匯出的「底線解析度」（長邊）。
-   如果成品最大只到原圖那麼大（finalScale 封頂 1.0）—— 照片小的時候，
-   畫在上面的圖案、圖形、文字、連線、紋理就只分到那幾個像素，邊緣自然糊。
-   實測（量「從一邊過渡到另一邊要幾個像素」）：
-     原圖 900×600  → 成品 900×900   邊緣 2px，第 90 百分位 3px
-     原圖 2400×3200 → 成品 3600×3200 邊緣 1px，第 90 百分位 1px（96% 的邊一個像素就過渡完）
-   那些東西是用路徑畫的，給多少像素就有多利。所以長邊不足這個數就整張放大上去。
-   照片本身不會因此多出細節（它在手機上本來就是被放大來看的），
-   但所有邊緣會真正到達「一個像素過渡完」＝ 看不到鋸齒。 */
-const EXPORT_MIN_DIM = 3200;
-/** IG 預覽裡「貼文與貼文之間」的間距。頭、尾、中間統一都用這個值 */
-const IG_GAP = 14;
-/** 動態牆最上面與最下面多留的空間：多一點才滑得舒服 */
-const IG_EDGE = 48;
-/** 動態影片的長邊上限。1440 已經比手機螢幕還細，再高只是白燒編碼時間 */
-const MOTION_MAX_DIM = 2160;
-/* ── 拼圖裡有影片時的導出上限 ────────────────────────────────────────
-   1440 是給「純動畫」訂的：那種畫面全部是路徑畫出來的，1440 已經看不出
-   差別。但如果拼圖的底（或某個物件）本身就是一段 1080p／4K 的影片，
-   1440 等於把使用者的素材降級 —— 那正是「原始品質導出」要避免的事。
-   所以有影片參與時改吃這一組：長邊放到 2160、面積 5M。
-   （面積才是真正會爆的那一項：MediaRecorder 一秒要吃 30~60 張，
-   4K 那個量級手機的編碼器根本追不上，錄出來會掉格甚至整段失敗。） */
-const MOTION_MAX_DIM_VIDEO = 2160;
-const MOTION_MAX_PIXELS_VIDEO = 5_000_000;
-/** 導出影片最長錄幾秒。素材再長也要有個底，不然一按下去就回不來了 */
-const MAX_VIDEO_SECONDS = 60;
-/** 影片物件跑效果管線時固定重複使用的那幾張離屏畫布 */
-/** 預覽羽化遮罩的邊長：螢幕上的實體像素多留 25%，取 64 的倍數（放大縮小一點點不必重算） */
-const maskPxFor = (onScreenPx: number) => Math.ceil(onScreenPx * 1.25 / 64) * 64;
-type VidScratch = { geo: HTMLCanvasElement; base: HTMLCanvasElement; cv: HTMLCanvasElement; off: HTMLCanvasElement };
-/**
- * 播動畫時「一格」能用掉的像素上限。
- * 靜態時可以放到 56M（反正只烤一次），但動畫一秒要烤 30 次 ——
- * 照那個量級跑，手機的畫布記憶體幾秒內就會被系統回收（閃退回主畫面）。
- * 6M 對應到手機螢幕大約是 2 倍超取樣，正常倍率下完全用得到，
- * 只有「放到很大又同時在播」才會被壓下來。
- */
-const MAX_MOTION_PIXELS = 6_000_000;
-/**
- * 預覽時「主畫布 + 三張遮罩暫存畫布」加起來的像素預算。
- * 一張畫布是 4 bytes/px，四張加起來就是 ×4 —— 8M 像素等於 128MB，
- * 手機瀏覽器到這個量級就開始被系統回收（就是主人遇到的閃退到主畫面）。
- */
-const MAX_PREVIEW_PIXELS = 56_000_000;
-/* 超取樣：畫布要比螢幕上的裝置像素細幾倍。
-   這是「畫質」唯一的旋鈕，而且從頭到尾只有這一個數字 ——
-   下面所有跟倍率有關的計算都引用它，所以任何縮放倍率下的銳利度都一致。 */
-const SUPERSAMPLE = 1.8;
-/** 放大中、整體有空間特效時，拼整張的那張最多幾個像素（見 renderToCanvas） */
-const ZOOM_COMP_PIXELS = 5_000_000;
-/** 拖整體那一層時，手停下來多久才正式重畫。測試可以拉長（__abaiGlobalSettleMs），手還按著時截圖比對「拖動中」跟「放手後」 */
-const globalSettleMs = () => Number((globalThis as any).__abaiGlobalSettleMs) || 280;
-/* 照片一開始做多大（長邊，見 utils/photoTiers）。之後依實際需要（成品＋預覽放大）自動換更清楚的：
-   單張當底＝成品長邊上限（12MP 的 4032 原圖不動）；多張排版的每一格與浮動物件用不到那麼大。 */
-const TIER_SINGLE_START = 4096, TIER_MULTI_START = 2048, TIER_OBJECT_START = 2048;
-/**
- * 「等畫面真的畫出來、而且瀏覽器有空了再做」。
- *
- * 離開工具的那一下要做兩件重活：把整段影片讀進資料庫、收掉解碼器。
- * 它們都不急，但只要跟「切換畫面」搶同一條主執行緒，使用者感覺到的就是
- * 「按了返回，過了好久才跳出去」。requestIdleCallback 就是為這件事存在的：
- * 瀏覽器把該畫的都畫完、真的閒下來才回呼；設 timeout 當保險，
- * 不支援的瀏覽器（Safari 舊版）就退回一個夠晚的 setTimeout。
- */
-const whenIdle = (fn: () => void) => {
-  const ric = (typeof window !== 'undefined' && (window as any).requestIdleCallback) as
-    ((cb: () => void, o?: { timeout: number }) => number) | undefined;
-  if (ric) ric(() => fn(), { timeout: 2000 });
-  else setTimeout(fn, 300);
-};
-
-/**
- * 這張拼圖在某個「畫布倍率」下，主畫布加三張遮罩暫存畫布總共要幾個像素。
- * 記憶體是四張一起算的 —— 只看主畫布會低估三倍，那正是手機被回收的原因。
- */
-const previewPixelsAt = (
-  layout: string, bw: number, bh: number, maskScale: number, ps: number, maskCanvases: number,
-  canvasRatio?: string,
-) => {
-  const g = layoutGeometry(layout, bw, bh, maskScale, canvasRatio);
-  return (g.cw * g.ch + maskCanvases * g.mw * g.mh) * ps * ps;
-};
-
-/** 把 id 轉成一個穩定的數字，用來打散順序（同一顆圖案永遠拿同一格，不會閃） */
-/** 兩份圖案清單是不是完全一樣（id、位置、所屬側都沒變） */
-/* 「畫出來長什麼樣」的指紋：一顆 side:'both' 的圖案跟拆開後的
-   image + mask 兩顆畫出來一模一樣，所以要先展開再比。
-   對稱鍵按下去只是把同一批圖案換一種存法、畫面完全沒變 ——
-   那就不該佔掉一格上一步。 */
-const renderKeyOf = (list: any[]) => {
-  const out: string[] = [];
-  for (const h of list || []) {
-    const sides = (h.side || 'both') === 'both' ? ['image', 'mask'] : [h.side];
-    for (const sd of sides) out.push(`${sd}|${h.x}|${h.y}|${h.angle ?? ''}|${h.localScale ?? 1}`);
-  }
-  return out.sort().join(';');
-};
-const sameHoles = (a: any[], b: any[]) => renderKeyOf(a) === renderKeyOf(b);
-
-/** 物件的指紋。img 是 DOM 元素，不能 JSON —— 用 src 代表它。
-    poster（影片的第一格縮圖）只給面板看，跟畫出來長什麼樣無關，一起排除。 */
-const objKeyOf = (list: any[]) =>
-  (list || []).map(o => JSON.stringify({ ...o, img: undefined, poster: undefined, src: o.src || '' })).join(';');
-
-/* 圖形上的紋理（點點／條紋）已經整組搬到共用模組去了 —— 見 utils/holeShapes.ts
-   的 paintTex：兩個拼圖工具吃同一份，畫出來一定一樣。 */
-
-/* ── 符號「真正畫出來的那一塊」 ─────────────────────────────────────
-   跟圖案那邊是同一個問題、同一種解法：textAlign:'center' 對的是**前進寬度**、
-   textBaseline:'middle' 對的是 **em 方框**，兩個都不是墨水。符號大量用到組合
-   附加符號（疊在前一個字上面的小點、小星星）與冷門的 Unicode 區塊，退回系統
-   字型之後左右上下的留白常常差很多 —— 框就框不到它、也很難點到。
-   字型宣告的度量（actualBoundingBox*）在這些字上一樣不可靠，所以照圖案那邊
-   的做法：**直接畫一次、掃一次 alpha**，畫出來的像素不會騙人。
-   一種符號只量一次（字級 100），其他尺寸等比換算，量出來的東西拿去做三件事：
-     ① 新增時的框大小 ② 畫的時候把墨水中心移到框心 ③ 選取框與命中範圍
-   三邊同一份數字，框就一定框得到它。 */
-/** 回傳值都以「字級 1」為單位：w/h＝墨水大小，cx/cy＝墨水中心相對於下筆點的位移 */
-const symInk = measureSymbolInk;
-
-type CreativeSymbolPlacement = {
-  size: number;
-  w: number;
-  h: number;
-};
-const creativeSymbolPlacementCache = new Map<string, CreativeSymbolPlacement>();
-
-/* 選擇頁在 pointerdown 階段只預算使用者正在按的那一顆；click 階段直接讀快取，
-   避免 iOS 在觸控結束後才掃描整串字形 alpha，造成「點了才過一下新增」的感覺。 */
-const prepareCreativeSymbolPlacement = (
-  text: string,
-  canvasWidth: number,
-  canvasHeight: number,
-): CreativeSymbolPlacement => {
-  const cw = Math.max(1, Math.round(canvasWidth * 100) / 100);
-  const ch = Math.max(1, Math.round(canvasHeight * 100) / 100);
-  const key = `${SYMBOL_FONT}|${cw}|${ch}|${text}`;
-  const cached = creativeSymbolPlacementCache.get(key);
-  if (cached) return cached;
-
-  const ink = measureSymbolStickerInk(text, SYMBOL_FONT);
-  const short = Math.min(cw, ch);
-  const size = Math.max(12, Math.min(160, Math.round(short * 0.12),
-    Math.round((cw * 0.7) / Math.max(0.05, ink.w))));
-  const canonical = measureSymbolUnitLayout(text, SYMBOL_FONT, 100);
-  const value = {
-    size,
-    w: Math.round(Math.max(6, canonical.ink.w * size + 8)),
-    h: Math.round(Math.max(6, canonical.ink.h * size + 8)),
-  };
-  creativeSymbolPlacementCache.set(key, value);
-  return value;
-};
-
 /* 若使用者極快進頁、恰好在字體完成前預算，最終字體就緒時丟掉那批 fallback
    幾何；後續點擊仍會以最終字身重新準備，不會保留錯誤外框。 */
 symbolFontReady.then(() => creativeSymbolPlacementCache.clear());
 
-/** 一般文字「剛好包住它」的框（未經四邊擠壓的自然尺寸）。跟繪製端同一套
-    字型、粗細、字距與描邊；字型還沒載好時回傳 null（載好再量一次）。 */
-let plainTextMeasure: CanvasRenderingContext2D | null = null;
-const plainTextBox = (o: any, force = false): { w: number; h: number } | null => {
-  if (typeof document === 'undefined') return null;
-  const fam = o.fontFamily || DEFAULT_FONT, size = o.size || 40;
-  const font = `${o.italic ? 'italic ' : ''}${o.bold ? 800 : 400} ${size}px ${fontStack(fam)}`;
-  if (!force && (document as any).fonts?.check && !(document as any).fonts.check(font)) return null;
-  // 量字用的畫布重複使用（捏合時每一格都會量一次）
-  const g = plainTextMeasure || (plainTextMeasure = document.createElement('canvas').getContext('2d'));
-  if (!g) return null;
-  g.setTransform(1, 0, 0, 1, 0, 0);
-  const spacing = o.letterSpacing || 0;
-  g.font = font; primeCanvasFont(g.font); (g as any).letterSpacing = `${spacing}px`;
-  g.textAlign = 'center'; g.textBaseline = 'middle';
-  const m = g.measureText(o.text || ' ');
-  const pad = Math.max(8, size * .12), stroke = (o.strokeWidth || 0) * size / 40;
-  // 多行或直排：框照段落排版的大小（跟繪製同一支 layoutText）
-  const ep = textEffectPad(o, size);
-  if ((o.text || '').includes('\n') || o.vertical) {
-    const L = layoutText(g, o, o.text || ' ', size, size * (o.lineHeight ?? 1.12), spacing);
-    return { w: Math.max(12, L.w + (pad + stroke) * 2 + ep.w * 2), h: Math.max(12, (L.vertical ? L.h : L.h + size * .25) + (pad + stroke) * 2 + ep.h) };
-  }
-  // 表情符號 iPhone 量得偏小（見 utils/stableText 的 emojiSafeInk），框至少撐到它真正的高度
-  // 實際像素量到的墨水（Safari 量字有些字體差很多）：框至少包住它；繪製時墨水會置中在框裡
-  const ink = inkExtent(g, o.text || ' ');
-  const half = Math.max(m.actualBoundingBoxAscent || size * .6, m.actualBoundingBoxDescent || size * .4, hasEmoji(o.text || '') ? size * .62 : 0,
-    ink ? (ink[3] - ink[2]) / 2 : 0);
-  return {
-    w: Math.max(12, m.width - spacing + (pad + stroke) * 2 + ep.w * 2, ink ? ink[1] - ink[0] + (pad + stroke) * 2 + ep.w * 2 : 0),
-    h: Math.max(12, half * 2 + (pad + stroke) * 2 + ep.h),
-  };
-};
-
-/** 依符號的內容與字級算出「剛好包住它」的框（含一點點留白，才好按） */
-const symBox = (str: string, fam: string, size: number) => {
-  return sharedSymbolBox(str, fam, size);
-};
-
-/**
- * 圖形調整面板裡「點一下打開調色盤」的那一列。
- * 樣式跟連線顏色、文字的描邊／發光顏色逐項相同。
- */
-/* 這裡刻意不放 key：兩顆顏色（點點、發光）是同一個父層的兩個相鄰子節點、
-   標題又都叫「顏色」，拿 label 當 key 就變成**同一個父層裡兩個一樣的 key** ——
-   React 的比對會亂掉：開開關關會愈疊愈多顆，切換的瞬間也會閃一下。
-   它們的位置是固定的（左、右），本來就不需要 key。 */
-const shapeColorRow = (label: string, value: string, onOpen: () => void) => (
-  <div
-    className="h-[47px] flex items-center justify-between bg-[#111] px-3 border border-[#222] rounded-[6px] cursor-pointer hover:bg-[#151515] transition-colors"
-    onClick={onOpen}
-  >
-    <span className="text-[10px] font-bold text-[#888]">{label}</span>
-    <div className="flex items-center gap-2">
-      <span className="text-[9px] font-mono text-white/40">{value}</span>
-      <div className={`w-6 h-5 rounded-[4px] shadow-inner ${swatchEdge(value, 'border border-white/10')}`} style={{ backgroundColor: value }} />
-    </div>
-  </div>
-);
-
-/** 舊草稿的圖案發光只有「開」：換成滑桿上的 50，光暈大小跟改版前開啟時一樣 */
-const HOLE_GLOW_LEGACY_ON = 50;
-/* 創意拼圖的圖形一律預設白色（跨頁拼圖維持原本的預設色）。
-   雙色圖形外面白色、裡面的圖案改用原本外框那個灰綠色，兩層才分得出來。
-   遮罩類圖形不吃這個顏色，維持原本的預設。 */
-const CREATIVE_DUAL_INNER = '#C4D1C6';
-const creativeShapeColorFor = (kind: string) => isBackdropMask(kind) ? shapeDefaultColorFor(kind) : '#FFFFFF';
-
-
-/** 圖形調整面板用的滑桿。拖動中數字由這顆自己顯示（走即時通道時工具的狀態要放開才更新）；
-    onActive：手指按上／放開（貼圖的滑桿用它走即時通道） */
-const ShapeSliderC: React.FC<{ label: string; value: number; min: number; max: number; onVal: (v: number) => void; onActive?: (a: boolean) => void }> = ({ label, value, min, max, onVal, onActive }) => {
-  const [shown, setShown] = useState(value);
-  const dragging = useRef(false);
-  useEffect(() => { if (!dragging.current) setShown(value); }, [value]);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex justify-between items-center">
-        <span className="text-[11px] font-bold text-white/70">{label}</span>
-        <span className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded text-white">{shown}</span>
-      </div>
-      {/* 全 App 的滑桿軌道統一成同一種細度（跟「編輯」的濾鏡滑桿一樣） */}
-      <div className="slider-wrap" style={{ height: 16 }}>
-        <SmoothRange
-          min={min} max={max} step={1} value={value}
-          onValue={v => { const r = Math.round(v); setShown(r); onVal(r); }}
-          onInteractionChange={a => { dragging.current = a; onActive?.(a); if (!a) setShown(value); }}
-          className="premium-slider w-full"
-          style={{ touchAction: 'none' }}
-        />
-      </div>
-    </div>
-  );
-};
-const shapeSlider = (label: string, value: number, min: number, max: number, onVal: (v: number) => void, onActive?: (a: boolean) => void) => (
-  <ShapeSliderC key={label} label={label} value={value} min={min} max={max} onVal={onVal} onActive={onActive} />
-);
-
-/* 一根共用的滑桿＋下面一排可以左右滑的功能鍵（跟「編輯 → 調節」同一種操作）：
-   點哪一顆，上面那根滑桿就改調哪一個。參數很多的圖形（散落圖形邊框）用這個，
-   不用一次攤開七根滑桿。 */
-/* 功能鍵圖示：SVG 只當遮罩、用 currentColor 整塊填（跟遮色片那排一樣），
-   半透明的顏色下線條交會處不會疊成比較白的點。 */
-const PARAM_GLYPH: Record<string, string> = {
-  /* 範圍：跟遮色片「平滑」同一顆（實心小圓＋外圈虛線） */
-  range: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="8" stroke-dasharray="1.5 2.5"/>',
-  gap: '<path d="M4 12h16M7.5 8.5 4 12l3.5 3.5M16.5 8.5 20 12l-3.5 3.5"/>',
-  size: '<path d="M7 17 17 7M12 7h5v5M7 12v5h5"/>',
-  /* 大小變化：一大一小兩顆圓（跟遮色片「筆刷大小」同一種意思） */
-  sizeVar: '<circle cx="9" cy="15" r="4"/><circle cx="16.5" cy="7.5" r="2.5"/>',
-  angle: '<path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20 4v5h-5"/>',
-  glow: '<circle cx="12" cy="12" r="3.2"/><path d="M12 4v1.8M12 18.2V20M4 12h1.8M18.2 12H20M6.3 6.3l1.3 1.3M16.4 16.4l1.3 1.3M6.3 17.7l1.3-1.3M16.4 7.6l1.3-1.3"/>',
-};
-const PARAM_GLYPH_URL: Record<string, string> = Object.fromEntries(Object.entries(PARAM_GLYPH).map(([k, body]) => [k,
-  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`)}")`]));
-const ParamGlyph = ({ k }: { k: string }) => (
-  <span aria-hidden className="block w-[19px] h-[19px] bg-current" style={{ WebkitMaskImage: PARAM_GLYPH_URL[k], maskImage: PARAM_GLYPH_URL[k], WebkitMaskSize: '100% 100%', maskSize: '100% 100%' }} />
-);
-type ParamItem = { key: string; label: string; icon: React.ReactNode; value: number; def: number; min: number; max: number; onChange: (v: number) => void; disabled?: boolean };
-const ParamStrip: React.FC<{ items: ParamItem[]; onActive?: (a: boolean) => void }> = ({ items, onActive }) => {
-  const [active, setActive] = useState(items[0]?.key);
-  const cur = items.find(i => i.key === active && !i.disabled) || items.find(i => !i.disabled) || items[0];
-  if (!cur) return null;
-  return (
-    <div data-param-strip>
-      <div className="px-2">{shapeSlider(cur.label, cur.value, cur.min, cur.max, cur.onChange, onActive)}</div>
-      <div className="flex justify-center gap-0.5 mt-3">
-        {items.map(it => {
-          const on = it.key === cur.key;
-          return (
-            <button key={it.key} data-param-key={it.key} disabled={it.disabled} aria-pressed={on} onClick={() => setActive(it.key)}
-              className={`flex flex-col items-center gap-1 shrink-0 w-[52px] ${it.disabled ? 'opacity-30' : ''}`}>
-              <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors duration-150 ${on ? 'bg-white text-black' : 'bg-white/[0.06] text-white/60'}`}>{it.icon}</div>
-              <span className={`text-[9px] font-bold tracking-tighter whitespace-nowrap ${on ? 'text-white' : 'text-white/40'}`}>{it.label}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-};
-const easeOutElastic = (p: number) => {
-  if (p <= 0 || p >= 1) return p <= 0 ? 0 : 1;
-  const c4 = (2 * Math.PI) / 3;
-  return Math.pow(2, -10 * p) * Math.sin((p * 10 - 0.75) * c4) + 1;
-};
-
-/**
- * 進場／離場動畫。第一個是最普通的「淡入」——大部分時候就是要它，
- * 所以放在第一顆，不用每次都往後找。離場用的是同一份清單，只是倒著跑。
- */
-export const IN_KINDS: { id: string; name: string }[] = [
-  { id: 'none', name: '無' },
-  { id: 'pop', name: '果凍' },
-  { id: 'fade', name: '淡入' },
-  { id: 'rise', name: '升起' },
-  { id: 'drop', name: '落下' },
-  { id: 'spin', name: '旋轉' },
-  { id: 'flip', name: '翻轉' },
-  // 這兩個是特別做的：一個會落地彈兩下，一個是從側邊甩進來再晃回正
-  { id: 'bounce', name: '彈跳' },
-  { id: 'spring', name: '流星' },
-];
-/* 散落圖形邊框：沒有翻轉；果凍分成 I（每顆同時）和 II（從左上順時針一顆一顆） */
-const SCATTER_IN_KINDS = IN_KINDS.filter(k => k.id !== 'flip' && k.id !== 'bounce')
-  .flatMap(k => k.id === 'pop' ? [{ id: 'pop', name: '果凍I' }, { id: 'pop-seq', name: '果凍II' }] : [k]);
-/* 果凍II 的速度：滑桿 0～100 對應舊刻度約 3～70（預設 70 ＝ 舊的 50） */
-const seqSpeedToUi = (sp: number) => Math.round(Math.max(0, Math.min(100, (sp - 10 / 3) * 1.5)));
-const seqSpeedFromUi = (ui: number) => 10 / 3 + Math.max(0, Math.min(100, ui)) * 2 / 3;
-/* 樂譜 3～6：沒有旋轉；果凍分成 l（整張一起）和 ll（先從左到右畫出五線譜，再一顆一顆音符果凍出場） */
-const SCORE_IN_KINDS = IN_KINDS.filter(k => k.id !== 'spin' && k.id !== 'bounce')
-  .flatMap(k => k.id === 'pop' ? [{ id: 'pop', name: '果凍l' }, { id: 'score-seq', name: '果凍ll' }] : [k]);
-const LINE_IN_KINDS = [...IN_KINDS.filter(k => k.id !== 'spring'), { id: 'draw', name: '畫筆' }];
-const GRID_IN_KINDS = IN_KINDS.map(k => k.id === 'spring' ? { id: 'grid-wave', name: '波浪' } : k);
-const SYMBOL_IN_KINDS = IN_KINDS.map(k => k.id === 'fade' ? { id: 'bubble', name: '泡泡' } : k.id === 'spring' ? { id: 'fade', name: '淡入' } : k);
-
-/* 遮罩用的色票。做法跟發光那組一模一樣：只轉色相、飽和度與亮度完全不動，
-   照色相由小到大排成一圈漸層。這裡放兩圈 ——
-   淡的那一圈保留以 #D2E8E1 為基準的既有色票，
-   深一點的那一圈以 #B8E3D8 為基準，兩種濃淡都給得到。
-   第一顆固定純白。 */
-const MASK_BASE_LIGHT = '#D2E8E1';
-const CREATIVE_MASK_DEFAULT = '#A8C3E6';
-/** 遮罩光暈原本的預設色（跟著舊的遮罩色，不跟著改） */
-const CREATIVE_GLOW_DEFAULT = CREATIVE_MASK_DEFAULT;
-const MASK_BASE_DEEP = '#B8E3D8';
-/** 把一個顏色拆成 HSL，只換色相繞一圈，回傳 n 顆照色相排好的顏色 */
-const hueRing = (baseHex: string, n: number): string[] => {
-  const r = parseInt(baseHex.slice(1, 3), 16) / 255;
-  const g = parseInt(baseHex.slice(3, 5), 16) / 255;
-  const b = parseInt(baseHex.slice(5, 7), 16) / 255;
-  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-  const l = (mx + mn) / 2;
-  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  let h0 = 0;
-  if (d !== 0) {
-    h0 = mx === r ? 60 * (((g - b) / d) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
-  }
-  const step = 360 / n;
-  const hues: number[] = [];
-  for (let i = 0; i < n; i++) hues.push((((h0 + i * step) % 360) + 360) % 360);
-  hues.sort((a, b2) => a - b2);
-  return hues.map(h => hslToHex(h, sat, l));
-};
-/* 色票整組搬到 utils/pattern.ts 了 —— 遮罩、紋理、條紋的兩個顏色都吃同一份，
-   所以全 App 每一個挑顏色的地方看到的色票一模一樣。這裡只是接回來。 */
-export const MASK_SWATCHES: string[] = [...CREATIVE_MASK_COLORS];
-
-/** 發光自己的常駐動畫（只有常駐，沒有離場） */
-/* 排列順序＝畫面上的順序。面板是兩欄，所以每兩個一列：
-     靜止 ｜ 閃爍
-     呼吸I ｜ 呼吸II      ← 兩顆呼吸並排
-     故障I ｜ 故障II      ← 兩顆故障並排 */
-/* 發光速度：滑桿上一律顯示 0～100，內部用的是 20～340 的倍率（÷100 才是倍率）。
-   刻度是這樣配的：滑桿 50 剛好等於內部 180 —— 也就是呼吸與故障那四款的
-   預設效果一點都沒變，只是數字從 100 變成 50，上面還留了一半可以再加快。 */
-export const glowSpeedToUi = (v: number) => Math.round((v - 20) / 3.2);
-export const glowSpeedFromUi = (u: number) => Math.round(20 + u * 3.2);
-/**
- * 符號「縮放 II」的面板固定顯示 0～100，但動畫仍使用原本的速度倍率：
- * UI 0 → 0.70、UI 100 → 1.80。預設的 1.20 因此完全不會被改快或改慢。
- */
-export const symbolBreathe2SpeedToUi = (speed: number) =>
-  Math.round(Math.max(0, Math.min(100, (speed * 100 - 70) / 1.1)));
-export const symbolBreathe2SpeedFromUi = (ui: number) =>
-  (70 + Math.max(0, Math.min(100, ui)) * 1.1) / 100;
-/** 每一種發光動畫自己的預設速度（內部值；括號是滑桿上看到的數字） */
-export const GLOW_SPEED_DEFAULT: Record<string, number> = {
-  none: 180,          // (50)
-  blink: 84,          // (20)
-  breath: 180,        // (50) 效果跟之前完全一樣
-  breath2: 180,       // (50)
-  twinkle: 180,       // (50)
-  glitch: 180,        // (50)
-};
-
-export const GLOW_IDLES: { id: string; name: string }[] = [
-  { id: 'none', name: '靜止' },
-  { id: 'blink', name: '閃爍' },
-  { id: 'breath', name: '呼吸I' },
-  { id: 'breath2', name: '呼吸II' },
-  { id: 'twinkle', name: '呼吸III' },
-  { id: 'glitch', name: '故障' },
-];
-
-/** 圖片、文字與圖形物件的發光動畫和圖案使用完全相同的完整清單。 */
-export const GLOW_IDLES_OBJ: { id: string; name: string }[] = GLOW_IDLES;
-
-/** 虛線描邊的常駐動畫 */
-export const DASH_ANIMS: { id: string; name: string }[] = [
-  { id: 'none', name: '靜止' },
-  { id: 'march', name: '跑馬燈' },
-  { id: 'draw', name: '描繪' },
-  { id: 'breath', name: '呼吸' },
-];
-
-/** 常駐動畫：進場之後、離場之前一直在動的那一層 */
-export const IDLE_KINDS: { id: string; name: string }[] = [
-  { id: 'none', name: '靜止' },
-  { id: 'float', name: '漂浮' },
-  { id: 'grid-wave', name: '波浪' },
-  { id: 'breathe', name: '縮放' },
-  { id: 'spin', name: '旋轉' },
-  { id: 'wobble', name: '搖擺' },
-  { id: 'orbit', name: '繞圈' },
-  // 特別做的：高頻又不規則的細微抖動，像手持鏡頭
-  { id: 'jitter', name: '抖動' },
-];
-const GRID_IDLE_KINDS = IDLE_KINDS;
-/* 散落圖形的常駐：波浪換成呼吸（每顆各自的透明度呼吸，跟圖案那組同一種） */
-const SCATTER_IDLE_KINDS = IDLE_KINDS.map(k => k.id === 'grid-wave' ? { id: 'scatter-breathe', name: '呼吸' } : k);
-/* 星芒：沒有繞圈、抖動；波浪的位置換成呼吸，縮放旁邊多一個縮放II（芒忽長忽短） */
-const GLINT_IDLE_KINDS_C = GLINT_IDLE_KINDS.map(([id, name]) => ({ id, name }));
-/* 圖案是一群遮罩圖案，不再提供位置波浪；改成每顆各自錯開時間的透明度呼吸。 */
-const PATTERN_IDLE_KINDS = IDLE_KINDS.map(k =>
-  k.id === 'grid-wave' ? { id: 'pattern-breathe', name: '呼吸' } : k
-);
-/* 圖片的原「旋轉」位置改成和圖案同款的透明度呼吸。 */
-const IMAGE_IDLE_KINDS = IDLE_KINDS.map(k =>
-  k.id === 'spin' ? { id: 'image-breathe', name: '呼吸' } : k
-);
-/* 圖案呼吸的面板仍顯示 0～100，但實際有效範圍依設計鎖在：
-   幅度 50～100、速度 70～250。 */
-const patternBreathAmpToUi = (amp: number) => Math.round(Math.max(0, Math.min(100, (amp - 50) * 2)));
-const patternBreathAmpFromUi = (ui: number) => 50 + Math.max(0, Math.min(100, ui)) * 0.5;
-const patternBreathSpeedToUi = (speed: number) => Math.round(Math.max(0, Math.min(100, (speed * 100 - 70) / 1.8)));
-const patternBreathSpeedFromUi = (ui: number) => (70 + Math.max(0, Math.min(100, ui)) * 1.8) / 100;
-const SYMBOL_IDLE_KINDS = IDLE_KINDS.filter(k => k.id !== 'grid-wave').flatMap(k => k.id === 'breathe' ? [{ ...k, name: '縮放I' }, { id: 'symbol-breathe2', name: '縮放II' }] : [k]);
-/* 一般文字不再提供旋轉，原位置換成符號同款的縮放 II。 */
-const TEXT_IDLE_KINDS = IDLE_KINDS.filter(k => k.id !== 'spin')
-  .flatMap(k => k.id === 'breathe' ? [k, { id: 'symbol-breathe2', name: '縮放II' }] : [k]);
-export const speedFromDur = (d: number) =>
-  Math.max(0, Math.min(100, Math.round(100 * Math.log(Math.max(1e-4, d) / SPEED_SLOW) / Math.log(SPEED_FAST / SPEED_SLOW))));
-const GRID_WAVE_DEFAULT = { amp: 50, speed: 0.9 } as const;
-/* 非網格物件的波浪滑桿仍映射 100～250 的實際速度；介面 50 對應 175。 */
-const NON_GRID_WAVE_DEFAULT = { amp: 50, speed: 1.75 } as const;
-export const nonGridWaveSpeedToUi = (speed: number) =>
-  Math.round(Math.max(0, Math.min(100, (speed * 100 - 100) / 1.5)));
-export const nonGridWaveSpeedFromUi = (ui: number) =>
-  (100 + Math.max(0, Math.min(100, ui)) * 1.5) / 100;
-/** 動畫面板判斷預設值與刻度時需要的「目標是什麼」。
-    App 的動畫頁與「動畫預設值調整網站」都用同一份，兩邊數字才會完全一致。 */
-export type MotionTargetCtx = {
-  /** 圖案那一群（moTarget === 'shape'） */
-  pattern: boolean;
-  type?: 'text' | 'image' | 'shape';
-  sym: boolean; grid: boolean; line: boolean; glint: boolean; scatter: boolean;
-  /** 樂譜 3～6（可以隨機的那幾種）：進場多一個「果凍ll」 */
-  score?: boolean;
-  /** 花式排列：哪一種（每一種的動畫清單不一樣，見 utils/fancyMotion） */
-  fancy?: string;
-};
-export const motionTargetCtxOf = (o: any | null): MotionTargetCtx => o ? {
-  pattern: false, type: o.type, sym: !!o.sym,
-  grid: o.type === 'shape' && GRID_SHAPE_KINDS.has(o.kind),
-  line: o.type === 'shape' && SPECIAL_LINE_KINDS.has(o.kind),
-  glint: o.type === 'shape' && o.kind === 'hole' && String(o.hole || '').startsWith('sb-'),
-  scatter: o.type === 'shape' && isScatterFrame(o.kind),
-  score: o.type === 'shape' && scoreCanRandom(o.kind),
-  fancy: o.type === 'shape' && isFancyKind(o.kind) ? o.kind : undefined,
-} : { pattern: true, sym: false, grid: false, line: false, glint: false, scatter: false };
-/** 圖案那一群剛開啟時的動畫設定（也就是圖案的預設值） */
-export const PATTERN_MO_DEFAULT: MoCfg = {
-  ...MO_DEFAULT, dur: durFromSpeed(30), idle: 'pattern-breathe', amp: 100, speed: patternBreathSpeedFromUi(70),
-};
-/** 在動畫面板點一個進場／常駐種類時，實際寫進設定的內容（含那個種類的預設參數） */
-export const motionPickPatch = (d: Partial<MoCfg>, c: MotionTargetCtx, curIn: string): Partial<MoCfg> => {
-  const obj = !c.pattern && !!c.type;
-  if (d.idle && obj) return { ...d, ...idleDefaults(d.idle, { symbol: c.sym, text: c.type === 'text', image: c.type === 'image', shape: c.type === 'shape', grid: c.grid, line: c.line, glint: c.glint, scatter: c.scatter }) };
-  /* 圖案各常駐動畫自己的預設（表在 utils/animationDefaults）；沒列的欄位沿用圖案一開始的設定 */
-  if (d.idle && c.pattern && PATTERN_IDLE_DEFAULTS[d.idle]) {
-    const t = PATTERN_IDLE_DEFAULTS[d.idle];
-    return { ...d, amp: t.amp ?? PATTERN_MO_DEFAULT.amp, speed: t.speed ?? PATTERN_MO_DEFAULT.speed };
-  }
-  if (d.in === 'bubble' && obj && c.sym) return { ...d, dur: durFromSpeed(80) };
-  /* 散落圖形：果凍II 預設速度＝舊刻度 50（滑桿顯示 70）；換回其他進場時回到一般預設 */
-  if (d.in === 'pop-seq' && c.scatter) return { ...d, dur: durFromSpeed(50) };
-  /* 樂譜果凍ll：預設速度滑桿 50；換回其他進場時回到一般預設 */
-  if (d.in === 'score-seq' && c.score) return { ...d, dur: durFromSpeed(50) };
-  if (d.in && c.score && curIn === 'score-seq') return { ...d, dur: MO_DEFAULT.dur };
-  if (d.in && c.scatter && curIn === 'pop-seq') return { ...d, dur: MO_DEFAULT.dur };
-  /* 個別進場動畫自己的速度預設（符號足跡／旋轉／淡入、線條畫筆、星芒淡入）；
-     從這些動畫換到其他進場時回到一般預設，不把特別的速度帶過去。 */
-  if (d.in && obj) {
-    const et = { symbol: c.sym, line: c.line, glint: c.glint, image: c.type === 'image', plainShape: c.type === 'shape' && !c.grid && !c.line && !c.glint && !c.scatter };
-    const ui = entrySpeedDefaultUi(d.in, et);
-    if (ui !== undefined) return { ...d, dur: durFromSpeed(ui) };
-    if (entrySpeedDefaultUi(curIn, et) !== undefined && d.in !== 'bubble') return { ...d, dur: MO_DEFAULT.dur };
-  }
-  if (d.idle === 'scatter-breathe') return { ...d, amp: 100, speed: patternBreathSpeedFromUi(70) };
-  if (d.idle === 'symbol-breathe2' && obj && c.type === 'text') return { ...d, amp: 60, speed: 1.2 };
-  if (d.idle === 'breathe' && obj && c.sym) return { ...d, amp: 30 };
-  if (d.idle === 'pattern-breathe' && c.pattern) return { ...d, amp: 100, speed: patternBreathSpeedFromUi(70) };
-  if (d.idle === 'image-breathe' && obj && c.type === 'image') return { ...d, amp: 100, speed: patternBreathSpeedFromUi(70) };
-  /* 非網格物件也使用網格波浪的同一組預設參數；滑桿範圍本來
-     就共用同一套，切換種類時也不能沿用上一個動畫的怪速度。 */
-  if (d.idle === 'grid-wave') return { ...d, ...(c.grid ? GRID_WAVE_DEFAULT : NON_GRID_WAVE_DEFAULT), ...(obj && c.type === 'shape' ? { speed: 1.8 } : {}) };
-  if (d.idle && c.line) return { ...d, amp: 20 };
-  return d;
-};
-/** 某個動畫自己的預設，換算成它自己刻度上的面板數字（共用滑桿在中間時就是這組） */
-export const motionDefaultUi = (c: MotionTargetCtx, phase: 'in' | 'idle', id: string) => {
-  const base = c.pattern ? PATTERN_MO_DEFAULT : MO_DEFAULT;
-  return motionUi({ ...base, ...motionPickPatch(phase === 'in' ? { in: id } : { idle: id }, c, 'pop') } as MoCfg, c);
-};
-type SharedField = 'inSpeed' | 'amp' | 'speed';
-const SH_KEY = { inSpeed: 'shIn', amp: 'shAmp', speed: 'shSpeed' } as const;
-/** 面板上共用滑桿要顯示的數字（存了就用存的，舊作品由實際值推回） */
-export const sharedUi = (cur: MoCfg, c: MotionTargetCtx) => {
-  const ui = motionUi(cur, c);
-  const di = cur.in !== 'none' ? motionDefaultUi(c, 'in', cur.in) : ui;
-  const dd = cur.idle !== 'none' ? motionDefaultUi(c, 'idle', cur.idle) : ui;
-  return {
-    inSpeed: cur.shIn ?? (cur.in === 'none' ? SHARED_MID : Math.round(toShared(ui.inSpeed, di.inSpeed))),
-    amp: cur.shAmp ?? (cur.idle === 'none' ? SHARED_MID : Math.round(toShared(ui.amp, dd.amp))),
-    speed: cur.shSpeed ?? (cur.idle === 'none' ? SHARED_MID : Math.round(toShared(ui.speed, dd.speed))),
-  };
-};
-/** 共用滑桿的數字 → 寫進設定（實際值依這個動畫自己的預設與刻度換算，並記住共用滑桿的位置） */
-export const sharedFromUi = (f: SharedField, s: number, cur: MoCfg, c: MotionTargetCtx): Partial<MoCfg> => {
-  const def = (f === 'inSpeed' ? motionDefaultUi(c, 'in', cur.in) : motionDefaultUi(c, 'idle', cur.idle))[f];
-  const key = f === 'inSpeed' ? 'dur' : f;
-  const at = (v: number) => (({ ...cur, ...motionFromUi(f, v, cur, c) }) as any)[key] as number;
-  const val = floorActual(f, actualOnScale(fromShared(s, def), at, f === 'inSpeed'));
-  return { [key]: val, [SH_KEY[f]]: s } as Partial<MoCfg>;
-};
-/** 換動畫種類時寫進設定的內容。
-    共用滑桿：已經有動畫時換成別的，面板上的數字不變，新動畫依「自己的預設＋同一個共用位置」換算；
-    從「無」第一次選動畫時，共用滑桿回到中間（＝那個動畫自己的預設）。 */
-export const motionSwitchPatch = (d: Partial<MoCfg>, c: MotionTargetCtx, cur: MoCfg): Partial<MoCfg> => {
-  /* 共用滑桿的位置屬於物件本身：選任何動畫（包括從「無」第一次選）都不會改變它的數字，
-     只會換成「新動畫在這個位置的程度」。從沒調過的物件，位置是中間 50（＝各動畫的預設程度）。 */
-  const sh = sharedUi(cur, c);
-  if (d.idle !== undefined) {
-    if (d.idle === 'none') return { idle: 'none' };
-    const next = { ...cur, ...motionPickPatch({ idle: d.idle }, c, cur.in) } as MoCfg;
-    return { ...motionPickPatch({ idle: d.idle }, c, cur.in), ...sharedFromUi('amp', sh.amp, next, c), ...sharedFromUi('speed', sh.speed, next, c) };
-  }
-  if (d.in !== undefined) {
-    if (d.in === 'none') return { in: 'none' };
-    const next = { ...cur, ...motionPickPatch({ in: d.in }, c, cur.in) } as MoCfg;
-    return { ...motionPickPatch({ in: d.in }, c, cur.in), ...sharedFromUi('inSpeed', sh.inSpeed, next, c) };
-  }
-  return motionPickPatch(d, c, cur.in);
-};
-/** 新物件一開始就帶的動畫：照「從無選這個動畫」同一套算（共用滑桿都在 50＝各動畫自己的預設），
-    不手寫數字 —— 手寫的值跟動畫預設對不上，滑桿一打開就不是 50 */
-export const startMotion = (o: any, pick: { in?: string; idle?: string }): MoCfg => {
-  const c = motionTargetCtxOf(o);
-  let cur = { ...(c.pattern ? PATTERN_MO_DEFAULT : MO_DEFAULT), in: 'none', idle: 'none' } as MoCfg;
-  if (pick.in && pick.in !== 'none') cur = { ...cur, ...motionSwitchPatch({ in: pick.in }, c, cur) } as MoCfg;
-  if (pick.idle && pick.idle !== 'none') cur = { ...cur, ...motionSwitchPatch({ idle: pick.idle }, c, cur) } as MoCfg;
-  return cur;
-};
-/** 設定 → 面板上滑桿顯示的 0～100 數字 */
-export const motionUi = (cur: MoCfg, c: MotionTargetCtx) => {
-  const breathScale = (cur.idle === 'pattern-breathe' && c.pattern) || (cur.idle === 'image-breathe' && c.type === 'image') || cur.idle === 'scatter-breathe';
-  return {
-    delay: delayToUi(cur.delay),
-    inSpeed: cur.in === 'bubble' ? Math.round((speedFromDur(cur.dur) - 50) * 2) : cur.in === 'pop-seq' && c.scatter ? seqSpeedToUi(speedFromDur(cur.dur)) : speedFromDur(cur.dur),
-    amp: breathScale ? patternBreathAmpToUi(cur.amp) : cur.amp,
-    speed: breathScale ? patternBreathSpeedToUi(cur.speed)
-      : cur.idle === 'symbol-breathe2' && (c.sym || (c.type === 'text' && !c.sym)) ? symbolBreathe2SpeedToUi(cur.speed)
-      : cur.idle === 'grid-wave' && c.type !== 'shape' && !c.grid ? nonGridWaveSpeedToUi(cur.speed)
-      : cur.idle === 'grid-wave' ? Math.round(Math.max(0, Math.min(100, (cur.speed - .2) / 1.8 * 100)))
-      : cur.idle === 'glint-breathe' || cur.idle === 'glint-rays' ? glintSpeedToUi(cur.speed)
-      : cur.idle === 'breathe' && c.glint ? glintZoomSpeedToUi(cur.speed)
-      : cur.idle === 'glint-blink' ? blinkSpeedToUi(cur.speed)
-      : hasSpeedRange(cur.idle) ? rangedSpeedToUi(cur.idle, cur.speed)
-      : idleSpeedToUi(cur.speed),
-  };
-};
-/** 面板上滑桿的 0～100 數字 → 寫進設定的值（motionUi 的反函數；App 面板與預設值網站共用） */
-export const motionFromUi = (field: 'delay' | 'inSpeed' | 'amp' | 'speed', v: number, cur: MoCfg, c: MotionTargetCtx): Partial<MoCfg> => {
-  const breathScale = (cur.idle === 'pattern-breathe' && c.pattern) || (cur.idle === 'image-breathe' && c.type === 'image') || cur.idle === 'scatter-breathe';
-  if (field === 'delay') return { delay: delayFromUi(v) };
-  if (field === 'inSpeed') return { dur: durFromSpeed(cur.in === 'bubble' ? 50 + v / 2 : cur.in === 'pop-seq' && c.scatter ? seqSpeedFromUi(v) : v) };
-  if (field === 'amp') return { amp: breathScale ? patternBreathAmpFromUi(v) : v };
-  return {
-    speed: breathScale ? patternBreathSpeedFromUi(v)
-      : cur.idle === 'symbol-breathe2' && (c.sym || c.type === 'text') ? symbolBreathe2SpeedFromUi(v)
-      : cur.idle === 'grid-wave' && c.type !== 'shape' && !c.grid ? nonGridWaveSpeedFromUi(v)
-      : cur.idle === 'grid-wave' ? .2 + v * .018
-      : cur.idle === 'glint-breathe' || cur.idle === 'glint-rays' ? glintSpeedFromUi(v)
-      : cur.idle === 'breathe' && c.glint ? glintZoomSpeedFromUi(v)
-      : cur.idle === 'glint-blink' ? blinkSpeedFromUi(v)
-      : hasSpeedRange(cur.idle) ? rangedSpeedFromUi(cur.idle, v)
-      : idleSpeedFromUi(v),
-  };
-};
-/** 某個目標在動畫面板上列出的進場／常駐種類（App 與動畫預設值網站共用） */
-export const motionKindLists = (c: MotionTargetCtx) => {
-  const isText = c.type === 'text' && !c.sym;
-  const legacyKinds = c.score ? SCORE_IN_KINDS : c.scatter ? SCATTER_IN_KINDS : c.pattern ? IN_KINDS.filter(k => k.id !== 'flip') : c.sym ? SYMBOL_IN_KINDS.filter(k => k.id !== 'bounce') : c.grid ? GRID_IN_KINDS.filter(k => k.id !== 'bounce') : c.line ? LINE_IN_KINDS.filter(k => k.id !== 'bounce') : IN_KINDS.filter(k => k.id !== 'bounce');
-  const labTarget = c.pattern ? 'pattern' : c.sym ? 'symbol' : isText ? 'text' : c.type === 'shape' ? 'shape' : null;
-  const kinds = isText
-    ? [{id:'none',name:'無'},{id:'bounce',name:'彈跳'},{id:'fade',name:'淡入l'},{id:'lab-T-E03',name:'淡入ll'},
-       {id:'rise',name:'升起'},{id:'drop',name:'落下'},{id:'pop',name:'果凍l'},{id:'lab-T-E07',name:'果凍ll'}]
-    : [...(c.sym ? legacyKinds.filter(k => !['spin','flip','fade'].includes(k.id)) : legacyKinds),
-       ...(labTarget ? selectedKinds(labTarget, 'entry').filter(k => !(c.score && k.name === '旋轉')) : [])];
-  const baseIdleKinds = c.scatter ? SCATTER_IDLE_KINDS : c.pattern ? PATTERN_IDLE_KINDS : c.sym ? SYMBOL_IDLE_KINDS : isText ? TEXT_IDLE_KINDS : c.type === 'image' ? IMAGE_IDLE_KINDS : c.grid ? GRID_IDLE_KINDS : c.glint ? GLINT_IDLE_KINDS_C : IDLE_KINDS;
-  const idleKinds = isText
-    ? [...baseIdleKinds.filter(k => k.id === 'none' || k.id === 'float'),
-       {id:'grid-wave',name:'波浪l'},{id:'lab-T-L15',name:'波浪ll'},
-       ...baseIdleKinds.filter(k => !['none','float','grid-wave','breathe','symbol-breathe2'].includes(k.id)),
-       ...selectedKinds('text','idle').filter(k => k.code !== 'T-L15'),
-       {id:'breathe',name:'縮放l'},{id:'symbol-breathe2',name:'縮放ll'}]
-    : [...(c.sym ? baseIdleKinds.filter(k => ['none','float','breathe','symbol-breathe2'].includes(k.id)) : baseIdleKinds),
-       ...(labTarget ? selectedKinds(labTarget, 'idle') : [])];
-  const fl = c.fancy ? fancyMotionLists(c.fancy, kinds as { id: string; name: string }[], idleKinds as { id: string; name: string }[], (id, name) => ({ id, name })) : null;
-  if (fl) return fl as { kinds: typeof kinds; idleKinds: typeof idleKinds };
-  return { kinds, idleKinds };
-};
-
-/** 這個元素整段動畫在什麼時候結束（排時間軸用） */
-const moEnd = (cfg: MoCfg) => cfg.in === 'none' ? 0 : cfg.delay + (isFancyMotion(cfg.in) ? fancyEntryDur(cfg.dur) : cfg.dur);
-
-interface ColorPickerProps {
-  color: string;
-  onChange: (color: string) => void;
-  onClose: () => void;
-  title: string;
-  /** 下方那排色票。不給就用預設的韓系色（發光那邊給的是自己那組） */
-  swatches?: string[];
-}
-
-// --- 下方內嵌選色器元件 (支援手動輸入色號) ---
-/** 韓系拼貼常見的柔和底色，與經典拼圖同一組 */
-// 跟經典拼圖用同一組色票（相近的顏色排在一起）：
-// 白 → 暖白 → 暖灰 → 奶油 → 米 → 粉 → 黃 → 綠／薄荷／淺青 → 藍 → 紫
-const KOREAN_PRESETS = [...DEFAULT_COLORS];
-const ColorPickerEmbedded: React.FC<ColorPickerProps> = ({ color, onChange, onClose, title, swatches }) => {
-  const [hsv, setHsv] = useState(() => hexToHsv(color));
-  const [hexInput, setHexInput] = useState(color);
-
-  /* 拖色相／飽和度／明度時，白點只看自己的狀態，顏色一幀交給編輯器一次 ——
-     如果每動一下就讓整個編輯器重畫一次，白點要等它畫完才前進。
-     編輯器晚一幀回傳的舊顏色不能把白點拉回去：自己送出去的顏色一律略過。 */
-  const colorFrame = useRef(0), colorPending = useRef<string | null>(null), sentColors = useRef<string[]>([]);
-  const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
-  const queueColor = (hex: string) => {
-    sentColors.current = [...sentColors.current.slice(-7), hex.toUpperCase()];
-    colorPending.current = hex;
-    if (!colorFrame.current) colorFrame.current = requestAnimationFrame(() => {
-      colorFrame.current = 0; const h = colorPending.current; colorPending.current = null; if (h) onChangeRef.current(h);
-    });
-  };
-  useEffect(() => () => { if (colorFrame.current) { cancelAnimationFrame(colorFrame.current); const h = colorPending.current; if (h) onChangeRef.current(h); } }, []);
-
-  useEffect(() => { 
-    if (sentColors.current.includes(color.toUpperCase())) return;
-    setHexInput((prev) => {
-      if (color.toUpperCase() !== prev.toUpperCase()) {
-        setHsv(hexToHsv(color));
-        return color.toUpperCase();
-      }
-      return prev;
-    });
-  }, [color]);
-
-  const handleHsvChange = (key: string, val: string) => {
-    const newHsv = { ...hsv, [key]: Number(val) };
-    setHsv(newHsv as any);
-    const newHex = hsvToHex(newHsv.h, newHsv.s, newHsv.v);
-    setHexInput(newHex);
-    queueColor(newHex);
-  };
-
-  const handleHexInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let val = e.target.value.toUpperCase();
-    if (val.length > 0 && !val.startsWith('#')) val = '#' + val;
-    setHexInput(val);
-    
-    if (/^#[0-9A-F]{6}$/i.test(val)) {
-      setHsv(hexToHsv(val));
-      onChange(val);
-    }
-  };
-
-  const handlePresetClick = (p: string) => {
-    setHsv(hexToHsv(p));
-    setHexInput(p);
-    onChange(p);
-  };
-
-  // 前段跟經典拼圖同一組色票（相近的顏色排在一起），後段保留原本的灰階
-  const PRESET_COLORS = KOREAN_PRESETS;
-
-  return (
-    <div className="h-full flex flex-col animate-in fade-in slide-in-from-bottom-2 duration-300">
-      <div className="flex justify-between items-center mb-3">
-        <button onClick={onClose} className="flex items-center gap-2 text-[#888] hover:text-white transition-colors">
-          <ArrowLeft size={14} />
-          <span className="text-[10px] font-bold tracking-widest uppercase">返回</span>
-        </button>
-        <KeyboardSafeInput
-          type="text"
-          value={hexInput}
-          onChange={handleHexInputChange}
-          maxLength={7}
-          aria-label="色號"
-          style={{ fontSize: 16 }}
-          className="shrink-0 h-8 w-[86px] bg-[#1A1A1A] border border-[#333] rounded-[7px] px-2 text-white font-mono text-xs outline-none focus:border-white/50"
-        />
-      </div>
-      
-      <div className="flex-1 flex flex-col space-y-3">
-        <div className="space-y-3">
-          <div className="flex flex-col gap-1.5">
-            <div className="flex justify-between items-center text-[9px] font-bold text-[#666] tracking-tighter uppercase">
-              <span>色相</span>
-              <span className="text-white/40">{Math.round(hsv.h)}°</span>
-            </div>
-            <div className="slider-wrap" style={{ height: 6 }}><input type="range" min="0" max="360" value={hsv.h} onInput={e => handleHsvChange('h', (e.target as HTMLInputElement).value)} className="designer-color-slider w-full" style={{ ['--bar' as any]: 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }} /></div>
-          </div>
-          <div className="grid grid-cols-2 gap-x-7 gap-y-4">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex justify-between items-center text-[9px] font-bold text-[#666] tracking-tighter uppercase">
-                <span>飽和度</span>
-                <span className="text-white/40">{Math.round(hsv.s)}%</span>
-              </div>
-              <div className="slider-wrap" style={{ height: 6 }}><input type="range" min="0" max="100" value={hsv.s} onInput={e => handleHsvChange('s', (e.target as HTMLInputElement).value)} className="designer-color-slider w-full" style={{ ['--bar' as any]: `linear-gradient(to right, #808080, ${hsvToHex(hsv.h, 100, 100)})` }} /></div>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <div className="flex justify-between items-center text-[9px] font-bold text-[#666] tracking-tighter uppercase">
-                <span>明度</span>
-                <span className="text-white/40">{Math.round(hsv.v)}%</span>
-              </div>
-              <div className="slider-wrap" style={{ height: 6 }}><input type="range" min="0" max="100" value={hsv.v} onInput={e => handleHsvChange('v', (e.target as HTMLInputElement).value)} className="designer-color-slider w-full" style={{ ['--bar' as any]: `linear-gradient(to right, #000, ${hsvToHex(hsv.h, hsv.s, 100)})` }} /></div>
-            </div>
-          </div>
-          {/* 預設是韓系拼貼常用色（與經典拼圖同一組）；呼叫端可以換掉 */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-0.5 py-0.5 mt-2">
-            {/* 遮罩／紋理的色票也和其他顏色工具一致：第一格永遠是自訂色，
-                不必先離開色票頁才找得到完整調色盤。 */}
-            <label
-              title="自訂顏色"
-              aria-label="自訂顏色"
-              className="w-8 h-8 rounded-full shrink-0 relative cursor-pointer flex items-center justify-center overflow-hidden active:scale-90 transition-transform"
-              style={{ background: 'conic-gradient(#f43,#fa3,#fd3,#3d6,#3cf,#63f,#f3a,#f43)' }}
-            >
-              <span className="absolute inset-[5px] rounded-full bg-[#080808] flex items-center justify-center">
-                <Icon name="colorize" className="text-[13px] text-white" />
-              </span>
-              <input type="color" value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#ffffff'}
-                onChange={e => handlePresetClick(e.target.value.toUpperCase())}
-                className="absolute inset-0 opacity-0 cursor-pointer" aria-label="自訂顏色" />
-            </label>
-            {(swatches || KOREAN_PRESETS).map(c => {
-              const active = c.toUpperCase() === (color || '').toUpperCase();
-              return (
-                <button
-                  key={c}
-                  onClick={() => handlePresetClick(c)}
-                  title={c}
-                  className={`shrink-0 w-8 h-8 rounded-[7px] transition-all active:scale-90 ${
-                    active ? 'border-2 border-white' : swatchEdge(c, 'border border-white/20')
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-interface CollageToolProps {
-  onHome: (keepDraft?: boolean) => void;
-  onRequestExit?: () => Promise<ExitChoice>;
-  /** 濾鏡清單，跟「編輯」「經典拼圖」同一份 */
-  lutList?: { id: string; name: string; url: string }[];
-  initialFile?: File | null;
-  /** 首頁多選的其餘照片：按選取順序加入同一個圖片排版區域。 */
-  initialExtras?: File[];
-  onImportNew: () => void;
-  /** 簡易拼圖（從編輯的導入相簿選「拼圖」進來）：同一套引擎，只留比例、圖片排版、無縫、濾鏡、調節。
-      沒有圖案、遮罩、新增、動畫；沒選照片時濾鏡／調節套在全部照片上 */
-  simple?: boolean;
-  /** 接續上次時把存下來的參數餵回來 */
-  initialState?: any;
-  /** 從歷史紀錄點開來的那一筆的 key。再記一次的時候沿用它＝更新同一筆 */
-  histKey?: string | null;
-  /** 排序工具的預覽用：不存草稿、不記到首頁的紀錄（跟 App 同一個網域，不能蓋掉主人的作品） */
-  sandbox?: boolean;
-  /** 排序工具試調的圖案起始大小（圖案 id → 0～100），沒給的照 App 的表 */
-  patternSizes?: Record<string, number> | null;
-  /** 一開始用哪個圖案（預設星星） */
-  initialPattern?: string;
-  /** 沒選中單一圖案時拖「大小」滑桿：告訴排序工具這個圖案現在調到多少 */
-  onPatternSizeTuned?: (id: string, size: number) => void;
-  /** 動畫預設值調整網站用：物件與圖案的動畫設定有變時回報（App 本身不傳） */
-  onMotionChange?: (s: { objects: any[]; moShape: MoCfg; moTarget: string }) => void;
-  /** 動畫預設值網站用：直接套用某個目標（'shape'＝圖案，或物件 id）的動畫設定 */
-  tunerMotion?: { target: string; mo: Partial<MoCfg>; hold?: number; replay?: number } | null;
-}
-
-/** 「新增圖形」的整片清單。只在選中的那一顆換了才重畫（見 shapePickRef） */
-const CreativeShapePicker = React.memo(({ selectedId, onPick }: { selectedId?: string; onPick: (it: any) => void }) => (
-  <>
-    {shapePickerSections().map(([label, list]) => (
-      <div key={label} className="mb-3">
-        <div className="text-[9px] font-bold text-[#666] mb-1.5 tracking-widest">{label}</div>
-        <div className="grid grid-cols-6 gap-2">
-          {list.map(it => (
-            <button
-              key={it.id}
-              onClick={() => onPick(it)}
-              aria-label={'label' in it ? String(it.label) : it.id}
-              title={'label' in it ? String(it.label) : it.id}
-              aria-pressed={selectedId === it.id}
-              className={`h-11 rounded-[10px] bg-white/5 border ${selectedId === it.id ? 'border-white' : 'border-white/10 hover:border-white/30'} hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center text-white/85`}
-            >
-              {(it as any).hole
-                ? <HoleGlyph s={(it as any).hole} filled={(it as any).filled} />
-                : <ShapeGlyph item={it as any} />}
-            </button>
-          ))}
-        </div>
-      </div>
-    ))}
-  </>
-));
-/** 包住選中框／控制點／工具列這幾塊畫面：平常跟著工具一起重畫；
-    拖佔比的期間，工具不重新整理，只有這裡被 bus 叫醒、用最新的即時佔比重算一次位置。 */
-const LiveChrome: React.FC<{ bus: Set<() => void>; render: () => React.ReactNode }> = ({ bus, render }) => {
-  const [, tick] = useState(0);
-  useEffect(() => { const f = () => tick(n => n + 1); bus.add(f); return () => { bus.delete(f); }; }, [bus]);
-  return <>{render()}</>;
-};
-
-/* 圖形的紋理顏色跟著圖形顏色走（見 utils/texColor）：手動挑過紋理顏色就照手動的；
-   沒挑過的話，換圖形顏色或剛開紋理時自動算好 */
-const texFollow = (o: any, d: any) => {
-  if (d.dotColor !== undefined || d.stripeA !== undefined) return { ...d, texColorManual: true };
-  if (o?.texColorManual || !(d.color !== undefined || (d.tex && d.tex !== 'none'))) return d;
-  const c = d.color ?? o?.color ?? SHAPE_DEFAULT_COLOR;
-  return { ...d, dotColor: texDotColorFor(c), stripeA: texStripeColorFor(c) };
-};
-
-/* 離開工具 15 秒後收掉導入檔案的網址。這支一定要寫在元件外面：
-   寫在元件裡的話，這個延遲的函式會跟元件裡所有其他函式共用同一份「範圍」（JavaScript 引擎的做法），
-   等於把整個工具（拼好的大畫布、羽化快取、整體特效的畫布…上百 MB）多扣住 15 秒 ——
-   這段時間裡打開下一個工具，兩份就疊在一起，iPhone 就把網頁收掉。 */
-function revokeOwnedLater(alive: { current: boolean }, owned: Set<string>) {
-  setTimeout(() => {
-    if (alive.current) return;
-    for (const u of owned) { try { URL.revokeObjectURL(u); } catch { /* 收過了就算了 */ } }
-    owned.clear();
-  }, 15000);
-}
-
-const FxDebugButton: React.FC = () => {
-  const [msg, setMsg] = useState('複製調整紀錄'); const [text, setText] = useState<string | null>(null);
-  const copy = async () => {
-    const a = ((globalThis as any).__abaiFxDbg || []) as string[];
-    const t = 'ABAI調整紀錄\n' + a.join('\n');
-    try { await navigator.clipboard.writeText(t); setMsg(`已複製 ${a.length} 筆`); } catch { setText(t); setMsg('請手動複製'); }
-    window.setTimeout(() => setMsg('複製調整紀錄'), 2500);
-  };
-  return <>
-    <button onPointerDown={e => e.stopPropagation()} onClick={copy} style={{ position: 'absolute', left: 8, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#c33', color: '#fff' }}>{msg}</button>
-    <button onPointerDown={e => e.stopPropagation()} onClick={() => { (globalThis as any).__abaiFxDbg = []; setMsg('已清空'); window.setTimeout(() => setMsg('複製調整紀錄'), 1500); }} style={{ position: 'absolute', left: 120, top: 8, zIndex: 50, fontSize: 11, padding: '4px 8px', borderRadius: 6, background: '#555', color: '#fff' }}>清空</button>
-    {text !== null && <textarea readOnly value={text} onPointerDown={e => e.stopPropagation()} onBlur={() => setText(null)} style={{ position: 'absolute', left: 8, top: 40, right: 8, height: 200, zIndex: 50, fontSize: 9, background: '#111', color: '#eee', userSelect: 'text', WebkitUserSelect: 'text' }}/>}
-  </>;
-};
-export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
-  const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve() as any : saveToolDraftImpl(...args);
+export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit, initialFile, initialExtras, initialTemplate, onInitialImportSettled, onImportNew, initialState, histKey, lutList = [], sandbox = false, patternSizes = null, initialPattern = 'star', onPatternSizeTuned, onMotionChange, tunerMotion = null, simple = false }) => {
+  const saveToolDraft: typeof saveToolDraftImpl = (...args) => sandbox ? Promise.resolve(true) : saveToolDraftImpl(...args);
   useKeyboardRecovery();
   /* 12/8 專業測試：整個拼圖畫面重新整理（React 重算＋套用）一次多久。拖單張調節時每格 63ms、畫只占 16ms，看剩下的是不是這個 */
   const renderT0 = performance.now();
@@ -1127,7 +223,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(()=>()=>{if(regionPaintRaf.current)cancelAnimationFrame(regionPaintRaf.current);},[]);
   const decodedRegionPhotos = useRef(new Map<string, HTMLImageElement>());
   const regionDrawables=useRef(new Map<string,ImageBitmap>());
-  const [layout, setLayout] = useState('mask-bottom');
+  const [layout, setLayout] = useState(initialTemplate ? FULL : 'mask-bottom');
   useEffect(()=>{
     let cancelled=false;const sources=new Set(photoRegion?.photos.map(p=>p.src).filter(Boolean));
     for(const [src,bitmap] of regionDrawables.current)if(!sources.has(src)){bitmap.close();regionDrawables.current.delete(src);}
@@ -1211,7 +307,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const maskScaleValue=useRef(maskScale);maskScaleValue.current=maskScale;
   const occupancyFrame=useRef(0);
   useEffect(()=>()=>cancelAnimationFrame(occupancyFrame.current),[]);
-  const [canvasRatio, setCanvasRatio] = useState<CanvasRatio>('1:1');
+  const [canvasRatio, setCanvasRatio] = useState<CanvasRatio>(initialTemplate?.ratio ?? '1:1');
   const [canvasRatioBeforeFull, setCanvasRatioBeforeFull] = useState<CanvasRatio|null>(null);
   const [holeType, setHoleType] = useState(initialPattern); 
   const [customText, setCustomText] = useState('Abai'); 
@@ -2013,6 +1109,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   }, [imageState, layout, maskScale]);
 
   /** 把位置吸附到畫布中線／邊界／遮罩交界，並回報要亮哪幾條線 */
+  const snapHoldRef = useRef<{ id?: string; x: string | null; y: string | null } | null>(null);
   const snapToGuides = useCallback((x0: number, y0: number, w0: number, h0: number, rot = 0, edgeOnly = false, selfId?: string) => {
     const offsG = getLayoutOffsetsRef.current?.();
     if (!offsG || !w0 || !h0 || !enableSnappingRef.current) return { x: x0, y: y0, guides: [] as any[] };
@@ -2021,18 +1118,20 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // 自己的範圍也是墨水（＝選取框），不是外框
     const ext = inkExtentOf(selfId ? objectsRef.current.find((z: any) => z && z.id === selfId) : null, w0, h0, rot);
     let cx = x0 + w0 / 2, cy = y0 + h0 / 2;
-    /* 經典／創意拼圖共用 8 個螢幕像素的吸附距離。這裡先換算成
+    /* 經典／創意拼圖共用 4 個螢幕像素的吸附距離。這裡先換算成
        畫布座標，因此不同手機尺寸與預覽倍率下的吸附力道仍然一致。 */
-    const cssW = baseCssWRef.current;
+    // 預覽放大時一樣是 4 個螢幕像素（以前沒算進放大倍率，放大 3 倍時 12 個像素外就被吸走）
+    const cssW = baseCssWRef.current * Math.max(1, viewTRef.current.k);
     const perCss = cssW > 0 ? offsG.cw / cssW : 3;   // 一個畫面像素等於幾個畫布單位
     const snap = Math.max(0.75, perCss * 4);
+    const held = snapHoldRef.current?.id === selfId ? snapHoldRef.current : null;
+    const hold = { id: selfId, x: null as string | null, y: null as string | null };
     const seams = seamLinesRef.current();
     /**
      * 單軸吸附：候選是「這條線」＋「中心要位移多少才貼上去」。
      *  1. 中心線只跟「物件中心」配對 —— 邊緣碰到中心線不算對齊。
      *  2. 取最近的那一條，不是第一條符合的。
-     *  3. 兩條一樣近但要往相反方向拉，就不要動 —— 不然會這一格黏一邊、
-     *     下一格黏另一邊，看起來就是在抖。
+     *  3. 貼住之後要拖遠一點才放開；兩條差不多近就留在原本那條，不會來回跳（utils/dragSnap，跟跨頁拼圖同一套）。
      */
     const others = objLinesRef.current(selfId);
     const regionCenters = (() => {
@@ -2045,26 +1144,20 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     })();
     /* centreOnly：只跟「我的中心」配對的線（其他物件的中心）。
        邊緣碰到別人的中心不算對齊，跟畫布中線是同一條規則。 */
-    const axis = (c0: number, lo: number, hi: number, centre: number, edges: number[], seamList: number[], centreOnly: number[] = []) => {
-      const cands: { d: number }[] = [];
+    const axis = (which: 'x' | 'y', c0: number, lo: number, hi: number, centre: number, edges: number[], seamList: number[], centreOnly: number[] = []) => {
+      const cands: SnapCandidate[] = [];
       const mid = c0 + (lo + hi) / 2;
-      if (!edgeOnly) cands.push({ d: centre - mid });
-      for (const v of [...edges, ...seamList]) {
-        cands.push({ d: v - (c0 + lo) });
-        cands.push({ d: v - (c0 + hi) });
-      }
-      if (!edgeOnly) for (const v of [...seamList, ...centreOnly]) cands.push({ d: v - mid });
-      const near = cands.filter(z => Math.abs(z.d) < snap).sort((a, b) => Math.abs(a.d) - Math.abs(b.d));
-      if (!near.length) return 0;
-      const best = near[0];
-      const TIE = Math.max(0.75, snap * 0.06);
-      if (near.some(z => Math.abs(Math.abs(z.d) - Math.abs(best.d)) < TIE && Math.abs(z.d - best.d) > TIE)) return 0;
-      return best.d;
+      if (!edgeOnly) { cands.push(snapCandidate('c', centre, mid)); for (const v of [...seamList, ...centreOnly]) cands.push(snapCandidate('c', v, mid)); }
+      for (const v of [...edges, ...seamList]) cands.push(snapCandidate('a', v, c0 + lo), snapCandidate('b', v, c0 + hi));
+      const pick = chooseSnap(cands, snap, held?.[which]);
+      hold[which] = pick?.key ?? null;
+      return pick?.d ?? 0;
     };
     /* 畫布的邊界／中線／交界，再加上「其他物件的邊緣」——
        所以圖片跟圖片、圖片跟文字之間也吸得到、也會亮線。 */
-    cx += axis(cx, ext.l, ext.r, offsG.cw / 2, [0, offsG.cw, ...(edgeOnly ? [] : others.xs)], seams.xs, regionCenters.xs);
-    cy += axis(cy, ext.t, ext.b, offsG.ch / 2, [0, offsG.ch, ...(edgeOnly ? [] : others.ys)], seams.ys, regionCenters.ys);
+    cx += axis('x', cx, ext.l, ext.r, offsG.cw / 2, [0, offsG.cw, ...(edgeOnly ? [] : others.xs)], seams.xs, regionCenters.xs);
+    cy += axis('y', cy, ext.t, ext.b, offsG.ch / 2, [0, offsG.ch, ...(edgeOnly ? [] : others.ys)], seams.ys, regionCenters.ys);
+    snapHoldRef.current = hold;
     return { x: cx - w0 / 2, y: cy - h0 / 2, guides: linesAt(cx + (ext.l + ext.r) / 2, cy + (ext.t + ext.b) / 2, ext.r - ext.l, ext.b - ext.t, edgeOnly, selfId) };
   }, [linesAt, imageState, layout, maskScale]);
 
@@ -2240,7 +1333,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
 
   /** 拖曳物件時亮起來的對齊線（畫布座標） */
   const getLayoutOffsetsRef = useRef<any>(null);
-  const [guides, setGuides] = useState<any[]>([]);
+  const [guides, setGuidesState] = useState<any[]>([]);
+  /* 本來就沒有對齊線、又設成「沒有」：沿用同一份。以前每次放開手指都塞一個新的空清單，
+     場景以為內容變了 → 整張重畫兩次，創意拼圖的上層圖也跟著重新轉檔、重新換手 */
+  const setGuides = useCallback((next: any[]) => setGuidesState(prev => !prev.length && !next.length ? prev : next), []);
   /* 拖形狀滑桿的期間把選取框與工具列收起來 —— 不然圓角／羽化／描邊／發光
      的邊緣變化整個被白框壓住，根本看不出來調到哪。 */
   const [tuningEdge, setTuningEdge] = useState(false);
@@ -2289,9 +1385,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        抬起的那一刻就記下來，捏合不再用它 */
     const lift = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.add((event as PointerEvent).pointerId); } };
     window.addEventListener('pointerup', lift, true); window.addEventListener('pointercancel', lift, true);
-    const land = (event: Event) => { if ('pointerId' in event) { liftedPointers.current.delete((event as PointerEvent).pointerId); } };
+    const releases = releaseQueue();
+    const land = (event: Event) => { releases.flush(); if ('pointerId' in event) { liftedPointers.current.delete((event as PointerEvent).pointerId); } };
     window.addEventListener('pointerdown', land, true);
-    const finish = (event: Event) => setTimeout(() => {
+    const finish = (event: Event) => releases.enqueue(() => {
       if ('pointerId' in event) liftedPointers.current.delete((event as PointerEvent).pointerId);
       if (event.type === 'blur' || event.type === 'pointercancel'
           || (event.type === 'touchend' && !(event as TouchEvent).touches.length)) {
@@ -2299,7 +1396,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       } else if ('pointerId' in event) {
         activePointers.current.delete((event as PointerEvent).pointerId);
       }
-      if (activePointers.current.size < 2) { if (viewPinchRef.current) pinchEndAtRef.current = performance.now(); viewPinchRef.current = null; flushCapGrow(); }
+      if (activePointers.current.size < 2) { if (viewPinchRef.current) { pinchEndAtRef.current = performance.now(); settleWebPinchRef.current(); } viewPinchRef.current = null; flushCapGrow(); }
       if (activePointers.current.size !== 0) return;
       interactionRef.current = null;
       strokeStartHolesRef.current = null;
@@ -2315,12 +1412,13 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setObjPinching(false);
       setObjStretching(false);
       setGuides([]);
-    }, 0);
+    });
     window.addEventListener('pointerup', finish, true);
     window.addEventListener('pointercancel', finish, true);
     window.addEventListener('touchend', finish, true);
     window.addEventListener('blur', finish);
     return () => {
+      releases.cancel();
       window.removeEventListener('pointerup', finish, true);
       window.removeEventListener('pointerup', lift, true); window.removeEventListener('pointercancel', lift, true);
       window.removeEventListener('pointerdown', land, true);
@@ -2363,7 +1461,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => {
     ensureTextFonts(objects.filter(o => o.type === 'text' && !o.sym).map(o => ({ family: o.fontFamily || DEFAULT_FONT, text: o.text || '', bold: o.bold, italic: o.italic })));
   }, [objects]);
-  /* 字型下載完成的次數：文字的框、預先畫好的場景圖塊都靠它作廢重做（見 stableSceneKey） */
+  /* 字型下載完成的次數：文字的框、文字的小圖都靠它作廢重畫 */
   const [fontTick,setFontTick]=useState(fontEpoch);
   useEffect(()=>{const f=()=>setFontTick(fontEpoch);window.addEventListener('abai-font-ready',f);return()=>window.removeEventListener('abai-font-ready',f);},[]);
   useLayoutEffect(() => {
@@ -2445,7 +1543,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const original=decodedRegionPhotos.current.get(photo.src);if(!original)return;
       const id=`region-fx-${index}@${photo.src}`;
       const cv=fxCanvasOf({...photo,id,img:original},true,Math.max(Math.abs(imageTransform.w),Math.abs(imageTransform.h))*previewScaleRef.current,true);
-      const cached=objFxCache.current.get(id);if(!cv||!cached)return;
+      const cached=objFxCache.current.get(id);if(!cv||!cached||!('width' in cv)||typeof cv.width!=='number'||typeof cv.height!=='number')return;
       if(cv instanceof HTMLCanvasElement&&cv.dataset.regionImmutable==='1')return;
       const snapshot=document.createElement('canvas');
       if(snapshot.width!==cv.width)snapshot.width=cv.width;
@@ -2678,7 +1776,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(()=>{
     let cancelled=false;
     if(!regionSelectionFeedbackPending.current)return;
-    void awaitPhotoIdle().then(()=>{if(cancelled)return;regionSelectionFeedbackPending.current=false;regionPaintRef.current();});
+    void awaitPhotoIdle().then(()=>{if(cancelled || !regionSelectionFeedbackPending.current)return;regionSelectionFeedbackPending.current=false;regionPaintRef.current();});
     return()=>{cancelled=true;};
   },[selectedRegionPhoto,activeTab]);
   useEffect(()=>{
@@ -2753,6 +1851,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 成品是影片還是圖片 —— 完成頁要換成 <video>，副檔名也不一樣 */
   const [finalIsVideo, setFinalIsVideo] = useState(false);
   /* 成品是 blob 網址：換一張新的之前先回收，離開時也要回收 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalUrlRef = useRef<string | null>(null);
   /* 離開時晚一點再回收：導出紀錄的縮圖與分享用的檔案都是非同步去讀這個
      網址的，按下儲存後馬上離開的話會來不及讀完。 */
@@ -2780,7 +1879,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      全尺寸 Canvas；匯出則使用自己的暫存層，不會與畫面互相覆寫。 */
   const waveObjectCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas'));
   const staticObjectTilesRef = useRef(new Map<string, {
-    model: any; scale: number; fx: number; tile: HTMLCanvasElement; x: number; y: number;
+    model: any; scale: number; fx: number; font: number; page: string; tile: HTMLCanvasElement; x: number; y: number; used: unknown;
   }>());
   useEffect(() => () => {
     staticObjectTilesRef.current.forEach(v => { v.tile.width = v.tile.height = 0; });
@@ -3101,6 +2200,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (st.glowSpeed !== undefined) setGlowSpeed(st.glowSpeed);
     if (st.glowMoImg) setGlowMoImg(st.glowMoImg);
     if (st.glowMoText) setGlowMoText(st.glowMoText);
+    if (st.linkMode === 'none' || st.linkMode === 'solid' || st.linkMode === 'dash') setLinkMode(st.linkMode);
     if (st.linkColor !== undefined) setLinkColor(st.linkColor);
     /* 新增進來的內容（圖片／文字／圖形）。
        文字與圖形本身就是純資料，放回去就完整了；圖片少了 img（那是 DOM 元素，
@@ -3136,11 +2236,28 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       );
       restoringRef.current = false;
     }, 320);
-    return () => window.clearTimeout(settle);
+    return () => {
+      window.clearTimeout(settle);
+      restoringRef.current = false;
+    };
   }, [initialState, imageState, resetHistory]);
 
-  /* 每秒只覆蓋同一個 META_KEY。畫面狀態從 ref 讀取，因此不會在這裡引用
-     尚未聲明的動畫狀態，也不會重現上次導入後黑屏的運行時錯誤。 */
+  // 自動與手動儲存共用完整快照，還原時才會套用構圖、遮罩與動畫設定。
+  const buildCollageDraft = useCallback(() => {
+    const { selectedObj, selectedTarget, ...env } = envSrcRef.current || {};
+    const mask = env.maskImageState;
+    return {
+      ...env,
+      photoRegion: photoRegionRef.current,
+      maskImageState: mask?.src ? { src: mask.src } : null,
+      __completeDraft: 1,
+      simple: simple ? 1 : 0,
+      holes: holesRef.current.map(h => ({ ...h })),
+      objects: objectsRef.current.map(({ img, ...rest }) => rest),
+      __histKey: histKey || initialState?.__histKey || null,
+    };
+  }, [simple, histKey, initialState]);
+
   useEffect(() => {
     if (!imageState) return;
     const persistLatest = () => {
@@ -3148,35 +2265,27 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          或本來就是恢復中的已編輯專案，才建立下次啟動的恢復提示。 */
       const hasEditedContent =
         Boolean(initialState) || histRef.current.index > 0 || dirtyRef.current;
-      if (!hasEditedContent) return;
-      const sourceEnv = envSrcRef.current || {};
-      /* 選中狀態屬於臨時 UI，不是作品內容；草稿永遠只保存編輯結果。 */
-      const { selectedObj: _selectedObj, selectedTarget: _selectedTarget, ...env } = sourceEnv;
-      /* 底圖上次沒真的存進去（暫停重試中、空間不足）：這次連底圖一起存，不能只存參數 */
+      if (!hasEditedContent || leavingRef.current || restoringRef.current) return;
       const withPhoto = !collagePhotoSavedRef.current ? photoUrlRef.current : null;
-      void saveToolDraft('collage', withPhoto, {
-        ...env,
-        __completeDraft: 1,
-        /* 簡易拼圖的草稿：接續時要回到簡易拼圖（見 App 的 collageSimple） */
-        simple: simple ? 1 : 0,
-        holes: holesRef.current.map((h: any) => ({ ...h })),
-        objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
-        __histKey: histKey || initialState?.__histKey || null,
-      }).then(ok => { if (withPhoto && ok) collagePhotoSavedRef.current = true; }, () => {});
+      void saveToolDraft('collage', withPhoto, buildCollageDraft()).then(ok => {
+        if (withPhoto && ok && photoUrlRef.current === withPhoto) collagePhotoSavedRef.current = true;
+      });
     };
     /* 首次恢復的 setState 要先完成；第一份新快照從一秒後開始寫，避免預設值
        在同一輪 effect 中覆蓋剛載入的草稿。 */
     const timer = window.setInterval(persistLatest, 1000);
     return () => window.clearInterval(timer);
-  }, [imageState, initialState, histKey]);
+  }, [imageState, initialState, buildCollageDraft]);
 
+  const parentOwnsImportCover = useRef(Boolean(onInitialImportSettled)).current;
   useEffect(() => {
+    let alive = true;
     if (initialFile) {
       const e = { target: { files: [initialFile, ...(initialExtras || [])] } } as any;
       /* 照片還在準備（解碼、做合適的解析度）時，接著主頁的導入畫面一樣顯示純黑底＋圓環，
          照片畫上去之後才收掉 —— 不會先露出一片黑的空舞台 */
       setImportBusy(true);
-      void Promise.resolve(handleImageUpload(e)).catch(() => {}).then(async () => {
+      void Promise.resolve(handleImageUpload(e, initialTemplate ?? undefined)).catch(() => {}).then(async () => {
         /* 12/8 使用者：進來時照片要已經全部好，不要一張一張出現。等版面量好（兩格），每張換成預覽要的清楚版本（最多 6 秒）
            並解碼好，畫完整張，才收讀取中畫面 */
         await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
@@ -3201,11 +2310,28 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             if (ok) await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
             stabilityCrumb(`導入：原生照片${ok ? '都畫好了' : '等逾時'}（${Math.round(performance.now() - t0)}ms）`, true); }
         }
+        /* 影片也一樣：畫面上每一支影片那一塊真的畫出來了（不是黑的）才收，最多再等 8 秒 */
+        { const vids = () => [imageStateRef.current?.img, ...objectsRef.current.map((o: any) => o.img)].filter(isVideoEl), t0 = performance.now();
+          if (vids().length) { while (!vids().every(videoPainted) && performance.now() - t0 < 8000) await new Promise<void>(r => requestAnimationFrame(() => r()));
+            /* 12/26 使用者：連旁邊的色塊遮罩都慢出來。影片、色塊、圖案在同一張畫布上，網頁只是「交代」顯示晶片去畫，
+               影片剛接上時晶片那邊會排隊，整張畫布就晚上螢幕。所以重畫一次、真的從那張畫布讀一小塊回來（讀得到＝晶片畫完了），
+               連續兩次都有東西，再等它上屏兩格才收 */
+            if (!(globalThis as any).__abaiQANoStageCheck) { let good = 0; while (good < 2 && performance.now() - t0 < 8000) { regionPaintRef.current?.(); await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+              const cv = canvasRef.current; good = cv && cv.width > 1 && (vids().every(v => isDark(v)) || !isDark(cv)) ? good + 1 : 0; } }
+            await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+            stabilityCrumb(`導入：影片${vids().every(videoPainted) ? '都有畫面了' : '等逾時'}（${Math.round(performance.now() - t0)}ms）`, true); } }
+        /* 先打開舞台、等它上屏，才收載入動畫：中間絕對不能有一段什麼都看不到 */
+        if (!(globalThis as any).__abaiQANoStageCheck) { revealStage(); await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))); }
         stabilityCrumb('導入：照片都準備好了，收掉讀取中', true);
       }).finally(() => {
-        requestAnimationFrame(() => requestAnimationFrame(() => setImportBusy(false)));
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!alive) return;
+          setImportBusy(false);
+          onInitialImportSettled?.(initialFile);
+        }));
       });
     }
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialFile]);
 
@@ -3233,15 +2359,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 現在當底的那一段影片（沒有影片就是 null）。換底、離開時要收掉。 */
   const baseVidRef = useRef<HTMLVideoElement | null>(null);
 
-  const addMediaFilesRef = useRef<(files: File[]) => void>(() => {});
-  const [importBusy, setImportBusy] = useState(false);
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const addMediaFilesRef = useRef<(files: File[], after?: Promise<boolean>) => Promise<void>>(async () => {});
+  const [importBusy, setImportBusy] = useState(Boolean(initialFile));
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, template?: CollageTemplate) => {
     /* 先把元素抓起來再 await —— 這支現在是非同步的，等解碼回來之後
        才去碰 e.target 會依賴「事件物件還活著」。React 19 不回收事件所以
        其實沒事，但抓起來就完全不用依賴那件事。
        （從 initialFile 那支 effect 呼叫時 e 是自己造的假物件，一樣沒問題。） */
     const inputEl = e.target as HTMLInputElement;
-    const preserveLayout = inputEl === replaceFileInputRef.current;
+    const preserveLayout = Boolean(template) || inputEl === replaceFileInputRef.current;
     /* 第一個檔案當底（照片或影片都可以）。底是影片時，其餘的檔案變成浮動物件；
        底是照片時，其餘的照片照舊排進圖片排版，影片則變成浮動物件（影片不能當格子）。 */
     const allPicked = (Array.from(inputEl.files || []) as File[]).slice(0, CREATIVE_PHOTO_LIMIT);
@@ -3293,7 +2419,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     photoUrlRef.current = url;
     collagePhotoSavedRef.current = false;
-    void saveToolDraft('collage', url, null, false).then(ok => { if (ok && photoUrlRef.current === url) collagePhotoSavedRef.current = true; }, () => {});
+    // 接回舊草稿或換底圖時，保留完整舊版直到下一次照片和版面一起寫入。
+    if (!initialState && !imageStateRef.current) void saveToolDraft('collage', url, null, false).then(ok => { if (ok && photoUrlRef.current === url) collagePhotoSavedRef.current = true; }, () => {});
     /* 照片跟影片只差在「怎麼把來源生出來」，生出來之後的擺放完全一樣 ——
        所以擺放這一段抽出來共用，兩條路走的是同一份程式碼。
        w0 / h0 一定要傳進來：影片的原始尺寸在 videoWidth / videoHeight，
@@ -3321,19 +2448,27 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setBaseSelected(false);
       setSelectedTarget(null);
     };
-    /* 底放好之後，剩下的影片（或底是影片時剩下的全部）加成浮動物件 */
-    // 等底那一輪 render 完（版面尺寸換好）再加，物件才會放在新底的正中間
-    const addExtras = () => { if (extraVideos.length) setTimeout(() => { if (epoch === photoImportEpoch.current) addMediaFilesRef.current(extraVideos); }, 150); };
+    /* 剩下的影片（或底是影片時剩下的全部）加成浮動物件：跟底同時開始讀（不排隊），等底那一輪畫好
+       （版面尺寸換好）才放上去，物件才會在新底的正中間。這支函式等它們都放好才算導入完，
+       「讀取中」才收掉 —— 12/25 使用者：以前底是影片時根本沒有等，一收掉就是一片黑 */
+    let baseSettled!: (ok: boolean) => void; const baseReady = new Promise<boolean>(r => { baseSettled = r; });
+    const extras = extraVideos.length ? addMediaFilesRef.current(extraVideos, baseReady).catch(() => {}) : Promise.resolve();
+    const addExtras = async (base: any) => {
+      const t0 = performance.now(), frame = () => new Promise<void>(r => requestAnimationFrame(() => r()));
+      while (imageStateRef.current?.img !== base && performance.now() - t0 < 600) await frame();
+      await frame(); baseSettled(epoch === photoImportEpoch.current); await extras;
+    };
     if (baseIsVideo) {
-      loadVideoEl(url)
-        .then(v => {
-          enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
-          place(v, v.videoWidth, v.videoHeight); addExtras();
-          /* 第一格烤成小圖：編輯面板的濾鏡／特效卡片拿它畫縮圖（影片網址畫不出卡片） */
-          void videoPoster(url).then(poster => { if (poster) setBaseVidPoster({ img: v, poster, src: url }); });
-        })
-        .catch(() => alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'));
       inputEl.value = '';
+      let v: HTMLVideoElement;
+      try { v = await loadVideoEl(url); }
+      catch { baseSettled(false); alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'); return; }
+      if (epoch !== photoImportEpoch.current) { baseSettled(false); releaseVideoEl(v); return; }
+      enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
+      place(v, v.videoWidth, v.videoHeight);
+      /* 第一格：編輯面板的濾鏡／特效卡片拿它畫縮圖（影片網址畫不出卡片） */
+      void videoPoster(url).then(poster => { if (poster) setBaseVidPoster({ img: v, poster, src: url }); });
+      await addExtras(v);
       return;
     }
     try {
@@ -3344,13 +2479,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         decodedRegionPhotos.current.set(src, t.img);
         return { src, width: t.ow, height: t.oh };
       })));
-      if (epoch !== photoImportEpoch.current) return;
-      setPhotoRegion({ photos, arrangement: 'grid', templateIndex: 0, multi: photos.length > 1, landscape: photos[0].width > photos[0].height });
+      if (epoch !== photoImportEpoch.current) { baseSettled(false); return; }
+      const region: PhotoRegion = { photos, arrangement: 'grid', templateIndex: 0, multi: photos.length > 1, landscape: photos[0].width > photos[0].height };
+      setPhotoRegion(template ? changePhotoTemplate(region, template.count, template.layout) : region);
       (setRegionAll(false),setSelectedRegionPhoto(null));
       const img = decodedRegionPhotos.current.get(url)!;
-      place(img, photos[0].width, photos[0].height, photos.length > 1);
-      addExtras();
+      place(img, photos[0].width, photos[0].height, Boolean(template) || photos.length > 1);
+      await addExtras(img);
     } catch (error) {
+      baseSettled(false);
       console.error('Creative photo region import failed', error);
       alert('圖片讀取失敗，請重新選擇圖片');
     }
@@ -3600,7 +2737,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const txt = choice.symbol;
       const { size, w, h } = prepareCreativeSymbolPlacement(txt, off.cw, off.ch);
       return {
-        id, type: 'text', text: txt, sym: txt, color: '#ffffff', size,
+        id, type: 'text' as const, text: txt, sym: txt, color: '#ffffff', size,
         fontFamily: SYMBOL_FONT, bold: false, italic: false,
         letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000',
         glow: 0, glowColor: '#ffffff',  /* 符號是白色，發光同色 */
@@ -3615,7 +2752,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const w = Math.max(8, Math.round(short * SHAPE_DEFAULT_RATIO(it.kind)));
       const h = it.ratio ? Math.max(4, Math.round(w * it.ratio)) : w;
       return {
-        id, type: 'shape', kind: it.kind, hole: it.hole, filled: it.filled, shapeItemId: it.id,
+        id, type: 'shape' as const, kind: it.kind, hole: it.hole, filled: it.filled, shapeItemId: it.id,
         ...(isClefTex(it.hole) ? { dotSize: CLEF_TEX_DEFAULTS.size, dotGap: CLEF_TEX_DEFAULTS.gap, stripeN: CLEF_TEX_DEFAULTS.stripeN } : null),
         ...(isBackdropMask(it.kind)?maskDefaults(it.kind):{}),
         lineBase: WAVE_LIKE_KINDS.has(it.kind)
@@ -3678,8 +2815,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
    * 把一個檔案（圖片或影片）加成一顆物件。
    * idx：這是這一批裡的第幾個 —— 相簿多選時每一顆往右下錯開一點，
    * 不然全部疊在正中央，看起來像只加進來一個。
+   * after：輪到它才放（前一顆放好、底也放好）—— 讀取是同時進行的，但疊放順序一定照使用者選的順序；
+   * 等到的是 false 就不放了（底讀不進來、或又換了別的照片）。
    */
-  const addMediaObject = useCallback((f: File, idx = 0) => {
+  const addMediaObject = useCallback(async (f: File, idx = 0, after: Promise<boolean> = Promise.resolve(true)): Promise<boolean> => {
     const url = ownUrl(f);
     const place = (src: HTMLImageElement | HTMLVideoElement, w0: number, h0: number, poster?: string) => {
       const offs2 = getLayoutOffsetsRef.current?.();
@@ -3705,32 +2844,36 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       setColorPickerTarget(null); setActiveTab('objedit');   // 匯入完直接進編輯頁，跟新增文字一致
     };
     if (isVideoFile(f)) {
-      loadVideoEl(url).then(v => {
-        bornVidsRef.current.add(v);
-        enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
-        /* 第一格烤成一張小圖當卡片牆的來源。長邊 512 綽綽有餘（卡片本身才 64px）。
-           存成 blob 網址而不是 data 網址：data 網址是一條四萬字的字串，
-           它會被塞進物件的指紋、快取鑰匙與歷史紀錄裡，每一次都要整條比一遍。 */
-        const done = (poster: string) => place(v, v.videoWidth, v.videoHeight, poster || url);
-        /* 第一格交給 videoPoster（另開一個影片元素跳到開頭、等畫面真的解出來才畫）。
-           最多等 1.5 秒就先放進畫面；縮圖晚到的話，編輯面板會用同一份結果補上。 */
-        void Promise.race([videoPoster(url), new Promise<undefined>(r => setTimeout(() => r(undefined), 1500))])
-          .then(p => done(p || ''));
-      }).catch(() => alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'));
-      return;
+      let v: HTMLVideoElement;
+      try { v = await loadVideoEl(url); }
+      catch { if (await after) alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'); return after; }
+      /* 卡片牆的縮圖＝影片第一格。App 裡這時早就好了（loadVideoEl 用的是同一張）；
+         其他情況最多等 0.3 秒就先放進畫面，晚到的話編輯面板會用同一份結果補上。
+         存成 blob 網址而不是 data 網址：data 網址是一條四萬字的字串，
+         它會被塞進物件的指紋、快取鑰匙與歷史紀錄裡，每一次都要整條比一遍。 */
+      const poster = await Promise.race([videoPoster(url), new Promise<undefined>(r => setTimeout(() => r(undefined), 300))]);
+      if (!await after) { releaseVideoEl(v); return false; }
+      bornVidsRef.current.add(v);
+      enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
+      place(v, v.videoWidth, v.videoHeight, poster || url);
+      return true;
     }
     // 只做成品用得到的解析度（見 utils/photoTiers）；物件被放大、存檔時會自動換成更清楚的
-    void openTiered(url, f.type, TIER_OBJECT_START).then(t => place(t.img, t.ow, t.oh)).catch(() => {});
+    const t = await openTiered(url, f.type, TIER_OBJECT_START).catch(() => null);
+    if (!await after) return false;
+    if (t) place(t.img, t.ow, t.oh);
+    return true;
   }, []);
 
   /** 一次把一批檔案加成物件（相簿多選）。順序照使用者選的順序。
       RAW／HEIC 先解碼再加，不然加進來會是一個載不出來的空物件。 */
-  const addMediaFiles = useCallback((files: File[]) => {
+  const addMediaFiles = useCallback(async (files: File[], after?: Promise<boolean>) => {
     /* 照片與影片都收（順序照使用者選的）。RAW／HEIC 先解碼；影片原樣放行。 */
     if (!files.length) return;
-    normalizeImageFiles(files)
-      .then(list => list.forEach((f, i) => addMediaObject(f, i)))
-      .catch(() => files.forEach((f, i) => addMediaObject(f, i)));
+    const list = await normalizeImageFiles(files).catch(() => files);
+    let turn = after ?? Promise.resolve(true);
+    list.forEach((f, i) => { turn = addMediaObject(f, i, turn); });
+    await turn;
   }, [addMediaObject]);
   addMediaFilesRef.current = addMediaFiles;
 
@@ -3931,7 +3074,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const regionTap=useRef<{id:number;index:number|null;x:number;y:number;moved:boolean}|null>(null);
   const emptyCellTap=useRef<{id:number;index:number;x:number;y:number;moved:boolean}|null>(null);
   const regionScenePinch=useRef(false);
-  const regionGesture=useRef<{index:number;photo:any;cx:number;cy:number;distance:number;w:number;h:number}|null>(null);
+  const regionGesture=useRef<{index:number;photo:any;cx:number;cy:number;distance:number;w:number;h:number;centreX:number;centreY:number}|null>(null);
   const regionLiveUntil=useRef(0);
   const regionSliderHeld=useRef(false);
   /* 任何滑桿按住中（遮罩格數／折射、圖形、文字、圖案…），場景快取都不能
@@ -3959,7 +3102,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 這次重畫只是「換回精確畫法」。這 400ms 內如果又開始拖（拖滑桿、整體特效蓋在上面那層、手放開後的重畫已經排好），
        就不要在拖動中途整張重拼一次（那一下就是「剛開始拖第 2、3 格卡一下」）—— 拖完那次正式重畫一樣是精確畫法，結果相同 */
     regionThumbTimer.current=setTimeout(()=>{regionThumbTimer.current=null;
-      if(regionSliderHeld.current||sliderHeld()||globalSettle.current||(globalOverlay.current&&!winOverlay.current)||performance.now()<regionLiveUntil.current)return;
+      if(regionTouches.current.size || viewMoving() || regionSliderHeld.current||sliderHeld()||globalSettle.current||(globalOverlay.current&&!winOverlay.current)||performance.now()<regionLiveUntil.current)return;
       regionPaintRef.current();},400);
     if(regionPaintRaf.current){cancelAnimationFrame(regionPaintRaf.current);regionPaintRaf.current=0;}
     regionPaintRef.current();
@@ -4095,8 +3238,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const index=selectedRegionPhotoRef.current,region=photoRegionRef.current;
     if(index===null||!region||!regionTouches.current.size){regionGesture.current=null;return;}
     const pts=[...regionTouches.current.values()],a=pts[0],b=pts[1]||a,cell=regionCell(index);
-    if(!cell)return;
-    regionGesture.current={index,photo:{...region.photos[index]},cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,
+    if(!cell || cell.w<=0 || cell.h<=0){regionGesture.current=null;return;}
+    regionGesture.current={centreX:cell.x+cell.w/2,centreY:cell.y+cell.h/2,index,photo:{...region.photos[index]},cx:(a.x+b.x)/2,cy:(a.y+b.y)/2,
       distance:pts.length>1?Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)):0,w:cell.w,h:cell.h};
   };
   useLayoutEffect(()=>{
@@ -4116,6 +3259,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(emptyCellTap.current&&emptyCellTap.current.id!==e.pointerId)emptyCellTap.current.moved=true;
     photoGestureIds.current.add(e.pointerId);
     photoGestureRelease.current??=holdPhotoInteraction();
+    // A previous slider may still own the full-scene overlay. Its settle
+    // timer would suppress live region paints for up to 280 ms or repaint
+    // in the middle of the next gesture. Finish once before handing off.
+    if (simple && globalSettle.current && !regionSliderHeld.current && !sliderHeld()) {
+      clearTimeout(globalSettle.current);
+      globalSettle.current = 0;
+      globalTuneEpoch.current++;
+      globalTunePending.current = null;
+      hideGlobalOverlay();
+      globalLast.current = null;
+      if (photoRegionRef.current) commitRegion(photoRegionRef.current, true);
+    }
     const second=activePointers.current.size||regionTouches.current.size||regionHold.current;
     if(second)cancelRegionHold();
     const source=photoAt(e.clientX,e.clientY);
@@ -4149,7 +3304,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         regionEditTap.current={x:e.clientX,y:e.clientY,away:source?.kind!=='region'||source.index!==index,moved:false,pickHoleId,pickSide,pickObjId};
         setSelectedObj(null);setSelectedTarget(null);setBaseSelected(false);setMaskSelected(false);
       }else if(regionEditTap.current)regionEditTap.current.moved=true;
-      regionTouches.current.set(e.pointerId,{x:p.x,y:p.y});resetRegionGesture();
+      regionTouches.current.set(e.pointerId,{x:p.x,y:p.y});resetRegionGesture();if(regionTouches.current.size===2)notScenePinch();
     }else if(!otherSelection){
       if(!second&&leavingSelectedPhoto){
         regionScenePinch.current=false;regionTap.current={id:e.pointerId,index:null,x:e.clientX,y:e.clientY,moved:false};
@@ -4169,13 +3324,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const holdSource=source||photoAt(e.clientX,e.clientY,true);
     if(second||!holdSource||!photoContent(holdSource)?.src)return;
     const hold={id:e.pointerId,source:holdSource,x:e.clientX,y:e.clientY,timer:0,active:false};
-    hold.timer=window.setTimeout(()=>{
+    holdTimeout(PHOTO_SWAP_HOLD_MS,()=>{
       if(regionHold.current!==hold||regionTouches.current.size+activePointers.current.size!==1)return;
-      const photo=photoContent(source);if(!photo?.src)return;
+      // 按著的是「已經選中的圖案」：它有自己的拖曳，不拿起底下的照片（跟已選中的物件同一套規則）
+      const grab=interactionRef.current;if(grab?.type==='move_hole'&&grab.hitItself&&!grab.pickId)return;
+      // 要用 holdSource：手指按在圖案、文字、外框上時 source 是空的，照片是另外找到的（以前用錯，長按沒反應還丟錯誤）
+      const photo=photoContent(holdSource);if(!photo?.src)return;
       hold.active=true;objDragRef.current=null;baseDragRef.current=null;interactionRef.current=null;regionGesture.current=null;
-      regionThumbPoint.current={x:hold.x,y:hold.y};swapHoverRef.current=source;setSwapSource(source);setRegionSwapPhoto(photo.src);
+      regionThumbPoint.current={x:hold.x,y:hold.y};swapHoverRef.current=holdSource;setSwapSource(holdSource);setRegionSwapPhoto(photo.src);haptic('press');/* 12/20：長按拿起照片要有觸感（系統照片 App、頂尖拼圖 App 都有） */
       if(!regionPaintRaf.current)regionPaintRaf.current=requestAnimationFrame(()=>{regionPaintRaf.current=0;regionPaintRef.current();});
-    },PHOTO_SWAP_HOLD_MS);regionHold.current=hold;
+    },id=>{hold.timer=id;});regionHold.current=hold;
   };
   const regionPointerMove=(e:React.PointerEvent)=>{
     const empty=emptyCellTap.current;
@@ -4211,8 +3369,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const zoom=Math.max(1,Math.min(8,(d.photo.zoom||1)*(d.distance?Math.hypot(a.x-b.x,a.y-b.y)/d.distance:1)));
     const cover=Math.max(d.w/d.photo.width,d.h/d.photo.height)*zoom;
     const mx=(d.photo.width*cover/d.w-1)/2,my=(d.photo.height*cover/d.h-1)/2;
-    const offsetX=Math.max(-mx,Math.min(mx,(d.photo.offsetX||0)+((a.x+b.x)/2-d.cx)/d.w));
-    const offsetY=Math.max(-my,Math.min(my,(d.photo.offsetY||0)+((a.y+b.y)/2-d.cy)/d.h));
+    const ratio = zoom / (d.photo.zoom || 1);
+    const offsetX = regionPinchAxis(d.photo.offsetX||0,d.cx,(a.x+b.x)/2,d.centreX,d.w,ratio,mx);
+    const offsetY = regionPinchAxis(d.photo.offsetY||0,d.cy,(a.y+b.y)/2,d.centreY,d.h,ratio,my);
     commitRegion({...region,photos:region.photos.map((q,i)=>i===d.index?{...q,zoom,offsetX,offsetY}:q)},true);
   };
   const regionPointerUp=(e:React.PointerEvent)=>{
@@ -4258,7 +3417,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(hold?.id===e.pointerId){
       if(hold.active){
         e.stopPropagation();e.preventDefault();const target=e.type==='pointercancel'?null:photoAt(e.clientX,e.clientY,true);
-        if(target)swapPhotos(hold.source,target);
+        if(target){swapPhotos(hold.source,target);haptic('snap');}/* 放下互換：輕脆的一下 */
         activePointers.current.delete(e.pointerId);setObjDragging(false);objDraggingRef.current=false;
         try{e.currentTarget.releasePointerCapture(e.pointerId);}catch{}
       }
@@ -4341,7 +3500,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       activePointers.current.delete(e.pointerId);
     }
     
+    if (!activePointers.current.size) { downFreshRef.current = overlayAckRef.current === paintSeqRef.current; downAtRef.current = performance.now(); downMovedRef.current = false; jsOwnsGestureRef.current = false; fitAnsweredRef.current = false; }   // 第一根手指按下那一刻：原生手上那層的圖是不是最新的（之後按下造成的重畫不算）
     activePointers.current.set(e.pointerId, e); 
+    if (activePointers.current.size === 2 && !regionScenePinch.current && !pinchIsSceneRef.current()) notScenePinch();
     try {
       target.setPointerCapture(e.pointerId);
     } catch (err) {
@@ -4706,7 +3867,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             ? ((oo as any).textStretchBaseH || oo.h) : 0,
           textureBaseW0: (oo as any).textureBaseW || oo.w,
           textureBaseH0: (oo as any).textureBaseH || oo.h,
-          rotOn: false, rotBias: 0,   // 旋轉的不動區：超過門檻才開始轉
           cx0: oo.x + oo.w / 2, cy0: oo.y + oo.h / 2,
           /* 已經進到「選中形狀」的話，兩指捏的是**圖片在形狀裡的大小**，
              不是整個物件 —— 物件本身的大小與角度在這個狀態下不動。 */
@@ -4790,6 +3950,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         cx: (mx - v.tx) / v.k,
         cy: (my - v.ty) / v.k,
       };
+      { const own = nativeOwnsPinch(); (globalThis as any).__abaiPinchOwned = own; if (own) { hideForNative();
+          /* 原生 0.2 秒內都沒回報接到（例如觸控沒進到原生）：當作沒接到，網頁露出並自己縮放 */
+          window.setTimeout(() => { if (!fitAnsweredRef.current && activePointers.current.size >= 2) { const g = globalThis as any; g.__abaiFitLog = [...(g.__abaiFitLog || []).slice(-9), '沒回報']; jsOwnsGestureRef.current = true; g.__abaiPinchOwned = false; unhideNow(); } }, 200); } }
     }
   };
 
@@ -4904,13 +4067,40 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const [viewT, setViewT] = useState({ k: 1, tx: 0, ty: 0 });
   const viewTRef = useRef(viewT);
   const committedViewRef = useRef(viewT);
-  if (committedViewRef.current !== viewT) { viewTRef.current = viewT; committedViewRef.current = viewT; }
+  /* 12/21 第六輪：鏡頭以 viewTRef 為準（捏合、滾輪每格寫它，React 狀態只是跟著它提交）。以前每次重畫都把「已提交的狀態」
+     抄回 viewTRef —— 狀態比手勢晚幾格時，會把倍率蓋回中間值（258ae9f4 編輯裡的拼圖放手後倍率自己變的嫌疑）。
+     直接設狀態的地方（換照片、換排版、進出拼圖）都同時寫 viewTRef，這裡不再反抄 */
+  if (committedViewRef.current !== viewT) committedViewRef.current = viewT;
   /* 12/11 臨時偵錯：給 nativeCollageLayer 記錄選中哪張、各張設定（查完拿掉） */
-  (globalThis as any).__abaiSelState = () => { const r = photoRegionRef.current, f = (x: any) => !x ? '-' : `${x.lut ?? ''}${x.lut ? '@' + (x.lutAmount ?? 100) : ''}${x.exposure ? '/曝' + x.exposure : ''}${Object.keys(x).filter(k => x[k] && !['lut', 'lutAmount', 'exposure'].includes(k)).map(k => '/' + k).join('')}` || '-';
+  useLayoutEffect(() => {
+    const g = globalThis as any;
+    const selState = () => { const r = photoRegionRef.current, f = (x: any) => !x ? '-' : `${x.lut ?? ''}${x.lut ? '@' + (x.lutAmount ?? 100) : ''}${x.exposure ? '/曝' + x.exposure : ''}${Object.keys(x).filter(k => x[k] && !['lut', 'lutAmount', 'exposure'].includes(k)).map(k => '/' + k).join('')}` || '-';
     return { sel: selectedRegionPhotoRef.current, all: regionAllRef.current, fx: (r?.photos || []).map((p: any) => f(p.fx)), g: f(r?.globalFx) }; };
-  (globalThis as any).__abaiViewT = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
-  (globalThis as any).__abaiRegionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
-  const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
+    const view = () => ({ ...viewTRef.current, solo: soloViewRef.current, cap: maxZoomRef.current });   /* 測試用：讀目前畫面縮放倍率 */
+    const regionFx = () => photoRegionRef.current?.photos.map(p => JSON.stringify(p.fx ?? null));   /* 測試用：每張照片目前的調整 */
+    g.__abaiSelState = selState;
+    g.__abaiViewT = view;
+    g.__abaiRegionFx = regionFx;
+    return () => {
+      if (g.__abaiSelState === selState) delete g.__abaiSelState;
+      if (g.__abaiViewT === view) delete g.__abaiViewT;
+      if (g.__abaiRegionFx === regionFx) delete g.__abaiRegionFx;
+      if (g.__abaiViewMoving === viewMoving) delete g.__abaiViewMoving;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const g = globalThis as any;
+    if (!g.__abaiQAFiles) return;
+    // Let the device harness locate a visible filled cell without changing selection.
+    const hitPhoto = (x: number, y: number) => {
+      const source = photoAt(x, y);
+      return source?.kind === 'region' && photoContent(source)?.src ? source.index : null;
+    };
+    g.__abaiHitPhoto = hitPhoto;
+    return () => { if (g.__abaiHitPhoto === hitPhoto) delete g.__abaiHitPhoto; };
+  });
+  /** js＝這次兩指真的由網頁在縮放（原生沒接）；mid＝兩指現在的中點（放手彈回以它為中心） */
+  const viewPinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number; js?: boolean; mid?: { x: number; y: number } } | null>(null);
   /** 12/13：手指捏合放開的時間（放手後一小段不做尺寸／位置漸變，見預覽框 transition） */
   const pinchEndAtRef = useRef(0);
   /* 預覽畫布要畫多細。
@@ -4961,34 +4151,224 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const viewFrameRef = useRef(0);
   const wheelCommitRef=useRef<ReturnType<typeof setTimeout>|null>(null);
   const wheelUntilRef=useRef(0);
+  const viewMoving=React.useCallback(()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current,[]);
   zoomCheckRef.current=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
   const wheelPhotoReleaseRef=useRef<(()=>void)|null>(null);
   const liveViewPaintRef = useRef<((next:{k:number;tx:number;ty:number},precise?:boolean)=>void)|null>(null);
   /** 捏合只動鏡頭（見 liveViewPaintRef）：上一次正式畫的倍率、手停下來補正式重畫的計時器 */
   const pinchCamRef = useRef<{k:number}|null>(null);
   const pinchIdleRef = useRef(0);
-  const flushView = useCallback((commit = false) => {
+  const flushView = useCallback((commit = false, precise = false) => {
     if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current);
     viewFrameRef.current = 0;
     const next = pendingViewRef.current;
     pendingViewRef.current = null;
-    if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next);
+    if (next && !commit && liveViewPaintRef.current) liveViewPaintRef.current(next, precise);
     else if (next || commit) setViewT(next || viewTRef.current);
   }, []);
   useEffect(() => () => { if (viewFrameRef.current) cancelAnimationFrame(viewFrameRef.current); }, []);
   useEffect(()=>()=>{if(wheelCommitRef.current!==null)clearTimeout(wheelCommitRef.current);if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);wheelPhotoReleaseRef.current?.();},[]);
-  const applyView = useCallback((k: number, tx: number, ty: number) => {
+  /* 12/22 第二十輪：不管照片是原生畫還是網頁畫（影片底、整體特效、原生還沒就緒），放大縮小都是「一張圖」：
+     畫布固定 1 倍的清晰度、永遠畫整張，縮放只動鏡頭。以前網頁畫的那幾種每一格都照新倍率重排、重畫：
+     按著糊、放手才清楚、位置跳一下，又慢。專業修圖／拼圖 App 縮放畫布也都不重算內容 */
+  const fitDensity = () => {
+    if (activeTabRef.current === 'motion') return false;
+    try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
+    return true;
+  };
+  /** 選取框、對齊線、空格按鈕那一層（跟照片分開，見 sizeChrome） */
+  const chromeRef = useRef<HTMLDivElement>(null);
+  const showFrame = (on: boolean) => { for (const el of [motionFrameRef.current, chromeRef.current]) if (el) el.style.visibility = on ? '' : 'hidden'; };
+  /** 內容照幾倍畫：一張圖模式永遠是 1 倍（放大只是鏡頭） */
+  const contentZoom = () => fitDensity() ? 1 : viewTRef.current.k;
+  const nativeOwnsPinch = () => {
+    if (jsOwnsGestureRef.current && activePointers.current.size) return false;   // 只限這一次手勢（放手後不影響下一次）   // 原生回報這次沒接到：整次手勢網頁自己來
+    if (!pinchIsSceneRef.current()) return false;   // 選中東西時兩指是在調那一個，不是縮放整張
+    if (activeTabRef.current === 'motion' || motionLockRef.current || !nativeLayerRef.current?.active) return false;
+    if (simple ? !soloViewRef.current : !(ovFresh() && ovCamRef.current === overlayAckRef.current)) return false;   // 創意拼圖：原生手上要有網頁現在這一版那層的圖
+    try { if (localStorage.getItem('abaiNativeGesture') === '0') return false; } catch { /* 無痕 */ }
+    return true;
+  };
+  /* 創意拼圖「一張圖」：網頁那層（圖案、文字、遮罩，照片位置是透明的洞）畫好、停 0.3 秒就存成圖交給原生，疊在照片上。
+     12/21 第十八輪（使用者：正常縮放，上方遮罩、圖案時不時閃一下）：以前每次捏合開始、結束都換一次手，網頁那層和原生那張有 1～3 格同時在畫面上，
+     半透明的地方疊兩次＝閃一下。現在停著的時候一直由原生那張顯示，整段縮放都不換手；內容在編輯時才換回網頁，
+     而且跟主題色在同一次畫面更新裡一起換（見 NativeCollageLayerPlugin 的 watchTheme）→ 任何一格都只看得到其中一層 */
+  const paintSeqRef = useRef(1), paintAtRef = useRef(0), overlayAckRef = useRef(0), overlaySentRef = useRef(0), downFreshRef = useRef(false);
+  const ovSideRef = useRef<'web' | 'native'>('web'), ovSideSeqRef = useRef(0), ovSettleTimerRef = useRef(0);
+  /** 第一根手指什麼時候按下、有沒有移動過（按下去造成的重畫內容沒變，先不換手：很可能是要兩指縮放） */
+  const downAtRef = useRef(0), downMovedRef = useRef(false);
+  /** 進出動畫頁的過場（整張由原生當一張圖移動）進行中：第幾次；0＝沒有。過場中上層圖固定由原生顯示 */
+  const slideRef = useRef(0), slideTokRef = useRef(0);
+  /** 剛進動畫頁：從靜止的樣子平順溶接到動畫第 0 秒（溶接完動畫的時鐘才開始走）。spent＝已經溶接多久 */
+  const enterMixRef = useRef<{ from: HTMLCanvasElement; spent: number } | null>(null);
+  const dropEnterMix = () => { canvasFree(enterMixRef.current?.from); enterMixRef.current = null; };
+  const startEnterMix = () => { dropEnterMix(); const c = canvasRef.current && activeTabRef.current === 'motion' ? canvasCopy(canvasRef.current) : null; if (c) enterMixRef.current = { from: c, spent: 0 }; };
+  /** 原生手上那張上層圖（靜止的樣子）是照哪些內容畫的、第幾版：離開動畫頁時內容沒變就直接用，不用等重拍 */
+  const stillKeyRef = useRef(''), stillGenRef = useRef(0);
+  const stillLookRef = useRef<() => string>(() => '');
+  const setOverlaySide = (side: 'web' | 'native') => {
+    const L = nativeLayerRef.current, cv = canvasRef.current;
+    if (ovSideRef.current === side || (side === 'native' && (!L?.canHoldOverlay || !cv))) return;
+    ovSideRef.current = side;
+    if (side === 'web') ovCamRef.current = 0;
+    /* 0.001：一樣完全看不見，但 WebKit 會一直備著這一層的畫面（剛好 0 會整個放掉，見 RenderLayerBacking::containsPaintedContent），
+       換回來的那一格只要改透明度、不用整張重畫。上層物件「少一格」的主因在原生端（見 NativeCollageLayerPlugin 的 setOverlay） */
+    if (cv) cv.style.opacity = side === 'native' ? '0.001' : '';
+    overlayTheme(side === 'native');
+    L?.overlayShow(side === 'native', ++ovSideSeqRef.current);
+    { const g = globalThis as any; g.__abaiOvSwaps = (g.__abaiOvSwaps || 0) + 1; }
+  };
+  /** 整張拼圖正由原生縮放（手指按著，或放手後正在彈回） */
+  const nativePinching = () => nativeHiddenRef.current || (!!viewPinchRef.current && nativeOwnsPinch());
+  /** 網頁那層又畫了一次（可能有新內容）→ 換回網頁顯示 */
+  const overlayPainted = () => {
+    if (ovSideRef.current !== 'native' || slideRef.current) return;
+    if (nativePinching() || (activePointers.current.size && !downMovedRef.current && performance.now() - downAtRef.current < 120)) {
+      if (!ovSettleTimerRef.current) ovSettleTimerRef.current = window.setTimeout(() => { ovSettleTimerRef.current = 0; if (paintSeqRef.current !== overlayAckRef.current) overlayPainted(); }, 120);
+      return;
+    }
+    setOverlaySide('web');
+  };
+  const overlayPaintedRef = useRef(overlayPainted); overlayPaintedRef.current = overlayPainted;
+  /** 兩指是要縮放整張拼圖嗎：沒有選中任何照片、圖案、物件、底圖，也沒開著構圖。選中時兩指是在調那一個（網頁處理）。
+      12/21 第十八輪：以前原生只看到兩根手指就縮放整張，選中照片用兩指調它的大小時，整張拼圖也跟著動 */
+  const pinchIsSceneRef = useRef<() => boolean>(() => true);
+  pinchIsSceneRef.current = () => {
+    if (activeTabRef.current === 'motion' || motionLockRef.current || slideRef.current) return false;   // 動畫頁、進出動畫頁的過場中不縮放
+    if (composeState || selectedObjRef.current || selectedTarget || baseSelectedRef.current || maskSelectedRef.current || polaPhotoRef.current) return false;
+    const i = selectedRegionPhotoRef.current;
+    return !(i !== null && photoRegionRef.current?.photos[i]?.src);
+  };
+  /** 第二根手指放上來、但這次是在調選中的東西：原生萬一已經開始縮放整張，立刻回到原樣 */
+  const notScenePinch = () => { nativeLayerRef.current?.fitCancel(); if (nativeHiddenRef.current) unhideNow(); };
+  /* 選取一變就告訴原生（原生要在手指放上來之前就知道能不能縮放整張） */
+  const gateSentRef = useRef<boolean | null>(null), gateTimerRef = useRef(0);
+  useEffect(() => {
+    const push = (n: number) => { gateTimerRef.current = 0; const L = nativeLayerRef.current;
+      if (!L?.active || gateSentRef.current === null || gateSentRef.current === pinchIsSceneRef.current()) return;
+      void L.syncCam().catch(() => false).then(ok => { if (!ok && n < 8 && !gateTimerRef.current) gateTimerRef.current = window.setTimeout(() => push(n + 1), 120); }); };
+    if (!gateTimerRef.current) push(0);
+  });
+  useEffect(() => () => { if (gateTimerRef.current) clearTimeout(gateTimerRef.current); if (ovSettleTimerRef.current) clearTimeout(ovSettleTimerRef.current); overlayTheme(false); }, []);
+  /** 原生手上那層的圖能不能用：手指按著時看「第一根手指按下那一刻」是不是最新的；沒按著看現在 */
+  const jsOwnsGestureRef = useRef(false), fitAnsweredRef = useRef(false);
+  const unhideNow = () => { if (revealTimerRef.current) { clearTimeout(revealTimerRef.current); revealTimerRef.current = 0; }
+    showFrame(true); nativeHiddenRef.current = false; };
+  /** 原生的鏡頭已經知道「可以用哪一版上層圖」（見 NativeCollageLayer.syncCam）；同時只送一次 */
+  const ovCamRef = useRef(0), ovCamBusyRef = useRef(false);
+  const syncOverlayCam = (seq: number) => {
+    if (ovCamBusyRef.current || activePointers.current.size) return; ovCamBusyRef.current = true;
+    void (nativeLayerRef.current?.syncCam() ?? Promise.resolve(false)).catch(() => false).then(ok => { ovCamBusyRef.current = false; if (ok && overlayAckRef.current === seq && ovSideRef.current === 'native') ovCamRef.current = seq; });
+  };
+  const ovFresh = () => ovSideRef.current === 'native' && overlayAckRef.current > 0 && (activePointers.current.size ? downFreshRef.current : overlayAckRef.current === paintSeqRef.current);
+  const nativeHiddenRef = useRef(false), revealTimerRef = useRef(0);
+  const revealAfterNativeRef = useRef<(() => void) | null>(null);
+  /* 縮放中藏起來的只剩網頁的外框、選取框（圖案那層本來就由原生顯示）：網頁照新的倍率排好後露出 */
+  revealAfterNativeRef.current = () => {
+    if (!nativeHiddenRef.current) return;
+    if (revealTimerRef.current) { clearTimeout(revealTimerRef.current); revealTimerRef.current = 0; }
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      showFrame(true);
+      nativeHiddenRef.current = false;
+    }));
+  };
+  const hideForNative = () => {
+    if (simple || !motionFrameRef.current) return;
+    showFrame(false); nativeHiddenRef.current = true;
+    /* 保險：原生沒接（或沒交回）就 2 秒後露出來 */
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = window.setTimeout(() => { revealTimerRef.current = 0; if (activePointers.current.size) { hideForNative(); return; } revealAfterNativeRef.current?.(); }, 2000);
+  };
+  /** 把網頁那層（靜止的樣子）拍成一張圖交給原生。r＝它在新版面的框 */
+  const captureOverlay = async (cv: HTMLCanvasElement, r: { left: number; top: number; width: number; height: number }): Promise<boolean> => {
+    const L = nativeLayerRef.current, el = stageRef.current; if (!L?.active || !el || !cv.width) return false;
+    const seq = overlaySentRef.current = paintSeqRef.current, sb = el.getBoundingClientRect(), look = stillLookRef.current();
+    try {
+      const b = await canvasPngOffMain(cv).catch(() => new Promise<Blob | null>(res => cv.toBlob(res, 'image/png')));
+      if (!b) return false;
+      const path = await blobToNativeFile(b, 'png');
+      const ok = await L.sendOverlay({ path, gen: seq, l: r.left, t: r.top, w: r.width, h: r.height, k: 1, tx: 0, ty: 0, cx: sb.left + sb.width / 2, cy: sb.top + sb.height / 2 });
+      if (ok) { overlayAckRef.current = stillGenRef.current = seq; stillKeyRef.current = look; } else overlaySentRef.current = 0;
+      return ok;
+    } catch { overlaySentRef.current = 0; return false; }
+  };
+  useEffect(() => {
+    if (simple) return;
+    const id = window.setInterval(() => {
+      const L = nativeLayerRef.current, cv = canvasRef.current, el = stageRef.current;
+      if (!L?.active) { overlayAckRef.current = 0; overlaySentRef.current = 0; setOverlaySide('web'); return; }   // 原生層收掉了：那張圖也跟著沒了，之後要重送
+      if (slideRef.current) return;   // 進出動畫頁的過場中：不換手、不重拍（那時量到的位置還在路上）
+      if (!cv || !el || activeTabRef.current === 'motion' || motionLockRef.current) { setOverlaySide('web'); return; }
+      const seq = paintSeqRef.current; const g = globalThis as any;
+      g.__abaiOv = { seq, sent: overlaySentRef.current, ack: overlayAckRef.current, side: ovSideRef.current, idleMs: Math.round(performance.now() - paintAtRef.current), pos: cv.style.position || '-', w: cv.width, ptr: activePointers.current.size, encodeMs: g.__abaiOv?.encodeMs, blockMs: g.__abaiOv?.blockMs, why: g.__abaiOv?.why ?? '' };
+      /* 畫布元素被 React 換新（沒有藏起來）：兩層會同時看得到 → 換回網頁 */
+      if (ovSideRef.current === 'native' && !(parseFloat(cv.style.opacity || '1') < .5)) setOverlaySide('web');
+      if (ovSideRef.current === 'native' && overlayAckRef.current !== seq) overlayPainted();
+      const busy = activePointers.current.size > 0 || regionTouches.current.size > 0 || !!viewPinchRef.current || nativeHiddenRef.current || isWebMotion();
+      if (overlayAckRef.current === seq) {
+        if (!busy) setOverlaySide('native');
+        if (!busy && ovSideRef.current === 'native' && ovCamRef.current !== seq) syncOverlayCam(seq);
+        return;
+      }
+      if (seq === overlaySentRef.current || performance.now() - paintAtRef.current < 300 || busy) return;
+      const win = (cv as any).__abaiWin as { x: number; y: number; w: number; h: number; tW: number; tH: number } | undefined;
+      if (!cv.width || (win && (win.x > 0 || win.y > 0 || win.w < win.tW - 1 || win.h < win.tH - 1))) { g.__abaiOv.why = '畫布只畫了一塊'; return; }   // 看實際畫到的範圍（不是 CSS 定位）
+      overlaySentRef.current = seq;
+      const r = cv.getBoundingClientRect(), sb = el.getBoundingClientRect(), v = viewTRef.current, e0 = performance.now();
+      const send = (b: Blob | null) => { if (!b) { g.__abaiOv.why = '轉圖失敗'; overlaySentRef.current = 0; return; }
+        g.__abaiOv.encodeMs = Math.round(performance.now() - e0);
+        void blobToNativeFile(b, 'png').then(path => nativeLayerRef.current?.sendOverlay({ path, gen: seq, l: r.left, t: r.top, w: r.width, h: r.height, k: v.k, tx: v.tx, ty: v.ty, cx: sb.left + sb.width / 2, cy: sb.top + sb.height / 2 }))
+          .then(ok => { g.__abaiOv.why = ok ? (seq === paintSeqRef.current ? '' : '送到時又重畫了') : '原生沒收'; if (ok && seq === paintSeqRef.current) overlayAckRef.current = seq; else if (!ok) overlaySentRef.current = 0; })
+          .catch(e => { g.__abaiOv.why = '傳檔失敗 ' + String(e?.message ?? e).slice(0, 80); overlaySentRef.current = 0; });
+      };
+      void canvasPngOffMain(cv).then(send, () => cv.toBlob(send, 'image/png'));
+      g.__abaiOv.blockMs = Math.round(performance.now() - e0);
+    }, 150);
+    return () => { clearInterval(id); setOverlaySide('web'); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simple]);
+  (globalThis as any).__abaiNativeFit = nativeOwnsPinch;
+  const applyViewRef = useRef<((k: number, tx: number, ty: number, src?: string) => void) | null>(null);
+  const flushViewRef = useRef<((commit?: boolean) => void) | null>(null);
+  /** elastic：'rubber'＝兩指拉過頭時有阻力（k 已經算過阻力，這裡只管平移）、'free'＝彈回途中，不夾 */
+  const applyView = useCallback((k: number, tx: number, ty: number, src = '', elastic?: 'rubber' | 'free') => {
     if (motionLockRef.current) return;
+    /* 12/21 測試用：每次改鏡頭記來源（258ae9f4 實機編輯裡的拼圖放手後自己放大到 2.8 倍，查是誰改的） */
+    {const g=globalThis as any;if(Array.isArray(g.__abaiViewLog)&&g.__abaiViewLog.length<200)g.__abaiViewLog.push(`${Math.round(performance.now())}${src||'?'}k${k.toFixed(2)}p${activePointers.current.size}${viewPinchRef.current?'捏':''}`);}
     const c = stageBox();
-    const kk = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, k));
+    const kk = elastic ? k : Math.max(1, Math.min(soloViewRef.current || fitDensity() ? 6 : maxZoomRef.current, k));   // 一張圖模式：跟原生手勢同一個上限（不同的話放手會縮回去）
     // 限制平移範圍，免得把圖拖出畫面找不回來
-    const mx = Math.max(0, (kk - 1) * c.w * 0.5);
-    const my = Math.max(0, (kk - 1) * c.h * 0.5);
-    const next = { k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) };
+    const { x: mx, y: my } = panLimit(kk, c.w, c.h);
+    const next = elastic === 'free' ? { k, tx, ty } : elastic ? { k, tx: rubber(tx, mx), ty: rubber(ty, my) }
+      : { k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) };
     pendingViewRef.current = next;
     viewTRef.current = next;
     if (!viewFrameRef.current) viewFrameRef.current = requestAnimationFrame(() => flushView());
   }, [flushView]);
+  applyViewRef.current = applyView; flushViewRef.current = flushView;
+  /* 網頁自己接的兩指縮放放手：彈回合法範圍（跟原生 endFit 同一條曲線）。彈回途中又碰到畫面就停在那裡接著用 */
+  const settleRafRef = useRef(0);
+  const stopSettle = (finish = false) => {
+    if (!settleRafRef.current) return;
+    cancelAnimationFrame(settleRafRef.current); settleRafRef.current = 0; wheelUntilRef.current = 0;
+    if (finish) { const v = viewTRef.current; applyView(v.k, v.tx, v.ty, '彈回收尾'); flushView(true); }
+  };
+  const settleWebPinch = () => {
+    const pin = viewPinchRef.current; if (!pin?.js || !fitDensity()) return;
+    const c = stageBox(), from = { ...viewTRef.current }, to = settleTarget(from, pin.mid ?? { x: 0, y: 0 }, 6, c.w, c.h);
+    stopSettle();
+    if (settled(from, to)) { if (from.k !== to.k || from.tx !== to.tx || from.ty !== to.ty) { applyView(to.k, to.tx, to.ty, '放手'); flushView(true); } return; }
+    const t0 = performance.now(); wheelUntilRef.current = t0 + SETTLE_MS + 60;   // 彈回中還算在動（背景工作、靜止對帳都先等）
+    const step = () => {
+      const ms = performance.now() - t0;
+      if (ms >= SETTLE_MS) { settleRafRef.current = 0; wheelUntilRef.current = 0; applyView(to.k, to.tx, to.ty, '彈回'); flushView(true); return; }
+      const q = settleAt(from, to, ms); applyView(q.k, q.tx, q.ty, '彈回', 'free'); flushView();
+      settleRafRef.current = requestAnimationFrame(step);
+    };
+    settleRafRef.current = requestAnimationFrame(step);
+  };
+  const settleWebPinchRef = useRef(settleWebPinch); settleWebPinchRef.current = settleWebPinch;
+  useEffect(() => () => { if (settleRafRef.current) cancelAnimationFrame(settleRafRef.current); }, []);
   /* 「還能放大到幾倍而不糊」的上限 —— 由記憶體預算反推。
      算不到那麼細就不讓你再放大，所以任何倍率下都是清楚的，
      而且畫布總量永遠壓在預算內（分頁不會被系統回收）。
@@ -5006,6 +4386,34 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 12/10 使用者回報「無法縮放到想要的大小」：上限是照網頁畫布的記憶體預算算的。
      原生單一畫面模式照片由原生用原圖直接畫到螢幕解析度，網頁畫布只剩透明的介面，不受那個預算限制 → 放大上限給到 6 倍 */
   const soloViewRef = useRef(false);
+  /* 12/21 第十九輪：創意拼圖也整張由原生畫（底色、墊在遮罩底下的照片、中間的照片），網頁只畫遮罩、圖案、貼圖、文字 */
+  const creativeSoloRef = useRef(false);
+  const soloWmOkRef = useRef(false);
+  /* 12/21 第十二輪（使用者：改成原生直接接手勢）：簡易拼圖單一畫面模式（照片全由原生畫、網頁那層透明）兩指捏合由原生自己接、
+     同一格移照片；網頁照樣收同樣的觸控算出一樣的鏡頭（照常重畫變清楚）。這裡告訴原生現在的鏡頭、舞台、上限、能不能接、是不是靜止 */
+  useEffect(() => {
+    setLayerCamProvider(() => {
+      const el = stageRef.current; if (!el) return null;
+      const r = el.getBoundingClientRect(), v = viewTRef.current;
+      let allowed = true; try { allowed = localStorage.getItem('abaiNativeGesture') !== '0'; } catch { /* 無痕 */ }
+      const on = allowed && (simple ? soloViewRef.current : !!nativeLayerRef.current?.active);   // 動畫頁也是同一張圖（只是不能縮放，見 pinch）
+      const rest = !viewPinchRef.current && !pendingViewRef.current && !viewFrameRef.current && performance.now() >= wheelUntilRef.current;
+      return { on, rest, k: v.k, tx: v.tx, ty: v.ty, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height, maxK: 6, fit: true, ov: simple ? 0 : ovFresh() ? overlayAckRef.current : -1, pinch: (gateSentRef.current = pinchIsSceneRef.current()) };
+    });
+    /* 原生彈回後交回的鏡頭：網頁照它正式更新（點選、拖照片的位置才對得上） */
+    setLayerCamSetter((k, tx, ty) => { applyViewRef.current?.(k, tx, ty, '原生'); flushViewRef.current?.(true); revealAfterNativeRef.current?.(); });
+    /* 原生明確說這次兩指沒接到：網頁那層立刻露出、這一整次手勢改由網頁自己縮放（不會白白藏著、畫面不動） */
+    setLayerFitSetter((ok, why) => { const g = globalThis as any; g.__abaiFitLog = [...(g.__abaiFitLog || []).slice(-9), ok ? 'ok' : why]; (g.__abaiFitAll ||= []).push(ok ? 'ok' : why);
+      fitAnsweredRef.current = true;
+      /* 原生其實有接到、只是回報晚於 0.2 秒（網頁已先接手）：還給原生，不能兩邊同時縮放 */
+      if (ok) {
+        if (!viewPinchRef.current && activePointers.current.size + regionTouches.current.size >= 2 && !pinchIsSceneRef.current()) { notScenePinch(); return; }
+        if (!simple) ovCamRef.current = overlayAckRef.current;
+        if (activePointers.current.size && (jsOwnsGestureRef.current || (!simple && !nativeHiddenRef.current))) { jsOwnsGestureRef.current = false; g.__abaiPinchOwned = true; hideForNative(); } return; }
+      jsOwnsGestureRef.current = true; (globalThis as any).__abaiPinchOwned = false; unhideNow(); });
+    return () => { setLayerCamProvider(null); setLayerCamSetter(null); setLayerFitSetter(null); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simple]);
   /** 這張拼圖在預算內能畫到的最大畫布倍率 */
   const maxPreviewScale = useCallback(() => {
     if (!imageState) return 1;
@@ -5057,7 +4465,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* ×1.35 的超取樣：剛好 1:1 時圖案邊緣的抗鋸齒沒有取樣空間，多給一點
          才是「一載入就已經最清楚」，不用先放大一次才變利。
          而且無條件進位到 0.25，不會被四捨五入往下砍掉那 0.1。 */
-      const snapped = fitScale(cssW, cs.w, viewT.k);
+      const snapped = fitScale(cssW, cs.w, fitDensity() ? 1 : viewT.k);   // 第十四輪：一張圖模式放大不重畫變清楚（放手前後一樣）
       setPreviewScale(prev => (Math.abs(prev - snapped) < 0.01 ? prev : snapped));
       /* 播動畫時另外壓一個上限：一秒烤 30 次，照靜態那個倍率跑會把
          手機的畫布記憶體吃光。正常倍率下這一行不會生效。 */
@@ -5102,7 +4510,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const key = imageState ? `${imageState.baseW}x${imageState.baseH}` : '';
     if (key !== viewResetKeyRef.current) {
       viewResetKeyRef.current = key;
-      setViewT({ k: 1, tx: 0, ty: 0 });
+      viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
       setPreviewScale(1);
       setBaseCss(null);
     }
@@ -5148,6 +4556,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        解一顆濾鏡是 8ms 的同步運算，卡在拖曳中間就是掉一格。
        見 utils/photoFx.ts 的 deferHeavyWork。 */
     deferHeavyWork();
+    if (!activePointers.current.size) { downFreshRef.current = overlayAckRef.current === paintSeqRef.current; downAtRef.current = performance.now(); downMovedRef.current = false; jsOwnsGestureRef.current = false; fitAnsweredRef.current = false; }
     activePointers.current.set(e.pointerId, e);
     /* 動畫頁：物件、圖案、底圖都只能點選，不能移動、縮放、旋轉。
        手指移動一律不處理（拖曳狀態保持「沒動過」），放開時就照「點一下」來選取。 */
@@ -5298,21 +4707,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         ? Math.max(pinchMin, Math.min(8, layoutNow.cw / Math.max(1, pin.w0), layoutNow.ch / Math.max(1, pin.h0)))
         : Math.max(pinchMin, textMax);
       let k = Math.max(pinchMin, Math.min(pinchMax, dist / pin.d0));
-      /* 旋轉有一段「不動區」：兩指轉不到 ROT_START 度就當成純縮放。
-         超過之後把門檻扣掉再開始轉，所以不會在跨過門檻那一瞬間跳一下。
-         另外靠近 0/90/180/270 就吸過去 —— 想轉正只要大概轉回去就會自己歸位。 */
-      const ROT_START = 8;   // 度：低於這個角度完全不轉
-      const ROT_SNAP = 6;    // 度：離直角這麼近就吸正
-      const wrap180 = (v: number) => ((v + 180) % 360 + 360) % 360 - 180;
-      let dRot = wrap180(ang - pin.a0);
-      if (!pin.rotOn) {
-        if (Math.abs(dRot) < ROT_START) dRot = 0;
-        else { pin.rotOn = true; pin.rotBias = dRot > 0 ? ROT_START : -ROT_START; }
-      }
-      if (pin.rotOn) dRot -= pin.rotBias;
-      let nrot = ((pin.rot0 + dRot) % 360 + 360) % 360;
-      const upright = (Math.round(nrot / 90) * 90) % 360;
-      if (Math.abs(wrap180(nrot - upright)) < ROT_SNAP) nrot = upright;
+      const { rotation: nrot } = pinchRotation(pin.rot0, ang - pin.a0);
       /* 倍率也吸一下：讓外接框的某一邊剛好落在畫布邊界／遮罩交界上。
          置中放大時左右算出來的倍率一樣，所以兩條邊會同時貼上、兩條線一起亮。 */
       const pinchSnap = snapPinchScale(k, pin.w0, pin.h0, pin.cx0, pin.cy0, nrot, pin.id);
@@ -5410,15 +4805,19 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }
     if (viewPinchRef.current && activePointers.current.size >= 2) {
       e.stopPropagation();
+      /* 12/21 第十四輪：簡易拼圖一張圖模式由原生自己接捏合（彈性、彈簧回位都在原生做完再交回鏡頭），網頁不再自己算一份 */
+      if (nativeOwnsPinch()) return;
       const pts: any[] = Array.from(activePointers.current.entries()).filter(([id]) => !liftedPointers.current.has(id)).map(([, p]) => p);
       if (pts.length < 2) return;
       const pin = viewPinchRef.current;
       const c = stageBox();
       const dist = Math.max(1, Math.hypot(pts[0].clientX - pts[1].clientX, pts[0].clientY - pts[1].clientY));
-      const k = Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, pin.k0 * (dist / pin.d0)));
+      const elastic = fitDensity(), raw = pin.k0 * (dist / pin.d0);
+      const k = elastic ? rubberK(raw, 6) : Math.max(1, Math.min(soloViewRef.current ? 6 : maxZoomRef.current, raw));
       const mx = (pts[0].clientX + pts[1].clientX) / 2 - c.x;
       const my = (pts[0].clientY + pts[1].clientY) / 2 - c.y;
-            applyView(k, mx - pin.cx * k, my - pin.cy * k);
+      pin.js = true; pin.mid = { x: mx, y: my };
+      applyView(k, mx - pin.cx * k, my - pin.cy * k, `捏[${pts.map((q: any) => `${q.pointerId ?? ''}@${Math.round(q.clientX)}`).join(',')}]`, elastic ? 'rubber' : undefined);
       return;
     }
     const intr = interactionRef.current;
@@ -5657,7 +5056,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
     }
     activePointers.current.delete(e.pointerId);
-    if (activePointers.current.size < 2) { if (viewPinchRef.current) pinchEndAtRef.current = performance.now(); viewPinchRef.current = null; flushCapGrow(); }
+    if (activePointers.current.size < 2) { if (viewPinchRef.current) { pinchEndAtRef.current = performance.now(); settleWebPinch(); } viewPinchRef.current = null; flushCapGrow(); }
     if (activePointers.current.size === 0) {
       regionScenePinch.current=false;
       interactionRef.current = null;
@@ -5728,20 +5127,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const patternBaseRef=useRef<{key:string;canvas:HTMLCanvasElement}|null>(null);
   useEffect(()=>()=>{if(backdropPrefix.current)backdropPrefix.current.canvas.width=backdropPrefix.current.canvas.height=1;},[]);
   const forceFullPreviewRef = useRef(false);
-  const stableScene=useRef(new StableSceneTiles());
-  const pinchSnapRef=useRef<{key:string;canvas:HTMLCanvasElement}|null>(null);
   /* ── 離開工具那一刻，大塊的畫布記憶體當場還回去 ────────────────────────
      iPhone 的 WebKit 要等垃圾回收才會真的放掉畫布的記憶體；離開時主頁同時在載入，
      兩邊疊在一起的那一下就可能超過系統上限 → 網頁被系統砍掉重開（又看到開場 logo）。
      所以這裡不等回收：畫布縮成 0、快取清掉，記憶體立刻還回去。
 */
   /* 拍立得裡的照片是非同步載入的（重開草稿、從歷史紀錄打開時）：載好那一刻，
-     靜止畫面的圖塊、物件快取、底下那張快照都是「還沒有照片」的版本，全部作廢再重畫 */
+     物件快取、底下那張快照都是「還沒有照片」的版本，全部作廢再重畫 */
   useEffect(()=>onFramePhotoReady(()=>{
-    stableScene.current.dispose();
     staticObjectTilesRef.current.forEach(v=>{v.tile.width=v.tile.height=0;});staticObjectTilesRef.current.clear();
     if(backdropPrefix.current){backdropPrefix.current.key='';}
-    if(pinchSnapRef.current){pinchSnapRef.current.canvas.width=pinchSnapRef.current.canvas.height=1;pinchSnapRef.current=null;}
     lastPatternPaintRef.current=null;
     regionPaintRef.current?.();
   }),[]);
@@ -5769,7 +5164,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(()=>()=>{
     const zap=(c:HTMLCanvasElement|null|undefined)=>{if(c){c.width=0;c.height=0;}};
     zap(mainCanvasSeen.current);mainCanvasSeen.current=null;
-    if(pinchSnapRef.current){zap(pinchSnapRef.current.canvas);pinchSnapRef.current=null;}
     if(backdropPrefix.current){zap(backdropPrefix.current.canvas);backdropPrefix.current=null;}
     if(aroundBdRef.current){zap(aroundBdRef.current.cv);aroundBdRef.current=null;}
     for(const r of [baseMaskCanvasRef,fullMaskCanvasRef,lowerMaskCanvasRef,waveObjectCanvasRef,holeBackdropCanvasRef,dummyCanvasRef])zap(r.current);
@@ -5789,21 +5183,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     releaseLowResGlow();
   },[]);
   const sceneTileWindow=useRef<SceneWindow|null>(null);
-  /* 字型（或中文字型的某一小份）下載完成時，預先畫好的場景圖塊要作廢重做：
-     圖塊如果是在字型還沒到的時候畫的，裡面的字是備用字型（寬度、位置都不一樣），
-     放手後改用圖塊顯示時，字就會跟拖動中（即時畫、已是正確字型）對不上。 */
-  const stableSceneKey=JSON.stringify([backdropSceneFingerprint,objects,photoRegion,lutRevision,fontTick],compactSceneValue);
-  const stableSceneKeyRef=useRef(stableSceneKey);stableSceneKeyRef.current=stableSceneKey;
-  useEffect(()=>()=>stableScene.current.dispose(),[]);
   const pinchBackingCapacity=useRef<{w:number;h:number}|null>(null);
   const linkGlowTilesRef = useRef<LinkGlowTiles|null>(null);
   useEffect(()=>()=>linkGlowTilesRef.current?.dispose(),[]);
   const committedImageTransform=imageTransform,committedHoles=holes;
   const renderScene = useCallback((targetCanvas: HTMLCanvasElement, renderScale: number = 1, previewCapture=false) => {
     /* 整段在 utils/collageScene.ts（原生共用同一份） */
-    return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, stableScene, drawnScaleRef, lastMainDrawRef, pinchSnapRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple });
+    /* 第十四輪：一張圖模式畫布永遠畫整張（清晰度固定 1 倍，記憶體跟 1 倍時一樣）—— 放大後才交得出整張那層給原生 */
+    const fitFullNow = targetCanvas === canvasRef.current && !previewCapture && fitDensity(), keepFF = forceFullPreviewRef.current;
+    if (fitFullNow) forceFullPreviewRef.current = true;
+    try { return renderCollageScene({ liveMaskScale, maskScaleValue, photoRegionRef, objectsRef, committedImageTransform, liveHolesRef, committedHoles, imageState, layout, canvasRatio, chromeSelectionRef, targetCanvas, canvasRef, motionTransitionUntilRef, regionSceneStamp, selectedRegionPhotoRef, creativeSeam, regionHold, swapPaintForced, regionColour, regionSpatial, activeTab, previewCapture, baseEditingWas, baseEditGate, imageStateRef, leavingRef, activePointers, regionPaintRef, regionSliderHeld, objComposite, regionPreflight, regionSelectionFeedbackPending, decodedRegionPhotos, objDragRef, objPinchRef, objStretchRef, baseDragRef, basePinchRef, viewPinchRef, wheelUntilRef, regionGpuSceneKey, renderScale, regionColourActive, regionSpatialActive, animRef, regionEffectCapacity, regionWarmStage, regionPlacements, aroundBdRef, renderToCanvasRef, regionSpatialInput, placeOverMain, sceneColourWarmKey, regionTouches, adjustSubRef, activeTabRef, swapHoverRef, editingTextId, objCompositeBaseRef, compactSceneValue, maskSliderLive, objCompositePrewarm, objWarmStage, objPlacement, vidScratchRef, objGpuIdsRef, objFxCache, allSliderHeld, allBlendToolRef, allBlendStamp, allBlendKeyRef, allBlendDummy, allBlend, simpleAllFxRef, regionSceneKey, regionBlend, regionBlendTool, motionFrameRef, forceFullPreviewRef, motionLockRef, stageRef, sceneTileWindow, isLargeNativePhotoRegion, baseCssWRef, pinchBackingCapacity, polaPhotoRef, tunePrewarmPass, shapeSel, regionPhotoEditingRef, motionTargetFlashRef, swapSource, interactionRef, backdropSceneFingerprint, lutRevision, drawnScaleRef, lastMainDrawRef, lastPatternPaintRef, hideChromeRef, linkMode, glowIdle, guides, patternSceneIdentity, getHoleSize, holeType, customText, patternBaseRef, bvEdit, fxCanvasOf, baseVidCoverRef, maskImageState, patternType, baseMaskCanvasRef, maskTransform, maskColor, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, maskCacheKeyRef, fullMaskCanvasRef, regionDrawables, objEditImage, seamFlats, exportFlats, seamLiveRef, holeBackdropCanvasRef, regionAllRef, globalInner, aabbOf, tunePrewarmId, backdropObjectTokens, backdropObjectSerial, backdropPrefix, objDragging, objPinching, objStretching, tuningEdge, holeAngle, isHoleFullyInsideMask, basePatRef, cutMaskCacheKeyRef, editCaretRef, editingFieldRef, editingTextRef, fxTick, glowBmpRef, glowLayerCacheRef, glowLayerRef, glowMode, holeBdKeyRef, holeGlow, holeGlowColor, holeTopCacheRef, linkColor, linkGlowScratchRef, linkGlowTilesRef, linkLightCacheRef, lowerMaskCanvasRef, maxZoomRef, moShapeAmpRef, moShapeCfgRef, staticObjectTilesRef, symbolSizeTuningRef, viewTRef, waveObjectCanvasRef, sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour, regionFrameOverlay: simple }); } finally {
+      const mix = enterMixRef.current;
+      if (mix && animRef.current && targetCanvas === canvasRef.current && !previewCapture && performance.now() >= motionTransitionUntilRef.current) canvasMix(targetCanvas, mix.from, smooth(mix.spent / 240));
+ forceFullPreviewRef.current = keepFF; }
   }, [imageState, bvEdit, photoRegion, swapSource, selectedRegionPhoto, activeTab, layout, canvasRatio, imageTransform, maskColor, maskImageState, maskTransform, patternType, dotColor, dotGap, dotSize, dotSquash,
-      stripeN, stripeDir, stripeA, stripeB, holes, holeType, getHoleSize, customText, holeAngle, maskScale, isHoleFullyInsideMask, objects, shapeSel, shapeSel ? selectedObj : null, editingTextId, guides, tuningEdge, objDragging, objPinching, objStretching, fxCanvasOf, fxTick, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity,backdropSceneFingerprint,lutRevision,stableSceneKey,regionAll]);
+      stripeN, stripeDir, stripeA, stripeB, holes, holeType, getHoleSize, customText, holeAngle, maskScale, isHoleFullyInsideMask, objects, shapeSel, shapeSel ? selectedObj : null, editingTextId, guides, tuningEdge, objDragging, objPinching, objStretching, fxCanvasOf, fxTick, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity,backdropSceneFingerprint,lutRevision,fontTick,regionAll]);
 
   /* ── 簡易拼圖「全部照片」那一層 ────────────────────────────────────
      每張照片自己的調整照舊；整體的濾鏡／調節／特效不是把每一張各算一次，而是：
@@ -5832,7 +5226,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     winOverlay.current = null; mainUnderKey.current = ''; winResident.current = { key: '', G: null }; colourShownKey.current = ''; guidedState.current.pAll = false; guidedState.current.pRect = null;
     const o = globalOverlay.current; if (o) { o.style.display = 'none'; o.remove(); globalOverlay.current = null; }
     /* 沒放大就用不到 GPU 補清楚那套（貼圖加起來約一百多 MB）：當場放掉，下次放大再建 */
-    if (viewTRef.current.k <= 1 && guidedGpu.current) { guidedGpu.current.dispose(); guidedGpu.current.canvas.remove(); guidedGpu.current = null; guidedBufs.current = { raw: new Uint8Array(0) }; guidedState.current = { oGen: -1, dKey: '', pAll: false, pRect: null }; }
+    if (contentZoom() <= 1 && guidedGpu.current) { guidedGpu.current.dispose(); guidedGpu.current.canvas.remove(); guidedGpu.current = null; guidedBufs.current = { raw: new Uint8Array(0) }; guidedState.current = { oGen: -1, dKey: '', pAll: false, pRect: null }; }
   };
   /** 調整「全部照片」時蓋在預覽上的那一層。做不到（還沒有拼好的那張、畫面放大中…）就回 false，照原本的方式畫 */
   /** 只調一張照片時：拼好的整張圖上那一張會變的範圍（那一格＋無縫羽化最多伸進鄰格的寬度＋邊緣 4px）。
@@ -5861,7 +5255,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const supportsResidentGlobalTune = (region: PhotoRegion | null, gfx: PhotoFx | undefined, index: number | null) => {
     const qa = (window as Window & { __abaiGlobalTileQA?: { forceLegacy?: boolean } }).__abaiGlobalTileQA;
     if (qa?.forceLegacy || !isNative() || !simple || activeTabRef.current !== 'objedit' ||
-      viewTRef.current.k !== 1 || adjustSubRef.current !== 'tune' || !region || region.seamless || index === null || index < 0 ||
+      contentZoom() !== 1 || adjustSubRef.current !== 'tune' || !region || region.seamless || index === null || index < 0 ||
       region.photos.length < 2 || region.photos.some(photo => !photo.src) ||
       layout === AROUND || maskImageState || patternType !== 'none' || holes.length || objectsRef.current.length ||
       !gfx || gfx.lut !== 'f1' || (gfx.lutAmount ?? 100) !== 100 || !getLoadedLut(gfx.lut) ||
@@ -5876,7 +5270,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 原生照片層開著：整體顏色由原生的色表負責，不蓋網頁那層（回 false＝呼叫端照常重畫，原生拿到新的色表） */
     if (nativeLayerRef.current?.active) return false;
     const main = canvasRef.current, comp = globalComp.current;
-    if (main?.parentElement && viewTRef.current.k > 1 && hasPhotoFx(gfx) && colourOnlyFx(gfx)) {
+    if (main?.parentElement && contentZoom() > 1 && hasPhotoFx(gfx) && colourOnlyFx(gfx)) {
       /* 放大中：畫面那一塊（不含整體）就在畫面本身（跟正式畫面同一張、同一個解析度），GPU 在上面套濾鏡，
          結果跟畫面一樣大、直接蓋在畫面同一個位置。每一格只跑一次 GPU，不再把 GPU 的結果抄回 2D 畫布
          （iPhone 上每一格抄一次 GPU 畫布，記憶體一直堆、網頁被系統收掉 —— 實機放大後四項閃退） */
@@ -5903,7 +5297,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!main || !comp || !comp.sC || !main.parentElement || !hasPhotoFx(gfx)) return false;
     /* 放大中、整體有特效（光暈、暗角、模糊…要看整張圖）：一樣用拼好的那一整張（正式畫面也是用它切的，放手不會變），
        蓋在整個拼圖的範圍上。拼好的那張要是現在這個畫面的（照片、排版、放大倍率都一樣）才用 */
-    const zoomed = viewTRef.current.k !== 1;
+    const zoomed = contentZoom() !== 1;
     if (zoomed) {
       const region = photoRegionRef.current;
       if (!region) return false;
@@ -6294,8 +5688,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     globalLast.current = null;
   }, []);
   /** 存檔：在成品畫布上原地套整體那一層。濾鏡、調節是逐像素的 —— 切成 1024 的方塊一塊一塊算（結果一樣，記憶體只要一小塊）；
-      有特效（模糊、暗角…要看整張圖）才整張算一次，算完立刻把 GPU 那幾份放掉 */
-  const applyGlobalInPlace = (cv: HTMLCanvasElement, gfx: PhotoFx) => {
+      有特效（模糊、暗角…要看整張圖）才整張算一次，算完立刻把 GPU 那幾份放掉。
+      cells＝照片那幾格（畫布像素）：結果只貼回這幾格 —— 底色、邊框跟預覽、原生存檔一樣不受影響（以前存出來連邊框都被套到） */
+  const applyGlobalInPlace = (cv: HTMLCanvasElement, gfx: PhotoFx, cells: number[][]) => {
     const W = cv.width, H = cv.height, ctx = get2dWide(cv);
     if (!ctx || !W || !H) return;
     const colourKeys = new Set(['lut', 'lutAmount', ...ADJUST_KEYS.map(([k]) => k as string)]);
@@ -6303,6 +5698,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const out = document.createElement('canvas');
     try {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'copy';
+      ctx.beginPath(); for (const [x0, y0, x1, y1] of cells) ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
       if (colourOnly) {
         /* 方塊用一般的 sRGB 畫布：從成品畫布畫過來時瀏覽器就順便換好色域（跟以前讀像素前做的轉換是同一個），
            然後整塊直接傳上 GPU，不必用 getImageData 把像素讀回 CPU（那是存檔最慢的一步） */
@@ -6322,7 +5718,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         releasePhotoFxReadbacks(tile); forgetPhotoFxSource(tile); tile.width = tile.height = 0;
       } else if (W * H > exportFxWorkPixels() * 1.05) {
         ctx.restore();
-        applyGlobalGuided(cv, ctx, W, H, gfx, out);
+        applyGlobalGuided(cv, ctx, W, H, gfx, out, cells);
         return;
       } else {
         const R = applyPhotoFx(cv, W, H, gfx, { cacheSource: true, gpuSurface: true, out });
@@ -6340,7 +5736,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        ③ 學「縮小的成品 → 套完特效」的局部關係，一條一條套回原尺寸的成品上（原尺寸的細節保留）
      暫存從三張成品大小降到三張工作尺寸＋一小段，記憶體約剩三分之一以下。透明的地方照原本的透明度。 */
   const exportFxWorkPixels = () => Number((window as any).__abaiExportFxWork) || 4_000_000;
-  const applyGlobalGuided = (cv: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number, gfx: PhotoFx, out: HTMLCanvasElement) => {
+  const applyGlobalGuided = (cv: HTMLCanvasElement, ctx: CanvasRenderingContext2D, W: number, H: number, gfx: PhotoFx, out: HTMLCanvasElement, cells: number[][]) => {
     const k = Math.sqrt(exportFxWorkPixels() / (W * H));
     const sw = Math.max(1, Math.round(W * k)), sh = Math.max(1, Math.round(H * k));
     const small = document.createElement('canvas'); small.width = sw; small.height = sh;
@@ -6365,7 +5761,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
         applyStrip(T, d, W, H, y0, rows);
         for (let i = 0; i < alpha.length; i++) d[i * 4 + 3] = alpha[i];
-        ctx.putImageData(img, 0, y0);
+        for (const [x0, t, x1, b] of cells) { const top = Math.max(t, y0), end = Math.min(b, y0 + rows); if (end > top) ctx.putImageData(img, 0, y0, x0, top - y0, x1 - x0, end - top); }
       }
     } finally { pc.width = pc.height = 0; small.width = small.height = 0; }
   };
@@ -6386,13 +5782,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const c = hasPhotoFx(colour as PhotoFx) ? colour as PhotoFx : null;
     return { colour: c, spatial: !other && active.length === 1 ? spatial : null };
   };
-  /** 12/9 ④：整體設定＝逐點顏色＋一般特效（fx 系列，VHS／故障方塊…）→ 存檔時一般特效交給原生 ABAIFx 套在原生拼好的整張成品上 */
-  const splitGlobalFxSeries = (gfx: PhotoFx): { colour: PhotoFx | null; fx: Record<string, number> } | null => {
-    const op = splitPhotoOptics(gfx);
+  /** 整體設定＝逐點顏色＋要在「拼好的整張」上直接算的特效（VHS、低保真、漏光、噪點、暗角…）→ 交給原生套在原生拼好的整張上，
+      預覽（拖動中、停下來）和存檔都是同一套。柔光／光暈／朦朧走 splitGlobalFx（光暈層），這裡回 null */
+  const splitGlobalWhole = (gfx: PhotoFx): { colour: PhotoFx | null; fx: Record<string, number> } | null => {
     /* splitPhotoOptics 在有一般特效時只回一般特效（含它們的子參數，名稱不一定 fx 開頭）；混了柔光等其他特效會回 null */
-    if (!hasActiveFx(gfx) || !op || !Object.keys(op.optics).length) return null;
+    const op = splitPhotoOptics(gfx);
+    if (!op || !Object.keys(op.optics).length) return null;
+    if (!hasActiveFx(gfx) && ['soft', 'fringeIntensity', 'blur'].some(k => (op.optics[k] ?? 0) > 0)) return null;
     return { colour: hasPhotoFx(op.colour) ? op.colour : null, fx: op.optics };
   };
+  /** 整體的柔光／光暈：先從還沒調色的照片取光、再調色（跟修圖同一個順序）→ 給原生的工作複本不能先套整體顏色。朦朧照舊先調色 */
+  const glowFirst = (spatial: Record<string, number>) => (spatial.soft ?? 0) > 0 || (spatial.fringeIntensity ?? 0) > 0;
   /** 原生照片層的整體特效要的工作複本：整張拼圖（不含整體那一層的照片）畫成長邊 800，套上整體顏色，讀回 sRGB 像素 */
   const spatialWorkKey = useRef('');
   /** 合成模式（原生自己合成照片進工作複本）不能用時永久改回整張 */
@@ -6452,13 +5852,14 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/8：照片自己的特效原生也接（拆成色表＋特效參數，見 NativeCollageLayer.recolour）；有整體顏色時那邊會回 false */
     if (!next.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx))) return why('照片特效接不了');
     const gfx = simple && !globalInner.current && imageState && next.globalFx && hasPhotoFx(next.globalFx as PhotoFx) ? next.globalFx as PhotoFx : null;
-    let global: { colour: PhotoFx | null; spatial: Record<string, number> | null } = { colour: null, spatial: null };
+    let global: LayerGlobal = { colour: null, spatial: null };
     if (gfx) {
       try { if (localStorage.getItem('abaiNativeCollageGlobal') === '0') return false; } catch { /* 無痕 */ }
       if (gfx.lut && !getLoadedLut(gfx.lut)) return false;
-      const split = splitGlobalFx(gfx);
-      if (!colourOnlyFx(gfx) && !split.spatial) return false;
-      global = { colour: split.colour, spatial: split.spatial };
+      const split = splitGlobalFx(gfx), only = colourOnlyFx(gfx);
+      const whole = !only && !split.spatial && L.isSolo && nativeSeriesOk() ? splitGlobalWhole(gfx) : null;
+      if (!only && !split.spatial && !whole) return false;
+      global = { colour: split.colour, spatial: split.spatial, series: whole ? whole.fx : null };
     }
     if (!L.recolour(next, global)) return false;
     photoRegionRef.current = next;
@@ -6470,6 +5871,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => () => { nativeLayerRef.current?.dispose(); nativeLayerRef.current = null; }, []);
   /* 專業測試用：切換原生照片層後要求重畫一次主畫面 */
   useEffect(() => { (window as any).__abaiCollageRepaint = () => regionPaintRef.current?.(); return () => { delete (window as any).__abaiCollageRepaint; }; }, []);
+  /* 真機測試用（R13，只讀狀態、叫既有的同一批函式）：各格照片順序、某一點是哪一格、復原／重做與歷史位置 */
+  useEffect(() => { (window as any).__abaiCollageQA = {
+    srcs: () => (photoRegionRef.current?.photos ?? []).map(p => p.src), hit: (x: number, y: number) => hitRegionPhoto(x, y),
+    undo, redo, hist: () => ({ idx: histRef.current.index, n: histRef.current.history.length }),
+  }; });
+  useEffect(() => () => { delete (window as any).__abaiCollageQA; }, []);
   /* 專業測試用：網頁那套整體畫法現在蓋著哪一種層（none／colour／spatial／guided），比對沒過時判斷是哪一邊少了整體顏色 */
   useEffect(() => { (window as any).__abaiWinOverlayKind = () => `${winOverlay.current?.kind ?? 'none'}${globalOverlay.current?.isConnected ? '+掛著' : ''}｜k=${viewTRef.current.k.toFixed(2)}`; return () => { delete (window as any).__abaiWinOverlayKind; }; }, []);
   /* 專業測試用：放大中蓋在畫面上的整體那層 vs 底下的畫面，8×8 平均色的平均差（只有濾鏡／調節時兩者構圖一樣、只差顏色；
@@ -6517,7 +5924,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         x: offs.cw / 2 - w / 2, y: offs.ch / 2 - h / 2, w, h, rot: 0 } as any]);
       return true;
     };
-    return () => { delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; };
+    /* 專業測試（12/22 使用者：縮放時上方的圖案、貼圖、文字、符號、圖片不能不同步）：五種都放一個，散在不同位置、有轉角度 */
+    (window as any).__abaiCollageAddMany = async () => {
+      const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(); if (!offs) return 0;
+      const u = Math.min(offs.cw, offs.ch), id = () => 'qa-' + Math.random().toString(36).slice(2, 7), at = (fx: number, fy: number, w: number, h: number) => ({ x: offs.cw * fx - w / 2, y: offs.ch * fy - h / 2, w, h });
+      const text = { fontFamily: DEFAULT_FONT, bold: true, italic: false, letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000', glow: 0, glowColor: '#ffffff' };
+      const c = document.createElement('canvas'); c.width = c.height = 240; const x = c.getContext('2d')!;
+      for (let i = 0; i < 64; i++) { x.fillStyle = (i + (i >> 3)) & 1 ? '#f5d020' : '#203a90'; x.fillRect((i & 7) * 30, (i >> 3) * 30, 30, 30); }
+      const src = c.toDataURL('image/png'), img = new Image(); img.src = src; await img.decode();
+      setObjects(prev => [...prev,
+        { id: id(), type: 'text', text: 'ABAI 文字', color: '#ffffff', size: Math.round(u * .07), ...text, ...at(.5, .44, u * .36, u * .1), rot: 0 } as any,
+        { id: id(), type: 'text', text: '✦', sym: '✦', color: '#ff5a36', size: Math.round(u * .12), ...text, ...at(.36, .56, u * .13, u * .13), rot: 20 } as any,
+        { id: id(), type: 'shape', kind: 'circle', filled: true, color: '#36c275', stroke: 4, ...at(.64, .57, u * .12, u * .12), rot: 0 } as any,
+        { id: id(), type: 'image', img, src, ...at(.6, .36, u * .13, u * .13), rot: -15 } as any]);
+      return 4;
+    };
+    return () => { delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
@@ -6846,10 +6268,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // Layout, fonts and image decodes can request a preview outside the normal rAF.
     // Leave that raster intact while the still export owns the rendering budget.
     if (imageExportInProgress.current && (targetCanvas === canvasRef.current || previewCapture)) return;
+    if (targetCanvas === canvasRef.current && !previewCapture) { paintSeqRef.current++; paintAtRef.current = performance.now(); overlayPaintedRef.current(); }
     const region = photoRegionRef.current;
     const gfx = simple && !globalInner.current && imageState && region?.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
     /* 放大時蓋在畫面上的那層：這次不是放大＋整體的畫法（縮回原大小、整體拿掉…），畫面要整張重畫，那層直接拿掉 */
-    if (winOverlay.current && targetCanvas === canvasRef.current && !previewCapture && !globalInner.current && (!gfx || viewTRef.current.k <= 1)) hideGlobalOverlay(false);
+    if (winOverlay.current && targetCanvas === canvasRef.current && !previewCapture && !globalInner.current && (!gfx || contentZoom() <= 1)) hideGlobalOverlay(false);
     /* 原生照片層（12/6 總計畫 P3，預設關閉）：簡易拼圖、照片沒調整或只有濾鏡＋調節（第二段：色表交給原生），照片交給原生從原圖畫到螢幕解析度 */
     const layerMain = targetCanvas === canvasRef.current && !previewCapture && !globalInner.current;
     if (layerMain) {
@@ -6868,18 +6291,31 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       try { NATIVE_LAYER_SEAM = localStorage.getItem('abaiNativeCollageSeam') !== '0'; } catch { NATIVE_LAYER_SEAM = true; }   // 12/10：預設跟著原生照片層（調無縫時原生↔網頁交接會閃、調回 0 變原圖）
       const split = gfx ? splitGlobalFx(gfx) : null;
       const lutOk = !gfx?.lut || !!getLoadedLut(gfx.lut);
-      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && !!split?.spatial)));
+      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
+      /* 整張都由原生畫的條件（單一畫面模式，見下面 soloOk）。成立時：
+         ① 「全部照片」的特效由原生直接算在拼好的整張上（螢幕解析度）——拖動中、停下來、存檔同一套，不會手一停變一個樣；
+         ② 照片自己有特效、「全部照片」又有設定，也接得了（原生照網頁的順序：照片自己的 → 整體的） */
+      const soloAble = simpleOk && !objectsRef.current.length && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0' && localStorage.getItem('abaiSoloSpatial') !== '0'; } catch { return true; } })();
+      const whole = gfx && soloAble && NATIVE_LAYER_SPATIAL && !colourOnlyFx(gfx) && !split?.spatial && nativeSeriesOk() ? splitGlobalWhole(gfx) : null;
+      const gColourOnly = !gfx || (NATIVE_LAYER_GLOBAL && lutOk && (colourOnlyFx(gfx) || (NATIVE_LAYER_SPATIAL && (!!split?.spatial || !!whole))));
       /* P4：創意拼圖也可以（不是簡易拼圖時）：圖案、遮罩圖、文字／圖形都是疊在上面（或畫在別張畫布再貼回），照樣網頁畫；
          會「取樣底下畫面」的背景遮罩（毛玻璃、馬賽克…）、底是影片、四周包圍、無縫照舊整張網頁畫 */
-      const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
-      const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
-      const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && layout !== AROUND &&
-        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx)));
+      /* 12/25 第五十八輪（使用者：放了影片之後，縮放時每個東西都錯位、播放一格一格、拖動縮放很卡）：畫面上只要有影片就整張由網頁畫。
+         影片每一格都在換，「網頁那層拍成一張圖交給原生、整段縮放由原生一起移」永遠等不到靜止，照片（原生）和影片、文字（網頁）就各走各的；
+         而且影片每換一格，照片那邊也要跟著重送一次。整張同一塊畫布，縮放只動鏡頭 → 不可能錯位（影片當底本來就是這樣） */
+      const creativeOk = !simple && !isVideoEl(imageState?.img) && !objectsRef.current.some(o => isVideoEl(o.img) || (o.type === 'shape' && isBackdropMask(o.kind)));
+      /* 12/21 第十九輪：創意拼圖也整張由原生畫 —— 底色、墊在遮罩底下的照片、中間的照片都在原生那一層，網頁這層透明、
+         只畫遮罩、圖案、貼圖、文字。沒有「網頁挖洞、等原生補照片」這回事：不會閃黑、沒有縫、手勢中也不用換人畫照片。
+         開關 abaiCreativeSolo = '0' 退回第十八輪的做法。
+         12/22（使用者：進出動畫頁，每個物件錯位、時機不同）：動畫頁也一樣 —— 進出時照片那一層完全不用換模式，只有上面的物件在動 */
+      const creativeSolo = creativeOk && (() => { try { return localStorage.getItem('abaiCreativeSolo') !== '0'; } catch { return true; } })();
+      const layerOk = gColourOnly && (simpleOk || creativeOk) && !!region && nativeCollageLayerWanted() && (!region.seamless || NATIVE_LAYER_SEAM) && (layout !== AROUND || creativeSolo) &&
+        region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || ((!gfx || soloAble) && !!splitPhotoOptics(p.fx as PhotoFx)));
       /* 給專業測試：原生層沒接手時是哪個條件擋下（12/7 實機：原生模式放大＋整體柔光拖單張仍一格 191ms） */
       if (!layerOk) (globalThis as any).__abaiLayerWhy = [!gColourOnly && `整體設定不是純顏色${gfx ? `（${Object.keys(gfx).filter(k => !!(gfx as any)[k]).join(',')}；空間=${!!split?.spatial}、開關=${NATIVE_LAYER_SPATIAL}、色表=${lutOk}）` : ''}`,
-        !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有底片影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
-        !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && '四周包圍',
-        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))) && `有照片特效原生不支援（${region.photos.filter(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx) && !(!gfx && splitPhotoOptics(p.fx as PhotoFx))).map(p => Object.entries(p.fx as Record<string, unknown>).filter(([, v]) => !!v).map(([k, v]) => `${k}=${typeof v === 'number' ? Math.round(v) : String(v).slice(0, 12)}`).join(',')).join('／').slice(0, 300)}）`].filter(Boolean).join('、');
+        !(simpleOk || creativeOk) && (simple ? '簡易拼圖但有圖案／遮罩／物件' : '創意拼圖有影片或背景遮罩'), !region && '沒有照片區', !nativeCollageLayerWanted() && '開關沒開',
+        !!region?.seamless && !NATIVE_LAYER_SEAM && '無縫', layout === AROUND && !creativeSolo && '四周包圍',
+        region && !region.photos.every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || ((!gfx || soloAble) && !!splitPhotoOptics(p.fx as PhotoFx))) && `有照片特效原生不支援（${region.photos.filter(p => p.fx && hasPhotoFx(p.fx as PhotoFx) && !supportsSceneColour(p.fx as PhotoFx) && !((!gfx || soloAble) && splitPhotoOptics(p.fx as PhotoFx))).map(p => Object.entries(p.fx as Record<string, unknown>).filter(([, v]) => !!v).map(([k, v]) => `${k}=${typeof v === 'number' ? Math.round(v) : String(v).slice(0, 12)}`).join(',')).join('／').slice(0, 300)}）`].filter(Boolean).join('、');
       else (globalThis as any).__abaiLayerWhy = '';
       /* 12/13 使用者回報「進出動畫頁閃黑、抖一下」：切頁 0.42 秒過場中場景直接跳過不畫（collageScene 開頭），
          但原生層照樣 begin/end → 收到「0 張照片」，超過 0.3 秒就把照片清掉、過場結束又畫回來。過場中原生層維持原樣 */
@@ -6887,14 +6323,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const layer = layerOk ? (nativeLayerRef.current ??=new NativeCollageLayer(() => canvasRef.current?.parentElement ?? null, () => regionPaintRef.current?.())) : nativeLayerRef.current;
       let layerSpatial: LayerSpatial | null = null;
       if (layerOk && split?.spatial && imageState && region) {
-        const m = mainWindowMap(targetCanvas), colourPart = split.colour, sceneKey = globalSceneKey(region, imageTransform);
+        const colourPart = glowFirst(split.spatial) ? null : split.colour, sceneKey = globalSceneKey(region, imageTransform);
         /* 拖滑桿中：沿用上一份工作複本（長邊 800、只給柔光取光用），不每格重拼一次再讀回（12/7 實機 p90 123ms）；放手那一格就換新的 */
         const freshWork = hashKey(sceneKey + '|' + JSON.stringify(colourPart) + '|' + lutRevision);
         /* 12/8：拖動中沿用舊工作複本，光暈用舊亮度算，實機按著 vs 放手差到 20（看得出來）→ 停用，每格都用最新的 */
         const holdWork = '';
         spatialWorkKey.current = holdWork || freshWork;
         /* 合成模式的鍵：不含照片自己的調節（照片由原生合成，網頁這層只有照片以外的部分） */
-        const hybridRegion = { ...region, photos: region.photos.map(p => ({ ...p, fx: undefined })) } as typeof region;
+        const nativeCrops = !region.seamless && region.photos.every(p => !!p.src && !!nativeCellPath(p));
+        const hybridRegion = { ...region, photos: region.photos.map(p => aperturePhoto(p, nativeCrops)) };
         /* 整體顏色畫面上只套在照片（邊框、底色不變）：合成模式網頁那層不套整體顏色、鍵也不含它 → 拖「全部照片」調節時這層完全不變 */
         const hybridWork = hashKey(globalSceneKey(hybridRegion, imageTransform) + '|' + lutRevision);
         /* 給專業測試：合成模式的鍵變了是哪一欄在變（12/8：拖「全部照片」時 18 格換了 14 次） */
@@ -6914,6 +6351,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   get r() { return mainWindowMap(targetCanvas).fx(1); }, get b() { return mainWindowMap(targetCanvas).fy(1); } },
           working: (hybrid: boolean) => nativeSpatialWorking(colourPart, hybrid),
         };
+      } else if (layerOk && whole && imageState && region) {
+        layerSpatial = { series: true, work: '', fx: whole.fx, working: () => null,
+          rect: { get l() { return mainWindowMap(targetCanvas).fx(0); }, get t() { return mainWindowMap(targetCanvas).fy(0); },
+                  get r() { return mainWindowMap(targetCanvas).fx(1); }, get b() { return mainWindowMap(targetCanvas).fy(1); } } };
       }
       /* 12/8：拖動中用 17 格粗色表，實機按著 vs 放手區塊差到 20（看得出來）→ 停用，一律 33 格 */
       setCoarseCube(false);
@@ -6923,10 +6364,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 12/10 使用者：套整體特效（柔光等）後縫隙、縮放卡、縮小被裁切又回來 —— 原因是有整體光暈時退回網頁畫照片。
          原生本來就會把整張照片疊好再算一次光暈（applyOptics），所以有整體特效也改成原生畫整張 */
       const soloOk = layerOk && simpleOk && !objectsRef.current.length && (!layerSpatial || (() => { try { return localStorage.getItem('abaiSoloSpatial') !== '0'; } catch { return true; } })()) && targetCanvas === canvasRef.current && (() => { try { return localStorage.getItem('abaiCollageSolo') !== '0'; } catch { return true; } })();
-      if (targetCanvas === canvasRef.current) soloViewRef.current = soloOk;
-      layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk);
+      if (targetCanvas === canvasRef.current) {
+        soloViewRef.current = soloOk; creativeSoloRef.current = layerOk && creativeSolo;
+        /* 12/21 第三輪：單一畫面模式手勢中能不能改同一層畫（網頁自己畫底色＋照片）：照片都只有顏色調整、沒有整體特效才行（光學特效網頁畫太慢） */
+        soloWmOkRef.current = soloOk && !layerSpatial && !(gfx && hasPhotoFx(gfx)) && (photoRegionRef.current?.photos ?? []).every(p => !p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColourOnly(p.fx as PhotoFx));
+      }
+      layer?.begin(targetCanvas, layerOk, layerOk ? (split ? split.colour : gfx) : null, layerSpatial, soloOk || (layerOk && creativeSolo));
       /* 原生層剛收掉、改回網頁畫：網頁那邊的照片可能還是小張，補清楚（見 ensureTiers 原生層那條） */
       if (wasLayer && !layerOk && targetCanvas === canvasRef.current) window.setTimeout(() => { if (!leavingRef.current) void ensureTiersRef.current(previewScaleRef.current / SUPERSAMPLE, false); }, 0);
+      /* 12/26 使用者：導入影片，載入動畫收掉後整塊是黑的，連旁邊的色塊都晚出來。
+         舞台一開始是藏著的（避免照片一張一張冒出來），以前只有「原生畫照片」那條路會把它打開；
+         有影片（或其他不走原生的）拼圖永遠等不到，只能等 1.2 秒的保險。網頁自己畫好時也要打開 */
+      if (!layerOk && targetCanvas === canvasRef.current && !stageRevealedRef.current && !(globalThis as any).__abaiQANoStageCheck) requestAnimationFrame(() => {
+        if (stageRevealedRef.current || nativeLayerRef.current?.active) return;
+        const ps = (photoRegionRef.current?.photos || []).filter(p => p.src), vs = [imageStateRef.current?.img, ...objectsRef.current.map((o: any) => o.img)].filter(isVideoEl);
+        if (ps.length + vs.length && ps.every(p => decodedRegionPhotos.current.has(p.src)) && vs.every(videoPainted)) revealStage();
+      });
       if (layerOk && layer) {
         // 放大時蓋在畫面上的整體那層（網頁畫法）用不到了：原生照片已經帶整體顏色
         if (winOverlay.current) hideGlobalOverlay(false);
@@ -6942,7 +6395,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
              照片全部解好、真的畫進畫面那一格才把舞台露出來（最多等 1.5 秒） */
           if (targetCanvas === canvasRef.current && !stageRevealedRef.current) {
             const ps = photoRegionRef.current?.photos || [];
-            if (ps.length && (ps.every(p => !p.src || decodedRegionPhotos.current.has(p.src)) || (globalThis as any).__abaiLayerSolo?.(targetCanvas))) requestAnimationFrame(() => revealStage());
+            if (ps.length && (ps.every(p => !p.src || decodedRegionPhotos.current.has(p.src)) || layer.isSolo)) requestAnimationFrame(() => revealStage());
           } }
       }
     }
@@ -6960,7 +6413,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!mainLike) {
       globalInner.current = true;
       try { renderScene(targetCanvas, renderScale, false); } finally { globalInner.current = false; }
-      applyGlobalInPlace(targetCanvas, gfx);
+      /* 分塊存大圖時這張畫布只是整張的一塊（win＝這一塊在整張的位置）；邊緣跟畫照片時用同一個取整方式 */
+      const win = sceneTileWindow.current, eg = layoutGeometry(layout, imageState.baseW * renderScale, imageState.baseH * renderScale, maskScaleValue.current, canvasRatio);
+      const pw = imageTransform.w * renderScale, ph = imageTransform.h * renderScale, px = eg.ix + imageTransform.x * renderScale, py = eg.iy + imageTransform.y * renderScale;
+      const X = (v: number) => Math.min(targetCanvas.width, Math.max(0, scenePixelEdge(px + v * pw, 1, -(win?.x ?? 0)))), Y = (v: number) => Math.min(targetCanvas.height, Math.max(0, scenePixelEdge(py + v * ph, 1, -(win?.y ?? 0))));
+      applyGlobalInPlace(targetCanvas, gfx, regionRects(region, pw, ph).filter((_, i) => region.photos[i]?.src).map(r => [X(r.x), Y(r.y), X(r.x + r.w), Y(r.y + r.h)]));
       return;
     }
     const t = imageTransform;
@@ -6977,7 +6434,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let sC = Math.min(level, 4096 / Math.max(1, g1.cw, g1.ch));
     /* 放大中拼整張（空間特效要看整張圖）：最多約 500 萬像素。以前跟著放大倍率長到 4096 見方（1260 萬像素），
        柔光一套要好幾張這麼大的圖層，實機網頁程序直接被系統收掉 */
-    if (mainLike && viewTRef.current.k > 1) sC = Math.min(sC, Math.sqrt(ZOOM_COMP_PIXELS / Math.max(1, g1.cw * g1.ch)));
+    if (mainLike && contentZoom() > 1) sC = Math.min(sC, Math.sqrt(ZOOM_COMP_PIXELS / Math.max(1, g1.cw * g1.ch)));
     const baseKey = globalSceneKey(region, t);
     /* 放大縮小的手勢中：解析度跨級也不重拼整張（重拼＝整張再畫一次＋重套整體設定，就是「縮放超級卡」）。
        沿用現在這一張，手放開、閒下來之後才換成更清楚的那一級 */
@@ -6994,7 +6451,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        這條每一格只是「照常畫看得到的那一塊＋GPU 套一次濾鏡」，跟沒套濾鏡時縮放的成本差一次 GPU */
     /* 縮放手勢中不走這條：每一格畫面那一塊的大小都在變，GPU 那邊每格都要重新配置一次畫面大小的貼圖，
        iPhone 上記憶體一下子堆上去、網頁程序被系統收掉（實機：放大後的四項全部在捏合時被關）。手勢中沿用拼好的那張，放開再畫清楚 */
-    const zoomMain = targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k > 1;
+    const zoomMain = targetCanvas === canvasRef.current && !previewCapture && contentZoom() > 1;
     /* 縮放手勢中也走這條：畫面那一塊的畫布大小是一級一級（256 的倍數）長的，手勢中幾乎不重新配置；而且結果直接蓋上去、不抄回畫布 */
     /* 但捏合縮放的手勢中不走：每一格都在畫面那一塊上跑一次 GPU（畫面大小每格在變、每格重新上傳），
        實機「放大＋全部照片＋濾鏡」捏合時閃退（最後動作停在「畫底下那層」）。手勢中改用拼好的那張（GPU 結果沿用、只移動位置，
@@ -7044,7 +6501,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (mainLike) globalComp.current = comp;
       globalLast.current = null;
     }
-    /* 放大中、整體那層正蓋在畫面上（那層就是 globalOut 的 GPU 畫布本身）時，背景的分塊預備（StableSceneTiles，畫的不是主畫布）
+    /* 放大中、整體那層正蓋在畫面上（那層就是 globalOut 的 GPU 畫布本身）時，背景的分塊預備（畫的不是主畫布）
        不能再用同一張輸出畫布：GPU 一畫，畫面上那層就被換成分塊那一小塊（12/6 模擬器：放大＋整體濾鏡，畫面整片變成第一張照片的顏色）。
        這種時候用一張暫用的輸出畫布，切完就放掉 */
     const sideOut = !zoomMain && !!globalOverlay.current?.isConnected ? document.createElement('canvas') : null;
@@ -7081,7 +6538,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 放大中、整體有柔光等空間特效：一樣先預熱（實機放大後第一次拖「全部照片」第一格 177～257ms）。
        每種「特效組合＋拼好那張的大小」預熱一次 */
     const warmKey = `${comp.canvas.width}x${comp.canvas.height}|${Object.keys(gfx).filter(k => !!(gfx as any)[k] && k !== 'lutAmount').sort().join(',')}`;
-    if (!reuse && liveWarmed.current !== warmKey && targetCanvas === canvasRef.current && !previewCapture && viewTRef.current.k <= 1 && gfx.lut) {
+    if (!reuse && liveWarmed.current !== warmKey && targetCanvas === canvasRef.current && !previewCapture && contentZoom() <= 1 && gfx.lut) {
       liveWarmed.current = warmKey;
       const warmComp = comp, warmFx = gfx;
       let tries = 0;
@@ -7173,32 +6630,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        最初匯入的原圖，仍然是一份尚未由使用者確認保存／放棄的編輯成果。
        不能用「history index 為 0、目前不 dirty」略過詢問：恢復流程會刻意
        把當下狀態設成新的歷史起點，這兩個值只代表本次工作階段沒再修改。 */
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(() =>
+      sandbox ? Promise.resolve(true) : saveExitDraft('collage', photoUrlRef.current, buildCollageDraft())) : 'discard';
     if (choice === 'cancel') return;
     leavingRef.current = true;
     try { pauseVideos(allVideosRef.current()); } catch { /* 停不了就算了 */ }
-    if (choice === 'save') {
-      await saveToolDraft('collage', photoUrlRef.current, {
-        simple: simple ? 1 : 0,
-        photoRegion: photoRegionRef.current,
-        layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter, holeAngle,
-        holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash, symmetryEnabled,
-        stripeN, stripeDir, stripeA: stripeAPick, stripeB: stripeBPick,
-        glowMode, holeGlow, holeGlowColor, glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor,
-        objects: objectsRef.current.map(({ img, ...rest }: any) => rest),
-        __histKey: histKey || initialState?.__histKey || null,
-      });
-    }
     onHome(choice === 'save');
-  }, [onRequestExit, onHome, initialState, histKey, layout, maskScale, canvasRatio, canvasRatioBeforeFull, holeType, customText, holeSize, sizeJitter,
-      holeAngle, holeCount, holes, maskColor, patternType, dotColor, dotSize, dotGap, dotSquash,
-      symmetryEnabled, stripeN, stripeDir, stripeAPick, stripeBPick, stripeB, glowMode, holeGlow, holeGlowColor,
-      glowIdle, glowAmp, glowSpeed, glowMoImg, glowMoText, linkColor]);
-
+  }, [onRequestExit, onHome, buildCollageDraft]);
 
   /** 下面那個 useLayoutEffect 已經同步畫過的那一版（哪一支 renderToCanvas、畫在幾倍） */
   const syncDrawnRef = useRef<{ fn: any; ps: number } | null>(null);
+  /** 上一次「縮放／版面變了」時正式畫的那一版：只有鏡頭變就不用再畫 */
+  const camDrawnRef = useRef<{ baseCss: unknown; canvas: HTMLCanvasElement; scale: number } | null>(null);
 
+  /** 影片播放中的畫布倍率：剛好對上螢幕的實際像素（見下面影片那支迴圈的說明） */
+  const playScale = () => Math.min(previewScaleRef.current, Math.max(0.25, deviceScaleRef.current * 1.02));
   const renderCanvas = useCallback(() => {
     if (!canvasRef.current || !imageState || imageExportInProgress.current) return;
     if (performance.now() < motionTransitionUntilRef.current) return;
@@ -7215,7 +6661,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 拖「全部照片」的滑桿時，整體效果那層蓋在主畫布上，而且手停下來的正式重畫已經排好（globalSettle）：
        這時 React 剛好重新整理而整張重拼一次，畫在看不到的底下、又會被那次正式重畫蓋掉 —— 只是讓拖動中某一格卡一下。跳過 */
     const coveredByGlobal = !!globalOverlay.current && !!globalSettle.current;
-    if (!alreadyDrawn && !animationOwnsPaintRef.current && !coveredByGlobal) renderToCanvas(canvasRef.current, previewScaleRef.current);
+    /* 影片播放中，按任何按鈕（刪除、複製、換層…）引起的重畫也用播放時的倍率：以前這裡用靜止的大倍率畫一次，
+       下一格影片那支迴圈又縮回來 —— 畫布和每支影片的那一格都重開兩次，按下去就慢半拍（12/25 使用者） */
+    const playing = allVideosRef.current().some(v => !v.paused);
+    if (!alreadyDrawn && !animationOwnsPaintRef.current && !coveredByGlobal) renderToCanvas(canvasRef.current, playing ? playScale() : previewScaleRef.current);
     if (afterPaintRef.current.length) afterPaintRef.current = afterPaintRef.current.filter(fn => { try { return !fn(); } catch { return false; } });
     if (chromeHoldRef.current) {
       chromeHoldRef.current = false;
@@ -7323,6 +6772,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 本來就已經在原位／1 倍的話就別再設一次 —— 值一樣但物件是新的，
        React 照樣會重跑一輪。比例改成滑桿之後這一段一秒會跑幾十次，
        那兩輪白跑的 render 就是拖起來頓的一部分。 */
+    { const v0 = viewTRef.current; if (v0.k !== 1 || v0.tx !== 0 || v0.ty !== 0) viewTRef.current = { k: 1, tx: 0, ty: 0 }; }
     setViewT(prev => (prev.k === 1 && prev.tx === 0 && prev.ty === 0) ? prev : { k: 1, tx: 0, ty: 0 });
     // 這一次的尺寸變化不要做過場動畫（放大狀態下換排版才不會拉一下）
     sizeSnapRef.current = true;
@@ -7655,6 +7105,71 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     window.addEventListener('abai-font-ready', redraw);
     return () => window.removeEventListener('abai-font-ready', redraw);
   }, []);
+  /* 12/20 創意拼圖手勢中照片改由網頁同一層畫（見 utils/nativeCollageLayer.ts setWebMotion）：手指在畫面上真的移動
+     （含捏合、拖照片、拖底圖、拖物件）時網頁不挖洞、照片跟框線圖案一起畫，全部手指放開等原生靜下來再交回原生。
+     localStorage abaiWebMotion='0' 可關回原本做法。
+     12/21 實機（9f4aaba2）三個修正：
+     ① 放大一點（每格手指只動 0.75 點）：以前要單指移動滿 3 點才切換，前幾格捏合照舊挖洞、原生晚一格 → 黑一塊。
+        兩指一動就切換並重畫一次不挖洞的整張；單指移動不到 3 點先「軟切換」（之後的重畫都不挖洞，但不多重畫一次），滿 3 點照舊重畫
+     ② 快速放大放手後第 183ms：放手立刻挖洞交回，原生卻還在收放手後陸續送的新位置 → 一格對不上。
+        放手後網頁繼續自己畫照片，等原生沒有待送／排隊的位置、最新一版已經畫在位置上、連續 3 格都這樣，才挖洞交回（最多等 1.5 秒）
+     ③ 軟切換期間網頁根本沒重畫過（只是點一下、手指抖）：放手直接關掉，不多重畫 */
+  /* 12/21 第三輪：編輯裡的拼圖（單一畫面模式）也走這條（實機：捏合原生落後 1～3 版、最多差 478 點）。
+     單一畫面模式網頁那層平常透明；手勢中改成不透明、底色＋照片網頁自己畫，原生在底下照樣畫單一畫面（見 nativeCollageLayer begin 的 soloWeb） */
+  /* 12/21 第十輪：使用者回報「簡易拼圖任何編輯後縮放都很奇怪（連只調無縫也會）、拖滑桿時每張照片會動一下」。
+     第三輪把簡易拼圖也拉進手勢中同一層畫：編輯過的照片手勢中改由網頁畫、放手再交回原生，兩種畫法來回換 → 位置／清晰度跳。
+     簡易拼圖退回手機 v134 原本做法（手勢中照樣原生畫），創意拼圖不變 */
+  useEffect(() => {
+    if (simple) return;
+    const g = globalThis as any;
+    const ptrs = new Map<number, { x: number; y: number }>();
+    let on = false, hard = false, wm0 = 0, settleRaf = 0, upAt = 0, calm = 0;
+    const allowed = () => { try { return localStorage.getItem('abaiWebMotion') !== '0'; } catch { return true; } };
+    const stage = () => canvasRef.current?.closest('[data-creative-stage]') as HTMLElement | null;
+    const wmCount = () => +(g.__abaiLayerState?.webMotion ?? 0);
+    const stopSettle = () => { if (settleRaf) cancelAnimationFrame(settleRaf); settleRaf = 0; };
+    const handBack = (forced: boolean) => {
+      stopSettle(); const drew = wmCount() > wm0; on = false; hard = false; setWebMotion(false);
+      /* 測試用：放手到交回原生多久、是不是等到逾時才強迫交回 */
+      if (upAt) { (g.__abaiWmHandoff ||= []).push({ ms: Math.round(performance.now() - upAt), forced, drew }); if (g.__abaiWmHandoff.length > 40) g.__abaiWmHandoff.shift(); }
+      upAt = 0;
+      if (drew) regionPaintRef.current?.();
+    };
+    const settle = () => {
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = 0;
+        if (ptrs.size || !on) return;   // 又按下去了：等下一次全部放開
+        const L = nativeLayerRef.current;
+        const busy = !!viewPinchRef.current || !!pendingViewRef.current || !!pinchIdleRef.current || performance.now() < wheelUntilRef.current || !(L?.quiet() ?? true);
+        calm = busy ? 0 : calm + 1;
+        if (calm >= 3) { handBack(false); return; }
+        if (performance.now() - upAt > 1500) { handBack(true); return; }
+        settle();
+      });
+    };
+    const down = (e: PointerEvent) => { const s = stage(); if (s && e.target instanceof Node && s.contains(e.target)) { ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); stopSettle(); } };
+    const move = (e: PointerEvent) => {
+      const p = ptrs.get(e.pointerId); if (!p) return;
+      if (!downMovedRef.current && ptrs.size === 1 && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= 3) { downMovedRef.current = true; if (paintSeqRef.current !== overlayAckRef.current) overlayPaintedRef.current(); }
+      if (hard || !allowed() || creativeSoloRef.current) return;   // 整張由原生畫：手勢中也是同一張，不用換成網頁畫照片
+      if (!nativeLayerRef.current?.active || activeTabRef.current === 'motion') return;
+      /* 單一畫面模式：只有兩指捏合才換同一層畫（單指拖照片原生本來就跟得上，網頁每格重畫整張反而多花時間）；有光學／整體特效照舊原生畫（網頁畫太慢） */
+      if (soloViewRef.current && (!soloWmOkRef.current || ptrs.size < 2)) return;
+      const d = Math.hypot(e.clientX - p.x, e.clientY - p.y); if (!(d > 0)) return;
+      if (!on) { on = true; wm0 = wmCount(); setWebMotion(true); }
+      if (ptrs.size >= 2 || d >= 3) { hard = true; regionPaintRef.current?.(); }
+    };
+    const up = (e: PointerEvent) => {
+      if (!ptrs.delete(e.pointerId) || ptrs.size || !on) return;
+      /* 軟切換、網頁也沒自己畫過照片：沒有東西要交回 */
+      if (!hard && wmCount() === wm0) { on = false; setWebMotion(false); return; }
+      upAt = performance.now(); calm = 0; stopSettle(); settle();
+    };
+    window.addEventListener('pointerdown', down, true); window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true); window.addEventListener('pointercancel', up, true);
+    return () => { window.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', up, true); stopSettle(); if (on) setWebMotion(false); };
+  }, [simple]);
   regionPaintRef.current=()=>{
     if(imageExportInProgress.current)return;
     if(canvasRef.current){lastPatternPaintRef.current=null;renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}
@@ -7672,6 +7187,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   if (import.meta.env.DEV) (window as any).__abaiCreativeProbe = {
     render: (scale: number) => { const cv = document.createElement('canvas'); renderToCanvas(cv, scale, false); return cv; },
     renderTile: (scale: number, win: { x: number; y: number; w: number; h: number }) => { const cv = document.createElement('canvas'); renderTileRef.current(cv, scale, win); return cv; },
+    /* 測試用：畫布座標這一點上面是哪顆圖案、哪個物件（tests/native-parity/scene/hold.cjs） */
+    hit: (x: number, y: number) => ({ hole: holesRef.current.find(h => checkHitHole(x, y, h, imageState?.globalScale || 1, getLayoutOffsets(), 'image'))?.id, obj: (objectAt(x, y, false) || objectAt(x, y, true)) as any }),
     /* 測試用：把底圖換成一個影片元件（影片原生合成的比對：每一格的畫面用 setVideoFrameOverride 餵） */
     setBaseImg: (el: any) => setImageState((st: any) => st ? { ...st, img: el } : st),
     /* 測試用：改照片區的設定（例如打開無縫），比對各種作品 */
@@ -7679,38 +7196,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     state: () => ({ ...envSrcRef.current, holes, objects: objectsRef.current, imageState }),
     decodedRegionPhotos: decodedRegionPhotos.current,
     fxCanvasOf,
+    /* 測試用：整張由原生畫的比對（tests/native-parity/scene/solo.cjs）—— 重畫主畫面、拿主畫布、問原生層狀態 */
+    paint: () => regionPaintRef.current?.(), canvas: () => canvasRef.current, layer: () => nativeLayerRef.current, previewScale: () => previewScaleRef.current, nativePath: nativeCellPath, offsets: () => getLayoutOffsets(), fitBase: () => { const o = getLayoutOffsets(); if (o) flushSync(() => setImageTransform((t: any) => clampBaseTransform(t, o))); },
     /* QA：用原生畫面打開「現在這份作品」（跟草稿存的內容一樣：作品設定＋圖案＋物件，不含照片元素） */
     openNative: () => import('../utils/nativeCollageOpen').then(m => m.openDraftInNative({ ...envSrcRef.current, __completeDraft: 1, holes, objects: objectsRef.current.map(({ img, ...rest }: any) => rest) }, photoUrlRef.current)),
   };
-  useEffect(()=>{
-    if(!imageState||stableScene.current.key===stableSceneKey||objEditImage||selectedRegionPhoto!==null||baseSelected||shapeSel||selectedTarget)return;
-    let cancelled=false;
-    const valid=()=>!cancelled&&stableSceneKeyRef.current===stableSceneKey&&!animRef.current
-      &&!activePointers.current.size&&!isPhotoInteractionBusy()&&!regionSliderHeld.current&&!sliderHeld()&&!regionHold.current?.active
-      &&(document as any).fonts?.status!=='loading'
-      &&!regionPhotoEditingRef.current&&selectedRegionPhotoRef.current===null
-      &&!chromeSelectionRef.current.baseSelected&&!shapeSelRef.current&&!chromeSelectionRef.current.selectedTarget
-      &&!editingTextId&&!swapSource&&!isVideoEl(imageState.img)&&!objects.some(o=>isVideoEl(o.img))
-      /* 12/9 實機記憶體：原生照片層開著時預存圖塊用不到（見 __abaiPhotoLayerOn），不預備 ——
-         以前每換一種特效就在網頁把每張照片的特效算一份圖塊大小的，GPU 畫面一路累積到網頁被系統關掉 */
-      &&!nativeLayerRef.current?.active;
-    void awaitPhotoIdle().then(()=>{
-      if(!valid())return;
-      /* 磚塊最多 SCENE_TILE_MAX_PIXELS（約 48MB）。不直接用預覽的最高倍率 —— 那樣靜止時就佔一百多 MB，
-         iPhone 上是分頁被系統砍掉重開的主因之一。放得比磚塊還大時改畫即時的（見 sharpFor），畫質不變。 */
-      const g1=layoutGeometry(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
-      /* 12/9 使用者回報：一般大小時按按鈕／拖滑桿，照片會「抖一下」。圖塊以前用最高倍率畫、貼上時再縮小，
-         跟手一動就換回的即時畫（目前倍率）取樣不同 → 換手那一格看起來在抖。改成跟畫面同一個倍率畫，貼上是 1:1 */
-      const scale=Math.min(previewScaleRef.current||maxPreviewScale(),maxPreviewScale(),Math.sqrt(SCENE_TILE_MAX_PIXELS/Math.max(1,g1.cw*g1.ch)));
-      const g=layoutGeometry(layout,imageState.baseW*scale,imageState.baseH*scale,maskScale,canvasRatio);
-      void stableScene.current.prepare(stableSceneKey,Math.floor(g.cw),Math.floor(g.ch),scale,(tile,v)=>{
-        const prior=hideChromeRef.current;
-        try{sceneTileWindow.current=v;hideChromeRef.current=true;renderToCanvasRef.current(tile,scale,true);}
-        finally{sceneTileWindow.current=null;hideChromeRef.current=prior;lastPatternPaintRef.current=null;}
-      },valid,objects.reduce((r,o)=>o.type==='shape'&&isBackdropMask(o.kind)?Math.max(r,maskSampleReach(o.kind,o.w,o.h,o)*scale):r,0)).then(ready=>{if(import.meta.env.DEV&&canvasRef.current)canvasRef.current.dataset.scenePreparation=stableScene.current.status;if(ready&&valid())regionPaintRef.current();});
-    });
-    return()=>{cancelled=true;};
-  },[stableSceneKey,sliderRelease,imageState,layout,maskScale,canvasRatio,maxPreviewScale,viewT,editingTextId,swapSource,activeTab,objDragging,objPinching,objStretching,objEditImage,selectedRegionPhoto,baseSelected,selectedObj,shapeSel,selectedTarget]);
   const regionShadersPrimed=useRef(false),regionPrimedIds=useRef(new Set<string>());
   const PRIME_LONG=256;
   useEffect(()=>{
@@ -7769,6 +7259,47 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     document.addEventListener('abai:qa-preview-reference',reference);
     return()=>document.removeEventListener('abai:qa-preview-reference',reference);
   },[]);
+  /* 把拼圖放到鏡頭的位置。一張圖模式：版面永遠是 1 倍大，縮放只寫一個矩陣（以中心為準；transform-origin 固定左上角，
+     進出動畫頁的過場也用左上角）。以前放手後把版面改成放大後的尺寸，瀏覽器會照新尺寸重新對齊像素 → 整張圖移 1～2 個像素 */
+  /* 12/24 實機查到（使用者：放手時上面的貼圖、文字好像動一下）：畫布在第 442.03 個像素時，網頁顯示的那張比原生顯示的高 1 個像素。
+     外面那層容器有 transform，WebKit 會把它停的位置直接取整、零頭丟掉；排版又只能切到 1/64 點，三倍螢幕的 1/3 點永遠對不準。
+     → 容器和畫布框都停在「整數點」（最多移半點，看不出來）。nudgeRef＝畫布框離正中央多少；縮放以正中央為準，這一點位移也要跟著放大 */
+  const nudgeRef = useRef({ x: 0, y: 0 });
+  const alignFrame = (): boolean => {
+    const s = stageRef.current, fr = motionFrameRef.current, wrap = fr?.parentElement; if (!s || !fr || !wrap) return false;
+    const q = (v: number) => Math.round(v * 64) / 64, off = (v: number) => Math.round(v) - v;
+    let S = s.getBoundingClientRect(); if (!(S.width > 0) || Math.abs(S.width - s.offsetWidth) > .6) return false;   // 整頁正在縮放的過場中：量到的不是排版位置
+    const mx = parseFloat(s.style.marginLeft) || 0, my = parseFloat(s.style.marginTop) || 0, sx = off(q(S.left) - mx), sy = off(q(S.top) - my);
+    if (sx !== mx || sy !== my) {
+      let still = true; for (let e = s.parentElement; e && still; e = e.parentElement) { const t = getComputedStyle(e).transform; still = t === 'none' || new DOMMatrixReadOnly(t).isIdentity; }
+      if (still) { s.style.marginLeft = `${sx}px`; s.style.marginRight = `${-sx}px`; s.style.marginTop = `${sy}px`; s.style.marginBottom = `${-sy}px`; S = s.getBoundingClientRect(); }
+    }
+    const W = new DOMMatrixReadOnly(getComputedStyle(wrap).transform), F = new DOMMatrixReadOnly(getComputedStyle(fr).transform), r = fr.getBoundingClientRect(), o = nudgeRef.current;
+    if (!(r.width > 0) || Math.abs(r.width - fr.offsetWidth * F.a) > 1) return false;
+    const nx = off(q(r.left - S.left - W.e - F.e) - o.x), ny = off(q(r.top - S.top - W.f - F.f) - o.y);
+    if (nx === o.x && ny === o.y) return false;
+    nudgeRef.current = { x: nx, y: ny }; fr.style.left = `${nx}px`; fr.style.top = `${ny}px`;
+    return true;
+  };
+  const frameMatrix = (k: number) => { const n = nudgeRef.current;
+    return baseCss && Math.abs(k - 1) > 1e-6 ? (n.x || n.y ? `translate(${n.x * (k - 1)}px, ${n.y * (k - 1)}px) ` : '') + `translate(${baseCss.w * (1 - k) / 2}px, ${baseCss.h * (1 - k) / 2}px) scale(${k})` : ''; };
+  /** 選取框那層：位置、大小都用排版（不經過任何縮放、位移矩陣）。WebKit 實測：外面只要有一層小數的位移矩陣，框線就會被兩個像素平分、變糊。
+      live＝縮放途中：虛線長度、像素對齊同一格就跟上 */
+  const chromeBox = (w: number, h: number, tx: number, ty: number) => { const n = nudgeRef.current, m = baseCss && fitDensity() ? w / baseCss.w : 1;
+    return { width: `${w}px`, height: `${h}px`, left: `calc(50% + ${tx + n.x * m - w / 2}px)`, top: `calc(50% + ${ty + n.y * m - h / 2}px)` }; };
+  const sizeChrome = (w: number, h: number, tx: number, ty: number, live = false) => {
+    const c = chromeRef.current; if (!c) return;
+    Object.assign(c.style, chromeBox(w, h, tx, ty));
+    if (live) refitFrames(c);
+  };
+  const placeFrame = (v: { k: number; tx: number; ty: number }, live = false) => {
+    const fr = motionFrameRef.current; if (!fr || !baseCss) return;
+    const fit = fitDensity(), k = fit ? 1 : v.k;
+    fr.style.width = `${baseCss.w * k}px`; fr.style.height = `${baseCss.h * k}px`;
+    if (fit && !motionFrameAnimationRef.current) { fr.style.transformOrigin = 'top left'; fr.style.transform = frameMatrix(v.k); }
+    if (fr.parentElement) fr.parentElement.style.transform = `translate(${v.tx}px, ${v.ty}px)`;
+    sizeChrome(baseCss.w * v.k, baseCss.h * v.k, v.tx, v.ty, live);
+  };
   // 縮放的每一格只更新場景幾何和完整密度的畫布，放開手指才把最後的視角交給 React；畫布手勢進行時，
   // 工具面板不需要每秒重建 60 次
   liveViewPaintRef.current = baseCss && imageState ? (next, precise = false) => {
@@ -7783,10 +7314,31 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        不重排版、不重畫；照片由原生從原圖（金字塔）畫，一樣清楚。手停 90ms 或放手才照新倍率正式重畫一次。
        跟上次正式畫的倍率差超過 1.4 倍就先正式重畫一次（網頁那層的線條不會放到看得出糊）。測試開關 abaiPinchCamera = '0' 關掉 */
     const L=nativeLayerRef.current;
-    (globalThis as any).__abaiViewMoving=()=>!!viewPinchRef.current||performance.now()<wheelUntilRef.current;
+    (globalThis as any).__abaiViewMoving=viewMoving;
     /* 12/9 使用者回報：網頁畫法捏合會卡（原生模式早就只動鏡頭）。網頁畫法也一樣只動 CSS 鏡頭，停手／放手才正式重畫 */
-    let camOk=!precise&&!!L?.active&&!motionOn;   // 網頁畫法不用 CSS 鏡頭（放大後畫布只畫看得到的一塊，縮小會露出沒畫的地方）
+    if(fitDensity()){
+      /* 12/22 第二十輪：一張圖模式不分原生、網頁畫。畫布一定是整張、固定 1 倍清晰度，縮放只寫一個矩陣（見 placeFrame）：
+         不重排版、不重畫，按著和放手是同一個狀態 → 清晰度、位置都不可能不一樣 */
+      const w=(canvas as any).__abaiWin as {x:number;y:number;w:number;h:number;tW:number;tH:number}|undefined;
+      if(w&&(w.x>0||w.y>0||w.w<w.tW-1||w.h<w.tH-1)){   // 剛從「只畫看得到那一塊」的舊模式換過來：先補畫整張
+        previewScaleRef.current=fitScale(baseCss.w,collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio).w,1);
+        lastPatternPaintRef.current=null;renderToCanvasRef.current(canvas,previewScaleRef.current);
+      }
+      placeFrame(next,true);pinchCamRef.current={k:1};L?.track();
+      const g=globalThis as any;if(g.__abaiPinchQA){g.__abaiPinchCam=(g.__abaiPinchCam||0)+1;g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,1);}
+      if(Array.isArray(g.__abaiPaintLog)){g.__abaiPaintLog.push(`${Math.round(performance.now())}鏡k${next.k.toFixed(2)}`);if(g.__abaiPaintLog.length>80)g.__abaiPaintLog.shift();}
+      return;
+    }
+    let camOk=!precise&&!!L?.active&&!motionOn;   // 舊模式（測試開關）的網頁畫法不用 CSS 鏡頭：放大後畫布只畫看得到的一塊，縮小會露出沒畫的地方
     try{if(localStorage.getItem('abaiPinchCamera')==='0')camOk=false;}catch{/* 無痕 */}
+    /* 12/21 實機（9f4aaba2 快速縮小 84ms、快速縮回 66ms）：手勢中網頁同一層畫照片時，畫布若只畫了看得到的那一塊（放大後的局部畫布），
+       用 CSS 鏡頭縮小／邊捏邊移就會露出沒畫到的外圈，底下慢幾版的原生照片從那裡露出來。
+       手勢中同一層畫照片時：畫布只要不是整張，這一格就先整張重畫（之後整段都只動鏡頭，外圈一定有畫）。
+       「有沒有畫滿」看場景真的畫到的範圍（__abaiWin），不看畫布元素大小（元素含暫存容量，會比畫到的大） */
+    const wmPinch=isWebMotion()&&!!viewPinchRef.current;
+    const drawnWin=(canvas as any).__abaiWin as {x:number;y:number;w:number;h:number;tW:number;tH:number}|undefined;
+    const windowedNow=!!drawnWin&&(drawnWin.x>0||drawnWin.y>0||drawnWin.w<drawnWin.tW-1||drawnWin.h<drawnWin.tH-1);
+    if(wmPinch&&windowedNow){camOk=false;const g=globalThis as any;if(g.__abaiPinchQA)g.__abaiWmFullFirst=(g.__abaiWmFullFirst||0)+1;}
     /* 12/9 逐格錄影：手勢第一格以前沒有「鏡頭基準」→ 網頁整張重畫、洞立刻移動，原生晚一格 → 閃黑一格。
        第一格就以「現在畫布正式畫的倍率」當基準，一開始就只動鏡頭 */
     if(camOk&&!pinchCamRef.current){const fw=parseFloat(frame.style.width);const k0=fw>0?fw/baseCss.w:viewTRef.current.k;if(k0>0)pinchCamRef.current={k:k0};}
@@ -7799,20 +7351,37 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(base){const cs0=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio),dpr0=Math.min(3,window.devicePixelRatio||1);
       density=previewScaleRef.current*cs0.w/Math.max(1,baseCss.w*next.k*dpr0);
       if(previewScaleRef.current>=maxPreviewScale()-1e-3)density=Math.max(density,1);}
+    /* 12/21 實機（2d9952ec 快速放大第 158ms）：手勢中網頁同一層畫照片時，放大到一半照新倍率重畫成「只畫看得到的那一塊」，
+       那塊跟鏡頭差一格 → 畫面邊緣露出一條底下還沒跟上的原生照片。手勢中改成：照片最多畫到 2 倍清楚度的整張拼圖（不再切塊），
+       超過 2 倍不在手勢中變清楚，放手後照舊正式重畫成最清楚 */
+    if(wmPinch&&next.k>2)density=Math.max(density,1);
     /* 12/14 使用者回報「創意拼圖放大縮小很奇怪」，實機逐格（creativePinchFilm 縮到 1 倍以下 233～266ms）：
        放大後網頁畫布只畫看得到的那一塊（position:absolute 局部畫布），縮小時只動鏡頭 → 外圈沒畫過：
        網頁那層（色塊、貼圖）缺一截、底下照片露出來（以前原生照片裁在畫布那塊，變成四周一圈黑）。
        局部畫布＋縮小就照新倍率正式重畫，外圈一定畫到 */
     let partialDrawn=false;
     if(canvas.style.position==='absolute'&&ratio<1-1e-4){const cr=canvas.getBoundingClientRect(),fr=frame.getBoundingClientRect();
-      partialDrawn=cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
+      partialDrawn=windowedNow||cr.left>fr.left+1||cr.top>fr.top+1||cr.right<fr.right-1||cr.bottom<fr.bottom-1;}
     /* 12/14 實機逐格（快速放大第一格）：一步放大太多（密度不夠）就走正式重畫 → 網頁先變大、原生晚一格才收到 → 照片還在 1 倍、四周黑。
        改成：這一格先動鏡頭（跟原生同一格），下一格再照同一個倍率正式重畫變清楚（位置不變，只是變清楚，兩層不會錯開） */
     const camThenSharpen=camOk&&!!base&&ratio>1&&density<1&&!!viewPinchRef.current;
-        if(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1))){
-      if(camThenSharpen)requestAnimationFrame(()=>{if(viewPinchRef.current)liveViewPaintRef.current?.(viewTRef.current,true);});
+    const camPath=!!(camOk&&base&&(camThenSharpen||(ratio<=1?ratio>1/3&&!(partialDrawn&&ratio<1-1e-4):density>=1)));
+    /* 12/21 第三輪：測試用時間線（每次捏合更新走「只動鏡頭」還是「整張重畫」、當時同一層畫、畫布是不是局部），查單格閃一下用 */
+    {const g=globalThis as any;if(Array.isArray(g.__abaiPaintLog)){g.__abaiPaintLog.push(`${Math.round(performance.now())}${camPath?'鏡':'畫'}${wmPinch?'M':''}${windowedNow?'局':''}k${next.k.toFixed(2)}`);if(g.__abaiPaintLog.length>80)g.__abaiPaintLog.shift();}}
+        if(camPath){
+      if (camThenSharpen) {
+        const pinch = viewPinchRef.current;
+        requestAnimationFrame(() => {
+          // A newer full paint or gesture supersedes this request. Consume a
+          // pending zoom once, instead of painting it again in its own RAF.
+          if (!pinch || viewPinchRef.current !== pinch || pinchCamRef.current !== base) return;
+          const pending = pendingViewRef.current;
+          if (pending) flushView(false, pending.k > base.k);
+          else liveViewPaintRef.current?.(viewTRef.current, true);
+        });
+      }
       /* 測試用：最低清晰度只算「會停在畫面上」的格子。camThenSharpen 那一格本來就是下一格立刻重畫變清楚（12/14 設計），另外記次數 */
-      {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);}}
+      {const g=globalThis as any;if(g.__abaiPinchQA){if(camThenSharpen)g.__abaiPinchSharpenNext=(g.__abaiPinchSharpenNext||0)+1;else if(!(wmPinch&&next.k>2))g.__abaiPinchMinDensity=Math.min(g.__abaiPinchMinDensity??9,density);else g.__abaiPinchCapped=(g.__abaiPinchCapped||0)+1;}}
       frame.style.transformOrigin='50% 50%';frame.style.transform=Math.abs(ratio-1)<1e-4?'':`scale(${ratio})`;
       L?.track();
       if(pinchIdleRef.current)clearTimeout(pinchIdleRef.current);
@@ -7828,8 +7397,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
     /* 12/14 實機時間線（快速縮小）：每格都正式重畫的話，網頁那層先換、原生晚 1～2 格才收到新位置 → 幾乎每格都對不上。
        改成：從「只畫看得到那一塊」開始縮小時，只重畫一次「整張拼圖」（用 1 倍的解析度，記憶體小），之後整段縮小都只動鏡頭（跟原生同一格） */
-    const fullOnce=partialDrawn;
-    const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,1):next.k);
+    const fullOnce=partialDrawn||wmPinch;
+    const scale=fitScale(baseCss.w,cs.w,fullOnce?Math.min(next.k,wmPinch?2:1):next.k);
     previewScaleRef.current=scale;
     lastPatternPaintRef.current=null;
     /* 12/15 re79：套柔光後捏合中這一次正式重畫卡 450ms，原因要量出來：記這次重畫總時間、特效套了幾次／多久／多少像素、原生工作複本重做幾次、畫布大小 */
@@ -7847,20 +7416,35 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     pinchCamRef.current=null;
     /* 12/12 深夜：進出動畫頁的縮放過場（motionFrameAnimationRef）也是寫在這個 transform 上；
        切到面板高度不同的分頁（例如版面）時預覽尺寸會變、這裡會跑，以前一把清掉 → 那一格跳到終點、下一格又接回過場（閃一下）。過場中不清 */
-    if(motionFrameRef.current?.style.transform&&!motionFrameAnimationRef.current){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
+    if(motionFrameRef.current?.style.transform&&!motionFrameAnimationRef.current&&(motionUiOn||!fitDensity())){motionFrameRef.current.style.transform='';motionFrameRef.current.style.transformOrigin='top left';}
     if(!imageState || !baseCss || motionLockRef.current || !canvasRef.current) return;
     /* 12/11 使用者偵錯紀錄：1 倍時還往內捏，捏合中直接改過外框尺寸（停在 1.23 倍）；放手倍率仍是 1，React 認為尺寸沒變不會寫回 →
        外框留在 1.23 倍，照片突然變大。正式重畫時直接把外框尺寸、位移寫成現在的倍率 */
-    {const fr=motionFrameRef.current;if(fr&&!motionUiOn){fr.style.width=`${baseCss.w*viewT.k}px`;fr.style.height=`${baseCss.h*viewT.k}px`;
-      const par=fr.parentElement;if(par)par.style.transform=`translate(${viewT.tx}px, ${viewT.ty}px)`;}}
+    if(!motionUiOn)placeFrame(viewT);
+    if(!motionFrameAnimationRef.current&&(viewT.k===1||fitDensity())&&alignFrame()&&!motionUiOn)placeFrame(viewT);
     const cs=collageSizeOf(layout,imageState.baseW,imageState.baseH,maskScale,canvasRatio);
-    const scale=fitScale(baseCss.w,cs.w,viewT.k);
+    const scale=fitScale(baseCss.w,cs.w,fitDensity()?1:viewT.k);
+    /* 12/21 第十八輪：一張圖模式下放大縮小只有鏡頭在動，網頁那層的內容和解析度都沒變 → 不重畫
+       （以前每次放手都整張重畫一次：上層要再換一次手、再交一次圖給原生）。只把新的鏡頭告訴原生 */
+    const drawn=camDrawnRef.current,cvNow=canvasRef.current,wn=(cvNow as any).__abaiWin as {x:number;y:number;w:number;h:number;tW:number;tH:number}|undefined;
+    if(fitDensity()&&drawn&&drawn.baseCss===baseCss&&drawn.canvas===cvNow&&Math.abs(drawn.scale-scale)<.001&&Math.abs(previewScaleRef.current-scale)<.001&&!isWebMotion()
+      &&!(wn&&(wn.x>0||wn.y>0||wn.w<wn.tW-1||wn.h<wn.tH-1))){
+      {const g=globalThis as any;g.__abaiCamOnly=(g.__abaiCamOnly||0)+1;}
+      void nativeLayerRef.current?.syncCam();return;
+    }
     previewScaleRef.current=scale;
     setPreviewScale(prev=>Math.abs(prev-scale)<.001?prev:scale);
     {const fl=(globalThis as any).__abaiFilmLog;if(fl)fl.push({t:performance.now(),sig:'',ev:'commit'});}
         renderToCanvasRef.current(canvasRef.current,scale);
     syncDrawnRef.current={fn:renderToCanvasRef.current,ps:scale};
+    camDrawnRef.current={baseCss,canvas:canvasRef.current,scale};
   },[viewT,baseCss]);
+  /* 下面的面板換了高度、但預覽大小沒變（被寬度限制住）：正中央移了 → 重新對到整數點 */
+  useLayoutEffect(()=>{
+    if(!baseCss||motionFrameAnimationRef.current||viewPinchRef.current||(viewTRef.current.k!==1&&!fitDensity())||!alignFrame())return;
+    if(!motionUiOn)placeFrame(viewTRef.current);
+    nativeLayerRef.current?.track();
+  },[stageSize.w,stageSize.h]);
   useEffect(()=>{
     if(!import.meta.env.DEV) return;
     const check=(event:Event)=>{const previous=animRef.current;try{const time=(event as CustomEvent).detail?.time;if(typeof time==='number')animRef.current=buildAnimRef.current(time);lastPatternPaintRef.current=null;if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);}finally{animRef.current=previous;}};
@@ -7897,11 +7481,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (!motionOn || !motionPlaying || !imageState || videoProg !== null) return;
     let raf = 0;
     let t0 = Math.max(performance.now(), motionTransitionUntilRef.current) - motionClockRef.current * 1000;
-    let last = performance.now();
+    let last = performance.now(), waiting = false;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const now = performance.now();
-      if (now < motionTransitionUntilRef.current) { last = now; deferHeavyWork(400); return; }
+      if (now < motionTransitionUntilRef.current) { last = now; waiting = true; deferHeavyWork(400); return; }
+      if (waiting) { waiting = false; t0 = now - motionClockRef.current * 1000; }   // 過場真的結束的那一刻才開始計時
       /* 有一格畫很久（第一次畫很多顆星芒、要先做貼圖）時，時鐘不跟著跳過去：
          一格最多只往前走 1/30 秒，多出來的時間從起點扣掉。不然進場動畫的時間
          都花在那幾格上，畫面上只看得到頭尾兩格，像沒播出來。 */
@@ -7909,6 +7494,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          舊版門檻是 1/30 秒：只要一格稍慢（失焦＋拖滑桿時很常見），時鐘就被壓慢，
          動畫看起來一格一格、而且變慢。 */
       if (now - last > 100) t0 += now - last - 1000 / 30;
+      const mix = enterMixRef.current;
+      if (mix) { mix.spent += Math.min(34, now - last); motionClockRef.current = 0; t0 = now; if (mix.spent >= 240) dropEnterMix(); }   // 溶接中：動畫停在第 0 秒（混合在 renderScene 畫完那一刻做，誰叫它重畫都一樣）
       last = now;
       /* 動畫播放中，背景的暖機工作（特效著色器編譯等，一支就卡主執行緒幾百毫秒）
          一律延後 —— 不然它會剛好插在進場動畫中間，物件一多就整段卡住。 */
@@ -7987,8 +7574,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
          所以影片一播放畫布就只剩工作尺寸的 0.55 倍，手機上大約只有螢幕實際像素的一半，
          影片看起來就糊糊的。改成「剛好對上螢幕的裝置像素」：每個螢幕像素都有自己的
          畫布像素（最清楚的程度），只是不做靜止畫面那 1.35 倍的抗鋸齒超取樣。 */
-      const liveScale = Math.min(previewScaleRef.current, Math.max(0.25, deviceScaleRef.current * 1.02));
-      try { renderToCanvasRef.current(cv, liveScale); }
+      const liveScale = playScale(), cost = (globalThis as any).__abaiPaintCost as number[] | null | undefined, t0 = cost ? performance.now() : 0;   // cost：專業測試量每次重畫花多久
+      try { renderToCanvasRef.current(cv, liveScale); cost?.push(performance.now() - t0); }
       catch (err) { console.error('影片預覽影格畫不出來', err); }
     };
     const queuePaint = () => {
@@ -8068,7 +7655,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /* 編輯時的影片聲音：只有畫面上真的在用的影片出聲（刪掉的物件、換掉的底在復原紀錄裡留著元件，要靜音；復原回來再出聲） */
   useEffect(() => {
     const inUse = new Set<any>([imageState?.img, ...objects.map(o => o.img)]);
-    for (const v of bornVidsRef.current) setPreviewAudioActive(v, inUse.has(v));
+    for (const v of bornVidsRef.current) { const on = inUse.has(v); setPreviewAudioActive(v, on); if (!on) pauseVideos([v]); }   // 沒在用的也不要在背後一直解碼；復原回來時上面那支迴圈會再播
     if (isVideoEl(imageState?.img)) setPreviewAudioActive(imageState!.img as HTMLVideoElement, true);
   }, [objects, imageState]);
   /* 存好那一頁：成品影片自己有聲音，編輯畫面的影片先靜音（不然兩個聲音疊在一起）；回到編輯再打開 */
@@ -8087,7 +7674,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     bornVidsRef.current.clear();
     vidScratchRef.current.clear();
     baseVidRef.current = null;
-    whenIdle(() => list.forEach(releaseVideoEl));
+    /* 一次閒置只收一支：好幾支連著收會把主執行緒卡住一段，剛回主頁點工具就會慢 */
+    const next = () => { const v = list.shift(); if (v) { releaseVideoEl(v); if (list.length) whenIdle(next); } };
+    if (list.length) whenIdle(next);
   }, []);
 
   /* 分頁被切到背景時停掉：背景分頁的 rAF 會被節流成幾秒一格，
@@ -8230,6 +7819,68 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setMotionSeq(n => n + 1);
   }, []);
 
+  /** 網頁那層靜止時的樣子由哪些內容決定（動畫的參數不算）：離開動畫頁時跟進來時一樣，就直接用原生手上那張 */
+  stillLookRef.current = () => { try { return JSON.stringify([objects.map(({ mo: _mo, ...o }: any) => o), holes, layout, canvasRatio, imageTransform, maskColor, maskTransform, maskScale, patternType, dotColor, dotGap, dotSize, dotSquash,
+    stripeN, stripeDir, stripeA, stripeB, holeType, customText, holeAngle, linkMode, linkColor, glowMode, holeGlow, holeGlowColor, glowIdle, patternSceneIdentity, backdropSceneFingerprint, lutRevision, fontTick, [moShape.idle, moShape.amp],
+    maskImageState && { ...maskImageState, img: undefined }, photoRegion && { ...photoRegion, photos: photoRegion.photos.map(p => p.src) }], compactSceneValue); } catch { return ''; } };
+  /* 12/22（使用者：進出動畫頁的時候，預覽畫面每個物件會錯位、時機不同）
+     原因：這 0.42 秒以前是兩個系統各自動 —— 遮罩、圖案、文字是網頁那層的動畫，照片是原生每格重畫。切頁那一刻網頁正忙著換面板，
+     網頁的動畫晚幾格才開始、照片已經先走；而且上層圖在原生和網頁之間換手、過場走到一半又拍了一張位置不對的。
+     現在：整張（底色＋照片＋上層圖）在原生同一個圖層裡，只移動那一層（跟兩指縮放同一套）→ 不可能錯開；網頁那層在過場中不顯示。
+     進：上層圖本來就由原生顯示，直接移過去，到定位才換回網頁開始播。
+     出：進來時那張上層圖還能用就直接換上；內容改過（或剛編輯完馬上切頁）就先停在原位拍一張，拍好才一起動 */
+  /* 右下角「隨機圖案」按鈕：進出動畫頁時跟照片同一刻、同一條曲線移動。
+     12/24 真螢幕錄影：離開時按鈕一切頁就往下滑，照片要先等上層圖備好，晚 0.16 秒才動 → 按鈕先壓在照片上、再滑開，看起來閃一下 */
+  const shuffleRef = useRef<HTMLDivElement | null>(null);
+  const liftShuffle = (up: boolean, ease: string, why: string) => {
+    const el = shuffleRef.current, to = `translateY(${up ? -76 : 0}px)`; if (!el || el.style.transform === to) return;
+    el.style.transition = `transform 420ms ${ease}, opacity 220ms ease-out`; el.style.transform = to;
+    { const g = globalThis as any; (g.__abaiLifts ||= []).push(`${up ? '進' : '出'}：${why}`); }
+  };
+  const slideOnePiece = (entering: boolean): boolean => {
+    const L = nativeLayerRef.current, cv = canvasRef.current, frame = motionFrameRef.current, first = motionStartRectRef.current;
+    if (simple || !creativeSoloRef.current || !L?.canSlide || !cv || !frame || !first || !(first.width > 0) || !(first.height > 0)) return false;
+    const token = slideRef.current = ++slideTokRef.current, look = stillLookRef.current(), ack = overlayAckRef.current;
+    const ready = entering ? ovSideRef.current === 'native' && ack === paintSeqRef.current
+      : ovSideRef.current === 'native' || (!!look && stillKeyRef.current === look && ack > 0 && ack === stillGenRef.current);
+    if (entering && ready) { stillKeyRef.current = look; stillGenRef.current = ack; }
+    motionFrameAnimationRef.current?.cancel();
+    if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    /* 離開時畫面上是動畫播到一半的樣子（網頁顯示中）：先留一份，等一下平順變回靜止再一起滑 */
+    dropEnterMix();
+    const was = !entering && ovSideRef.current === 'web' ? canvasCopy(cv) : null;
+    if (entering) {
+      viewPinchRef.current = null; viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
+      motionClockRef.current = 0; setMotionPlaying(true); setMotionSeq(n => n + 1);
+    }
+    const chrome = chromeRef.current; if (chrome) chrome.style.visibility = 'hidden';   // 空格按鈕、輔助線：到定位才出現（不然它先跳到終點）
+    motionTransitionUntilRef.current = 0;   // 這一次要真的畫（照新版面），之後到定位前都不重畫
+    forceFullPreviewRef.current = true;
+    const done = L.slide({ l: first.left, t: first.top, w: first.width, h: first.height }, 420, [0.42, 0, 0.58, 1], () => renderToCanvasRef.current(cv, previewScaleRef.current), () => { if (slideRef.current === token) liftShuffle(entering, 'cubic-bezier(0.42, 0, 0.58, 1)', '一起'); });
+    forceFullPreviewRef.current = false;
+    motionTransitionUntilRef.current = performance.now() + 2400; setMotionTransitioning(true);
+    const unpin = () => { L.pinned = false; frame.style.transform = ''; };
+    motionFrameAnimationRef.current = { cancel: () => { unpin(); motionFrameAnimationRef.current = null; } };   // 過場中：尺寸改變的那個 effect 不要清掉下面釘住用的 transform
+    if (ready && !was) setOverlaySide('native');
+    else {
+      const r = frame.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) { L.pinned = true; frame.style.transform = `translate(${first.left - r.left}px,${first.top - r.top}px) scale(${first.width / r.width},${first.height / r.height})`; }   // 拍好之前停在原位
+      const still = was ? canvasCopy(cv) : null, alive = () => slideRef.current === token && canvasRef.current === cv;
+      const shot = ready ? Promise.resolve(true) : captureOverlay(still ?? cv, r);   // 拍的是靜止的樣子，不能拍到溶接到一半的
+      const settle = was && still ? canvasDissolve(cv, was, still, 160, alive) : Promise.resolve();
+      void Promise.all([shot, settle]).then(([ok]) => { canvasFree(was); canvasFree(still); if (slideRef.current !== token) return; if (ok) setOverlaySide('native'); else L.fitCancel(); unpin(); });
+    }
+    void done.then(why => {
+      { const g = globalThis as any; (g.__abaiSlides ||= []).push(`${entering ? '進' : '出'}${ready ? '' : '（先拍）'}${why ? '：' + why : ''}`); }
+      if (slideRef.current !== token) return;
+      liftShuffle(entering, 'cubic-bezier(0.42, 0, 0.58, 1)', '補');
+      slideRef.current = 0; motionTransitionUntilRef.current = 0; setMotionTransitioning(false);
+      motionFrameAnimationRef.current?.cancel(); if (chromeRef.current) chromeRef.current.style.visibility = '';
+      if (canvasRef.current) renderToCanvasRef.current(canvasRef.current, previewScaleRef.current);
+      if (entering) startEnterMix();
+    });
+    return true;
+  };
   /* 一進動畫頁就從頭播並回到最小預覽；播放中仍可選取與操作物件。 */
   useLayoutEffect(() => {
     const entering = activeTab === 'motion';
@@ -8245,10 +7896,21 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 12/12：離開動畫頁的第一格要畫「靜止」的樣子。以前這裡還帶著動畫最後一格的狀態（animRef），
        等下一個 effect 才清掉重畫，所以離開時預覽會先停在動畫那一格、再跳回靜止的樣子 */
     if (!entering) { motionClockRef.current = 0; animRef.current = null; }
+    alignFrame();   // 先對好新版面的位置再量終點，到定位後才不會又移一下
+    if (slideOnePiece(entering)) return;
+    liftShuffle(entering, MOTION_EASE, '網頁');
+    dropEnterMix();
+    const was = !entering && canvasRef.current ? canvasCopy(canvasRef.current) : null;
     // FLIP 過渡一開始一定要是完整的場景，不能是 viewport 的圖塊
     forceFullPreviewRef.current=true;
     if(canvasRef.current)renderToCanvasRef.current(canvasRef.current,previewScaleRef.current);
     forceFullPreviewRef.current=false;
+    if (entering) startEnterMix();
+    if (was) {   // 離開：動畫播到一半的樣子平順變回靜止（過場這段時間場景不重畫，不會打架）
+      const cv = canvasRef.current, still = cv && canvasCopy(cv);
+      if (cv && still) void canvasDissolve(cv, was, still, 200, () => canvasRef.current === cv && performance.now() < motionTransitionUntilRef.current && activeTabRef.current !== 'motion').then(() => { canvasFree(was); canvasFree(still); });
+      else canvasFree(was);
+    }
     const frame = motionFrameRef.current;
     const first = motionStartRectRef.current;
     motionFrameAnimationRef.current?.cancel();
@@ -8369,7 +8031,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }, 440);
     if (!entering) return () => window.clearTimeout(finish);
     viewPinchRef.current = null;
-    setViewT({ k: 1, tx: 0, ty: 0 });
+    viewTRef.current = { k: 1, tx: 0, ty: 0 }; setViewT(viewTRef.current);
     setBaseSelected(false);
     setSelectedTarget(null);
     setSelectedObj(null);
@@ -8616,9 +8278,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         const stream = (cv as any).captureStream(videoExportFps || preferredVideoFrameRate(vids));
         exportStream=stream;
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrateFor(cv.width, cv.height, videoExportFps || preferredVideoFrameRate(vids)) });
-        const chunks: Blob[] = [];
-        rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-        const done = new Promise<Blob>(res => { rec.onstop = () => res(new Blob(chunks, { type: mime || 'video/webm' })); });
+        const finishRecording = collectRecording(rec, mime);
         rec.start();
         await new Promise<void>(resolve => {
           const t0 = performance.now();
@@ -8632,32 +8292,26 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           };
           requestAnimationFrame(frame);
         });
-        rec.stop();
-        /* onstop 也有不回來的時候（編碼器被系統收走時就會這樣）。
-           等超過就拿手上已經收到的片段湊一段出來，不要讓進度條停在那裡
-           —— 那一層蓋著返回鍵，卡住就等於退不出去。 */
-        blob = await Promise.race([
-          done,
-          new Promise<Blob>(res => setTimeout(
-            () => res(new Blob(chunks, { type: mime || 'video/webm' })), 8000)),
-        ]);
+        if (rec.state !== 'inactive') rec.stop();
+        if (!videoAbortRef.current) blob = await finishRecording();
       }
       if (!blob) return;
       // 取消：錄到一半的東西直接丟掉，什麼都不改
       if (videoAbortRef.current) return;
       if(!blob.size)throw Error('影片編碼沒有產生資料');
       /* 交給成品頁之前先確認真的播得出來：播不出來就明確報錯，不要顯示一個空白的成功畫面 */
-      if(!(await isPlayableVideo(blob)))throw Error('影片輸出失敗，請換一個畫質或稍後再試');
+      if(!(await videoReachesEnd(blob, span)))throw Error('影片輸出失敗，請換一個畫質或稍後再試');
       revokeUrl(finalUrlRef.current);
       revokeUrl(finalPreviewRef.current); finalPreviewRef.current = null; setFinalPreview(null);
       const url = URL.createObjectURL(blob);
       finalUrlRef.current = url;
       setFinalIsVideo(true);
       setFinalImage(url);
+      if (!sandbox) await saveExportProject('collage',photoUrlRef.current,buildCollageDraft(),id=>{ savedProjectRef.current={id,output:url}; });
       setSaveState('success');
     } catch (e) {
       console.error('動態影片做不出來', e);exportDiag(`creative video failed: ${String((e as any)?.message ?? e)}`);
-      setSaveState('idle');{const w=window as any;const lines=(w.__abaiQALog||[]).filter((l:string)=>l.startsWith('export:')).slice(-6).map((l:string)=>l.slice(8));alert('影片儲存失敗，請更換格式後重試'+(lines.length?'\n\n診斷：\n'+lines.join('\n'):''));}
+      setSaveState('idle'); alert('影片儲存失敗，請更換格式後重試');
     } finally {
       exportStream?.getTracks().forEach(track=>track.stop());
       cv.width = 0; cv.height = 0;
@@ -8692,7 +8346,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       const spatialNative = nativeOnFlag('abaiNativeCollageSpatial');
       const colourOnly = Object.entries(gfx).every(([k, v]) => colourKeys.has(k) || !v);
       /* 12/9 ④：整體一般特效（VHS…）由原生在拼好的整張上套，網頁分塊不畫它 → 照片都能交給原生時也可以分塊 */
-      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs()) && !(!!splitGlobalFxSeries(gfx) && !!nativePhotoExportSrcs())) return null;
+      if (!colourOnly && !(spatialNative && !!splitGlobalFx(gfx).spatial && !!nativePhotoExportSrcs()) && !(!!splitGlobalWhole(gfx) && !!nativePhotoExportSrcs())) return null;
     }
     const reach = objectsRef.current.reduce((r, o) => o.type === 'shape' && isBackdropMask(o.kind) ? Math.max(r, maskSampleReach(o.kind, o.w, o.h, o) * scale) : r, 0);
     const margin = Math.ceil(Math.max(64, reach + 8));
@@ -8761,6 +8415,16 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 把 scale 倍率需要的細節補齊（wait＝等全部做完，存檔前用） */
   const ensureTiers = async (scale: number, wait: boolean, serial = false, skip?: Set<string>, awaitPreview = false): Promise<boolean> => {
     const jobs: Promise<void>[] = [];let swapped = false;const waitList: [string, number][] = [];
+    /* 第十六輪（使用者：移動、縮放時模糊，放手才清楚）：創意拼圖手勢中照片改由網頁同一層畫（setWebMotion），
+       網頁手上卻只留小張 → 拖著糊、放手換回原生才清楚。網頁也要有「螢幕上看到的那麼細」的一張，
+       另外多留 2 倍給手勢中放大。全部照片加起來最多 64MB，超過就不留放大的餘裕、最長邊 2048 */
+    const moveNeed = new Map<string, number>();
+    if (!wait && !awaitPreview && !simple && nativeLayerRef.current?.active && !creativeSoloRef.current) {   // 整張由原生畫：網頁手勢中不畫照片，不用多留大張
+      const own = [...tierNeeds(previewScaleRef.current / SUPERSAMPLE)].filter(([src]) => photoRegionRef.current?.photos.some(p => p.src === src));
+      const cap = PREVIEW_TIER_CAP / 1.12, roomy = own.map(([src, v]) => [src, Math.min(cap, v * 2)] as [string, number]);
+      const bytes = roomy.reduce((n, [src, v]) => { const im = tierOf(src)?.img, a = im?.naturalWidth ? Math.min(im.naturalWidth, im.naturalHeight) / Math.max(im.naturalWidth, im.naturalHeight) : 1; return n + (v * 1.25) ** 2 * a * 4; }, 0);
+      for (const [src, v] of bytes <= 64 * 1048576 ? roomy : own.map(([s, v]) => [s, Math.min(v, 2048 / 1.12)] as [string, number])) moveNeed.set(src, v);
+    }
     for (const [src, required] of tierNeeds(scale)) {
       if (skip?.has(src)) continue;   // 存檔時照片交給原生從原圖畫（P5）：網頁不用補到成品解析度
       const t = tierOf(src);
@@ -8772,7 +8436,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       if (wait) { waitList.push([src, required]); continue; }
       /* 12/8：原生照片層正在畫這張（照片格子裡的），網頁不用持有大張（同一張照片不佔兩份記憶體；原生模式網頁程序被關的主因）。
          原生層關掉（改回網頁畫）時下面會再補 */
-      if (nativeLayerRef.current?.active && photoRegionRef.current?.photos.some(p => p.src === src)) continue;
+      if (nativeLayerRef.current?.active && photoRegionRef.current?.photos.some(p => p.src === src)) {
+        const mv = moveNeed.get(src);
+        if (mv && t.tier < mv * 0.98) jobs.push(ensureTier(src, mv).then(img => { if (img && !leavingRef.current) { swapTier(src, img); swapped = true; } }));
+        continue;
+      }
       /* 預覽最清楚只到長邊 4096（使用者 12/7 同意）：4800 萬像素放大時換成 6144 那一下網頁程序會當。存檔（wait）不受限 */
       const previewNeed = Math.min(required, PREVIEW_TIER_CAP / 1.12);
       if (t.tier >= previewNeed * 0.98) continue;
@@ -8811,7 +8479,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      元件卸載後它們要等回收才會放，網頁程序不一定回收（實機回主頁後還留 11～47MB）。只動 <img>，影片不動 */
   useLayoutEffect(() => { reopenGridPreviews(); }, []);   // 12/13：上一個工具關掉時停用了卡片原圖，這次重新開放
   useEffect(() => () => {
-    forgetTiered(); releaseGridPreviewCaches(true);
+    forgetTiered(); releaseGridPreviewCaches(true); trimBackdropMasks();
     const drop = (im: unknown) => { if (im instanceof HTMLImageElement) im.removeAttribute('src'); };
     try { for (const im of decodedRegionPhotos.current.values()) drop(im); decodedRegionPhotos.current.clear(); } catch { /* 放不掉就算了 */ }
     try { for (const o of objectsRef.current) drop((o as any).img); } catch { /* 放不掉就算了 */ }
@@ -8845,18 +8513,18 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     let seamOk = true; try { seamOk = localStorage.getItem('abaiNativeCollageSeam') !== '0'; } catch { /* 無痕 */ }
     if (!isNative() || !nativeCollageLayerWanted() || !region?.photos.length || (region.seamless && !seamOk) || layout === AROUND || !imageState) return null;
     const gfx = region.globalFx && hasPhotoFx(region.globalFx as PhotoFx) ? region.globalFx as PhotoFx : null;
-    /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有柔光等特效時不接（整體顏色要在照片特效之後） */
+    /* 整體設定只有逐點顏色（濾鏡＋調節、濾鏡已下載）才接；照片自己有特效也接（整體顏色分開送、最後才套） */
     /* 12/7 B 階段：整體柔光／光暈／朦朧（剛好一種，可再加濾鏡＋調節）也接 —— 跟預覽同一個開關 abaiNativeCollageSpatial */
     const spatialOk = nativeOnFlag('abaiNativeCollageSpatial');
     const why = (w: string) => { (window as any).__abaiNativePhotoExportWhy = w; return null; };
-    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial) || !!splitGlobalFxSeries(gfx))))
+    if (gfx && (!simple || (gfx.lut && !getLoadedLut(gfx.lut)) || !(colourOnlyFx(gfx) || (spatialOk && !!splitGlobalFx(gfx).spatial) || !!splitGlobalWhole(gfx))))
       return why(`整體設定接不了（簡易=${simple}、濾鏡載好=${!gfx.lut || !!getLoadedLut(gfx.lut)}、開關=${spatialOk}、拆分=${JSON.stringify(splitGlobalFx(gfx).spatial)}、鍵=${Object.keys(gfx).filter(k => (gfx as any)[k]).join(',')}）`);
     const simpleOk = simple && !maskImageState && patternType === 'none' && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));   // 12/8 ③：貼圖／文字／圖形疊在上面照樣網頁畫（跟創意拼圖一樣），只有會取樣底下的背景遮罩不行
     const creativeOk = !simple && !isVideoEl(imageState.img) && !objectsRef.current.some(o => o.type === 'shape' && isBackdropMask(o.kind));
     if (!simpleOk && !creativeOk) return why('版面有遮色片／圖案／物件');
     /* 構圖過的照片：原生畫網頁烤好的那張（寫成原生檔了才接） */
     const ok = region.photos.every(p => !!p.src && !!nativeCellPath(p) &&
-      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || (!gfx && !!splitPhotoOptics(p.fx as PhotoFx))));
+      (!p.fx || !hasPhotoFx(p.fx as PhotoFx) || supportsSceneColour(p.fx as PhotoFx) || !!splitPhotoOptics(p.fx as PhotoFx)));
     /* 12/8：照片自己的特效（光學／漏光等逐點／一般特效）跟預覽同一條件交給原生合成（takeExportCell 帶 optics） */
     return ok ? new Set(region.photos.map(p => p.src)) : why('有照片沒有原生檔或特效接不了');
   };
@@ -8953,12 +8621,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           const rg = photoRegionRef.current?.globalFx;
           const rgFx = nativePhotoSrcs && simple && rg && hasPhotoFx(rg as PhotoFx) ? rg as PhotoFx : null;
           /* 整體有柔光／光暈：顏色那一段照舊接在照片色表後面，光暈那一段交給原生從整張的小工作複本算（同預覽） */
-          const rgSeries = rgFx && !colourOnlyFx(rgFx) ? splitGlobalFxSeries(rgFx) : null;
+          const rgSeries = rgFx && !colourOnlyFx(rgFx) ? splitGlobalWhole(rgFx) : null;
           const rgSplit = rgFx && !colourOnlyFx(rgFx) && !rgSeries ? splitGlobalFx(rgFx) : null;
           let nativeExportSpatial: NativeExportSpatial | null = null;
           let nativeExportSeries: Record<string, number> | null = null;
           if (rgSplit?.spatial) {
-            const wk = nativeSpatialWorking(rgSplit.colour);
+            const wk = nativeSpatialWorking(glowFirst(rgSplit.spatial) ? null : rgSplit.colour);
             if (wk) {
               const bytes = new Uint8Array(wk.data.buffer, wk.data.byteOffset, wk.data.byteLength); let bin = '';
               for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -8993,7 +8661,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             finalUrlRef.current = res.url;
             if (finalAudit?.inspectExport) await finalAudit.inspectExport(res.url).catch(() => {});
             setFinalImage(res.url);
-            setSaveState('success');
+            if (!sandbox) await saveExportProject('collage',photoUrlRef.current,buildCollageDraft(),id=>{ savedProjectRef.current={id,output:res.url}; });
+      setSaveState('success');
             return;
           }
           stabilityLog(`創意拼圖分塊存檔沒成功，改用整張存（${t.W}×${t.H}）：${lastTiledFailure}`);
@@ -9051,7 +8720,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         finalUrlRef.current = url;
         if (finalAudit?.inspectExport) await finalAudit.inspectExport(url).catch(() => {});
         setFinalImage(url);
-        setSaveState('success');
+        if (!sandbox) await saveExportProject('collage',photoUrlRef.current,buildCollageDraft(),id=>{ savedProjectRef.current={id,output:url}; });
+      setSaveState('success');
         
         // 明確清掉
         exportCanvas.width = 0; exportCanvas.height = 0;
@@ -9089,7 +8759,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const MOTION_EASE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
   // 一個幾何終點：不要同時對寬高與子層 scale 做插值（兩者相乘會造成二段加速）。
   const displayScale = motionUiOn ? mScale : viewT.k;
-  const displayY = motionUiOn ? -mLift - (baseCss?.h || 0) * (1 - mScale) / 2 : viewT.ty;
+  const oneImage = fitDensity();
+  const displayY = motionUiOn ? Math.round(-mLift - (baseCss?.h || 0) * (1 - mScale) / 2) : viewT.ty;
 
   const selectedPattern = holes.find(h => h.id === selectedTarget);
   /** 圖案選取虛線框的幾何。React 畫框與拖曳中直接改框（livePatternPaintRef）共用同一份算法，放手時不會跳一下 */
@@ -9103,6 +8774,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     // clip：只有四周包圍要把框剪在遮罩那一圈裡；並排排版的圖案可以跨過交界，框要整個看得到
     return {box,pad,mask,clip:mask&&layout===AROUND,angle:h.angle ?? holeAngle,x:h.x+(mask?off.mx:off.ix),y:h.y+(mask?off.my:off.iy)};
   };
+  /** 畫布座標裡，一個螢幕點等於多少（選取框換算螢幕長度用） */
+  const framePx = (off: { cw: number }) => off.cw / Math.max(1, (baseCss?.w || off.cw) * displayScale);
   livePatternPaintRef.current = () => {
     if (canvasRef.current) renderToCanvasRef.current(canvasRef.current, previewScaleRef.current);
     const rect = patternFrameRectRef.current, live = liveHolesRef.current, off = getLayoutOffsets();
@@ -9111,7 +8784,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const f = patternFrame(h, off);
     rect.setAttribute('x', String(f.box.x-f.pad)); rect.setAttribute('y', String(f.box.y-f.pad));
     rect.setAttribute('width', String(f.box.w+f.pad*2)); rect.setAttribute('height', String(f.box.h+f.pad*2));
+    { const u = framePx(off), l = frameLine((f.box.w+f.pad*2)/u, (f.box.h+f.pad*2)/u, { rot: f.angle }); rect.setAttribute('stroke-dasharray', l.strokeDasharray!); rect.dataset.frameSnap = l['data-frame-snap']; }
     rect.setAttribute('transform', `translate(${f.x} ${f.y}) rotate(${f.angle})`);
+    snapFrame(rect);
     const g = patternFrameGroupRef.current;
     if (g) { if (f.clip) g.setAttribute('mask', 'url(#creative-pattern-selection-clip)'); else g.removeAttribute('mask'); }
   };
@@ -9157,7 +8832,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if(photoRegionRef.current)commitRegion(changePhotoTemplate(photoRegionRef.current,count,index));
     (setRegionAll(false),setSelectedRegionPhoto(null));setBaseSelected(false);
   };
-  const photoLayoutTimerRef=useRef<number>();
+  const photoLayoutTimerRef=useRef<number | undefined>(undefined);
   useEffect(()=>()=>window.clearTimeout(photoLayoutTimerRef.current),[]);
   const changePhotoLayoutOpen=(open:boolean)=>{
     // 幾何過渡期間保持完整的場景：每個動畫畫格都不清畫布、不做中間合成、不重新編碼照片
@@ -9198,7 +8873,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         onChange={v=>{const cur=photoRegionRef.current!,next=withCreativeSeamlessAmount(cur,v);
                           /* 12/10 使用者回報「第一次調無縫閃一下、調到 0 全部變原圖」：原生單一畫面開著時無縫也由原生畫，
                              不走網頁 GPU 那層（蓋在原生上、交接時閃），每格直接交給原生 */
-                          if((globalThis as any).__abaiLayerSolo?.(canvasRef.current)){commitRegion(next,true);return;}
+                          if(nativeLayerRef.current?.isSolo){commitRegion(next,true);return;}   // 12/22：以前問的是「正在畫的那張」，滑桿這時沒有在畫 → 永遠是否，還是走了網頁那層
                           /* 有整體效果（編輯的拼圖「全部照片」）：每一格重拼＋GPU 套一次效果，直接蓋在預覽上（效果全程即時，不切格子、不整張重畫兩次）。
                              手停下來才正式重畫一次，結果一模一樣 */
                           const gfx=simple&&cur.globalFx&&hasPhotoFx(cur.globalFx as PhotoFx)?cur.globalFx as PhotoFx:null;
@@ -9235,8 +8910,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
 
   return (
-    <div onPointerDownCapture={()=>deferHeavyWork(600)} onClickCapture={()=>deferHeavyWork(600)} className="safe-top flex flex-col h-[100dvh] w-full bg-[#0A0A0A] text-white font-sans overflow-hidden animate-in fade-in duration-300">
-      {importBusy && createPortal(
+    <div onPointerDownCapture={()=>deferHeavyWork(600)} onClickCapture={()=>deferHeavyWork(600)} className={`safe-top flex flex-col h-[100dvh] w-full bg-[#0A0A0A] text-white font-sans overflow-hidden ${parentOwnsImportCover ? '' : 'animate-in fade-in duration-300'}`}>
+      {importBusy && !parentOwnsImportCover && createPortal(
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black" data-creative-import-loading="1">
           <ImportSpinner belowStatusBar />
         </div>, document.body)}
@@ -9496,6 +9171,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[60vh] max-w-full mb-4">
               {finalIsVideo ? (
                 <video
+                  ref={closeOnLeave}
                   src={finalImage}
                   autoPlay loop muted={!isNative()} playsInline
                   /* 匯出結果只是「看成品」，不該有播放器那一套控制項
@@ -9518,7 +9194,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             </div>
           </div>
           <div data-export-actions className="bg-black flex flex-col gap-3 px-6 pb-6 pt-2">
-            <SaveButton urls={finalImage ? [finalImage] : []} review />
+            <SaveButton onSaved={savedProjectRef.current?.output === finalImage && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={finalImage ? [finalImage] : []} review />
             <div className="flex items-center justify-center gap-4">
             <button 
               onClick={(e) => { e.stopPropagation(); void revealBack(() => setSaveState('idle')); }}
@@ -9752,7 +9428,6 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           if (simple && e.target === e.currentTarget && selectedRegionPhotoRef.current !== null) { selectedRegionPhotoRef.current = null; (setRegionAll(false),setSelectedRegionPhoto(null)); regionPaintRef.current(); } }}
       >
         {/* 12/11 臨時偵錯按鈕（查完拿掉） */}
-        {imageState && <FxDebugButton/>}
         {imageState && (
           <div
             ref={stageRef}
@@ -9786,7 +9461,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                畫布外面那片黑底也能拖、也能兩指縮放。挖洞／筆刷本來就會
                檢查座標落在哪一塊，落在黑底上就自然什麼都不做。 */
             onPointerDown={handlePointerDown}
-            onPointerDownCapture={regionPointerDown}
+            onPointerDownCapture={(e) => { stopSettle(true); regionPointerDown(e); }}
             onPointerMoveCapture={regionPointerMove}
             onPointerUpCapture={regionPointerUp}
             onPointerCancelCapture={regionPointerUp}
@@ -9805,18 +9480,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?c.h:1);
               const k = Math.max(1, Math.min(6, v.k * Math.exp(Math.max(-.1655,Math.min(.1655,-delta*.002)))));
               const ax = e.clientX - c.x, ay = e.clientY - c.y;
-              applyView(k, ax - ((ax - v.tx) / v.k) * k, ay - ((ay - v.ty) / v.k) * k);
+              applyView(k, ax - ((ax - v.tx) / v.k) * k, ay - ((ay - v.ty) / v.k) * k, `滾${e.isTrusted ? '真' : '假'}`);
             }}
           >
             <div
               className="w-full h-full flex items-center justify-center p-4"
-              /* 只平移，不縮放。
-                 縮放交給畫布自己的 CSS 尺寸 —— transform: scale() 會讓瀏覽器
-                 先把畫布用「版面尺寸」光柵化成一張貼圖再拉大，畫布內部畫得再細
-                 也救不回來，那就是圖案與遮罩邊緣一直有鋸齒的根本原因。 */
+              /* 這一層只平移，縮放在裡面那層（見 placeFrame） */
               style={{
                 transform: `translate(${motionUiOn ? 0 : viewT.tx}px, ${displayY}px)`,
-                transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning || viewPinchRef.current || soloViewRef.current || performance.now() - pinchEndAtRef.current < 400) ? 'none' : 'transform 90ms linear',
+                transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning || viewPinchRef.current || oneImage || soloViewRef.current || creativeSoloRef.current || performance.now() - pinchEndAtRef.current < 400) ? 'none' : 'transform 90ms linear',
               }}
             >
               {/* 畫布外面包一層「位置基準」，影片才有東西可以對齊。
@@ -9824,7 +9496,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   放大之後畫布會超過 100%，外框卻被夾住，裡面的百分比就會
                   對到一個比畫布小的框 —— 影片於是愈放大偏得愈多。
                   所以這裡照抄畫布那一組尺寸規則。 */}
-              <div ref={motionFrameRef} style={{
+              <div ref={motionFrameRef} data-collage-edge={!motionUiOn && !motionTransitioning ? (simple ? 'frame' : 'masked') : undefined} style={{
                 position: 'relative', lineHeight: 0, flexShrink: 0,
                 transformOrigin: 'top left',
                 // 在一直改大小的整個畫面大的畫布上加模糊陰影，WebKit 每個縮放畫格都要再點陣化一層大圖。這只是介面裝飾，
@@ -9833,9 +9505,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 transition: (motionUiOn || previousMotionTabRef.current || motionTransitioning) ? 'none'
                   /* 12/13 實機逐格：捏合放手那一刻畫布換解析度，這個尺寸漸變從舊尺寸重播 → 預覽先縮小再長回來（「彈一下」、邊緣像被裁）。
                      手指捏合（含放手後 0.4 秒）一律不做尺寸漸變，只留給電腦滾輪 */
-                  : (viewPinchRef.current || viewT.k === 1 || sizeSnapRef.current || soloViewRef.current || performance.now() - pinchEndAtRef.current < 400) ? 'none' : 'width 90ms linear, height 90ms linear',   /* 12/10：原生畫整張時不做尺寸動畫（放手時原生照片跟著動畫先縮一下再變回來） */
+                  : (viewPinchRef.current || viewT.k === 1 || sizeSnapRef.current || oneImage || soloViewRef.current || creativeSoloRef.current || performance.now() - pinchEndAtRef.current < 400) ? 'none' : 'width 90ms linear, height 90ms linear',   /* 12/10：原生畫整張時不做尺寸動畫（放手時原生照片跟著動畫先縮一下再變回來） */
+                transform: oneImage && !motionUiOn ? frameMatrix(viewT.k) || undefined : undefined,
                 ...(baseCss
-                  ? { width: baseCss.w * displayScale, height: baseCss.h * displayScale }
+                  ? { width: baseCss.w * (oneImage && !motionUiOn ? 1 : displayScale), height: baseCss.h * (oneImage && !motionUiOn ? 1 : displayScale) }
                   : { maxWidth: '100%', maxHeight: '100%' }),
               }}>
               <canvas 
@@ -9860,6 +9533,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   cursor: brushMode === 'pen' ? 'crosshair' : brushMode === 'eraser' ? 'pointer' : 'default' 
                 }}
               />
+              </div>
+            </div>
+            {/* 12/22 第二十輪：下面這些是介面、不是圖片 → 自己一層，照螢幕上的實際大小和位置排版，不在會縮放、位移的那層裡（放大後線一樣細、一樣清楚） */}
+            {baseCss && <div ref={chromeRef} data-collage-chrome className="absolute pointer-events-none" style={{ zIndex: 0, lineHeight: 0,
+              ...chromeBox(baseCss.w * displayScale, baseCss.h * displayScale, motionUiOn ? 0 : viewT.tx, displayY) }}>
               {/* 選中框是純介面，不再烘進畫布。SVG 疊在所有畫布內容之上，
                   overflow:visible 讓線條即使跨到旁邊的黑色遮罩或畫布外側也完整顯示；
                   vector-effect 則確保預覽放大縮小後仍維持相同粗細。 */}
@@ -9894,26 +9572,33 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   })}
                 </div>;
               })()}
-              {simple && photoRegion?.multi && selectedRegionPhoto !== null && activeTab !== 'motion' && !composeState && (()=>{
+              {photoRegion && (selectedRegionPhoto !== null ? photoRegion.multi : !simple && regionAll) && activeTab !== 'motion' && !composeState && (()=>{
                 /* 簡易拼圖單張的選中框：跟其他選中框一樣疊在畫布上面（向量線、non-scaling-stroke），
                    不管放大多少倍四邊都一樣粗；取消選取時跟著 React 立刻整圈消失，不靠畫布重畫 */
-                const off=getLayoutOffsets(),cell=regionCell(selectedRegionPhoto);if(!off||!cell)return null;
+                const off=getLayoutOffsets(),sel=selectedRegionPhoto,cell=!off?null:sel===null?{x:off.ix,y:off.iy,w:off.iw,h:off.ih}:regionCell(sel);if(!off||!cell)return null;
                 const x0=Math.max(off.ix,cell.x),y0=Math.max(off.iy,cell.y),x1=Math.min(off.ix+off.iw,cell.x+cell.w),y1=Math.min(off.iy+off.ih,cell.y+cell.h);
                 if(x1<=x0||y1<=y0)return null;
                 /* 疊放版面：比它上層、有照片的格子要蓋住框（跟原本畫在畫布裡的規則一樣） */
-                const covers=photoRegion.photos.map((ph,i)=>i>selectedRegionPhoto&&ph.src?regionCell(i):null).filter(Boolean) as {x:number;y:number;w:number;h:number}[];
-                /* 線寬 1 個螢幕點、虛線 4／4，跟原本畫布裡的樣子一致；整條線內縮半個線寬，留在格子裡。
-                   crispEdges：每一邊都對齊到整數個裝置像素，四邊一樣粗 */
                 const css=off.cw/Math.max(1,(baseCss?.w||off.cw)*displayScale),inset=.5*css;
+                /* 線寬 1 個螢幕點、虛線 4／4，跟原本畫布裡的樣子一致；整條線內縮半個線寬，留在格子裡。
+                   只是緊貼在旁邊的格子不算蓋住：線對齊像素時最多會往外半個像素，被它切掉的那一邊就會比較細。
+                   真的疊在上面、又跟這一格同邊的，往外多蓋 2 點，那一邊的線才會整條藏起來 */
+                const covers=photoRegion.photos.flatMap((ph,i)=>{
+                  const c=sel!==null&&i>sel&&ph.src?regionCell(i):null;if(!c)return [];
+                  const cx1=c.x+c.w,cy1=c.y+c.h;
+                  if(Math.min(cx1,x1)-Math.max(c.x,x0)<=css||Math.min(cy1,y1)-Math.max(c.y,y0)<=css)return [];
+                  const l=c.x<=x0+css?c.x-2*css:c.x,t=c.y<=y0+css?c.y-2*css:c.y;
+                  return [{x:l,y:t,w:(cx1>=x1-css?cx1+2*css:cx1)-l,h:(cy1>=y1-css?cy1+2*css:cy1)-t}];
+                });
                 return <svg data-region-selection-frame aria-hidden="true" viewBox={`0 0 ${off.cw} ${off.ch}`} preserveAspectRatio="none"
-                  className="absolute inset-0 pointer-events-none" style={{width:'100%',height:'100%',zIndex:6}}>
-                  {covers.length>0&&<defs><mask id="simple-region-frame-cover" maskUnits="userSpaceOnUse" x="0" y="0" width={off.cw} height={off.ch}>
-                    <rect x={0} y={0} width={off.cw} height={off.ch} fill="white"/>
+                  className="absolute inset-0 pointer-events-none" style={{width:'100%',height:'100%',zIndex:6,overflow:'visible'}}>
+                  {covers.length>0&&<defs><mask id="simple-region-frame-cover" maskUnits="userSpaceOnUse" x={-4*css} y={-4*css} width={off.cw+8*css} height={off.ch+8*css}>
+                    <rect x={-4*css} y={-4*css} width={off.cw+8*css} height={off.ch+8*css} fill="white"/>
                     {covers.map((c,i)=><rect key={i} x={c.x} y={c.y} width={c.w} height={c.h} fill="black"/>)}
                   </mask></defs>}
                   <rect x={x0+inset} y={y0+inset} width={Math.max(0,x1-x0-2*inset)} height={Math.max(0,y1-y0-2*inset)}
                     mask={covers.length?'url(#simple-region-frame-cover)':undefined}
-                    fill="none" stroke="#fff" strokeWidth={1} strokeDasharray="4 4" vectorEffect="non-scaling-stroke" shapeRendering="crispEdges"/>
+                    fill="none" stroke="#fff" ref={el=>snapFrame(el)} {...frameLine((x1-x0)/css-1,(y1-y0)/css-1)}/>
                 </svg>;
               })()}
               <LiveChrome bus={occupancyBus.current} render={() => activeTab !== 'motion' && selectedPattern && !animRef.current && !composeState && (() => {
@@ -9927,9 +9612,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     <rect x={off.ix} y={off.iy} width={off.iw} height={off.ih} fill="black" />
                   </mask></defs>
                   <g ref={patternFrameGroupRef} mask={clip?'url(#creative-pattern-selection-clip)':undefined}>
-                    <rect ref={patternFrameRectRef} x={box.x-pad} y={box.y-pad} width={box.w+pad*2} height={box.h+pad*2}
+                    <rect x={box.x-pad} y={box.y-pad} width={box.w+pad*2} height={box.h+pad*2}
                       transform={`translate(${x} ${y}) rotate(${angle})`} fill="none" stroke="white"
-                      strokeWidth="0.9" strokeDasharray="4.8 4.8" vectorEffect="non-scaling-stroke" />
+                      ref={el=>{patternFrameRectRef.current=el;snapFrame(el);}} {...frameLine((box.w+pad*2)/framePx(off),(box.h+pad*2)/framePx(off),{rot:angle})} />
                   </g>
                 </svg>;
               })()} />
@@ -9940,7 +9625,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   ? objects.find(z => z.id === selectedObj) : null;
                 const o = o0 ? liveObjectOf(o0) : o0;
                 const shaped = !!(o && shapeSel === o.id && isImgShaped(o.imgShape));
-                if (!baseSelected && !maskSelected && (!o || shaped)) return null;
+                const pola = !motionLockRef.current && polaPhoto ? objects.find(z => z.id === polaPhoto) : null;
+                if (!baseSelected && !maskSelected && !o && !pola) return null;
                 const logicalPerCssPx = off.cw / Math.max(1, (baseCss?.w || off.cw) * displayScale);
                 const ink = o && !shaped
                   ? objectSelectionInk(o, 1, selectionFrameGap(o) * logicalPerCssPx)
@@ -9958,30 +9644,42 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                       transformOrigin: 'top center',
                       transform: 'none' }}
                   >
+                    {/* 造型照片的外框、拍立得裡照片的框：以前畫進畫布，放大預覽就跟著變糊、變粗 */}
+                    {o && shaped && (() => {
+                      const i = imgShapeInkOf(o, o.w, o.h), g = 2 * logicalPerCssPx, x = i.x - g, y = i.y - g, w = i.w + g * 2, h = i.h + g * 2;
+                      const t = frameShapeXform(o.imgShape!, 1000, 1000);
+                      return <path data-shape-photo-frame d={shapePathD(o.imgShape as any, t.S, t.S)} fill="none" stroke="white" strokeWidth={crispStroke(stroke)} vectorEffect="non-scaling-stroke"
+                        transform={`translate(${o.x} ${o.y}) rotate(${o.rot || 0} ${o.w / 2} ${o.h / 2}) translate(${x} ${y}) scale(${w / 1000} ${h / 1000}) translate(${t.tx} ${t.ty})`}
+                        style={{ filter: 'drop-shadow(0 0 1.5px rgba(0,0,0,.32))' }} />;
+                    })()}
+                    {pola && (() => {
+                      const p = polaroidPhotoRect(pola.w, pola.h, (pola as any).frameOpts || {}); if (!p) return null;
+                      return <rect data-polaroid-photo-frame x={pola.x + p.win.x} y={pola.y + p.win.y} width={p.win.w} height={p.win.h} fill="none" stroke="white"
+                        ref={el=>snapFrame(el)} {...frameLine(p.win.w / logicalPerCssPx, p.win.h / logicalPerCssPx, { rot: pola.rot })}
+                        transform={`rotate(${pola.rot || 0} ${pola.x + pola.w / 2} ${pola.y + pola.h / 2})`} />;
+                    })()}
                     {maskSelected && maskImageState && (
                       <>
                         <defs><clipPath id="creative-mask-photo-selection-clip">
-                          <path fillRule="evenodd" clipRule="evenodd" d={`M${off.mx},${off.my}h${off.mw}v${off.mh}h${-off.mw}z M${off.ix},${off.iy}h${off.iw}v${off.ih}h${-off.iw}z`} />
+                          <path fillRule="evenodd" clipRule="evenodd" d={`M${off.mx-logicalPerCssPx},${off.my-logicalPerCssPx}h${off.mw+2*logicalPerCssPx}v${off.mh+2*logicalPerCssPx}h${-off.mw-2*logicalPerCssPx}z M${off.ix},${off.iy}h${off.iw}v${off.ih}h${-off.iw}z`} />
                         </clipPath></defs>
-                        <rect data-mask-photo-selection x={off.mx} y={off.my} width={off.mw} height={off.mh}
+                        <rect data-mask-photo-selection x={off.mx+.5*logicalPerCssPx} y={off.my+.5*logicalPerCssPx} width={Math.max(0,off.mw-logicalPerCssPx)} height={Math.max(0,off.mh-logicalPerCssPx)}
                           clipPath="url(#creative-mask-photo-selection-clip)" fill="none" stroke="white"
-                          strokeWidth={0.9} strokeDasharray="4.8 4.8" vectorEffect="non-scaling-stroke" />
+                          ref={el=>snapFrame(el)} {...frameLine(off.mw/logicalPerCssPx-1,off.mh/logicalPerCssPx-1)} />
                       </>
                     )}
                     {baseSelected && (
                       <rect data-base-selection-rect
                         x={off.ix} y={off.iy} width={off.iw} height={off.ih}
-                        fill="none" stroke="#fff" strokeWidth={0.9}
-                        strokeDasharray="4.8 4.8" vectorEffect="non-scaling-stroke"
+                        fill="none" stroke="#fff" ref={el=>snapFrame(el)} {...frameLine(off.iw/logicalPerCssPx,off.ih/logicalPerCssPx)}
                       />
                     )}
                     {o && ink && (
                       <rect
                         x={o.x + ink.x} y={o.y + ink.y} width={ink.w} height={ink.h}
-                        fill="none" stroke="#fff" strokeWidth={o.kind === 'frame-polaroid' ? 0.9 : stroke}
+                        fill="none" stroke="#fff"
+                        ref={el=>snapFrame(el)} {...frameLine(ink.w/logicalPerCssPx,ink.h/logicalPerCssPx,{rot:o.rot,width:o.kind==='frame-polaroid'?1:stroke,dashed:o.kind==='frame-polaroid'})}
                         /* 拍立得：選取框是虛線（跟圖案的選取框同款） */
-                        strokeDasharray={o.kind === 'frame-polaroid' ? '4.8 4.8' : undefined}
-                        vectorEffect="non-scaling-stroke"
                         transform={`rotate(${o.rot || 0} ${o.x + o.w / 2} ${o.y + o.h / 2})`}
                         style={{ filter: 'drop-shadow(0 0 1.5px rgba(0,0,0,.32))' }}
                       />
@@ -9989,8 +9687,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   </svg>
                 );
               })()} />
-              </div>
-            </div>
+            </div>}
           </div>
         )}
 
@@ -10249,14 +9946,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
         {/* 簡易拼圖沒有圖案：不放「隨機圖案」 */}
         {imageState && !simple && (
           <div
+            ref={el => { shuffleRef.current = el; if (el && !el.style.transform) el.style.transform = `translateY(${activeTabRef.current === 'motion' ? -76 : 0}px)`; }}
             className="absolute right-2 z-[60]"
             /* 動畫頁時往上讓開播放列，並跟著圖片一起平滑移動。
                鍵盤叫出來時整顆淡掉（打字時不需要它，而且會擋到）。 */
             style={{
-              bottom: motionUiOn ? 76 : 0,
+              bottom: 0,
               opacity: kbInset ? 0 : 1,
               pointerEvents: kbInset ? 'none' : undefined,
-              transition: `bottom 420ms ${MOTION_EASE}, opacity 220ms ease-out`,
+              transition: 'opacity 220ms ease-out',
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >
@@ -10577,7 +10275,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         const fit=creativePreviewFit(b.width,b.height,cs.w,cs.h),scale=fitScale(cs.w*fit,cs.w,1);
                         viewTRef.current={k:1,tx:0,ty:0};
                         if(frame.parentElement){frame.parentElement.style.transition='none';frame.parentElement.style.transform='translate(0px,0px)';}
-                        frame.style.transition='none';frame.style.width=`${cs.w*fit}px`;frame.style.height=`${cs.h*fit}px`;
+                        frame.style.transition='none';frame.style.transform='';frame.style.width=`${cs.w*fit}px`;frame.style.height=`${cs.h*fit}px`;sizeChrome(cs.w*fit,cs.h*fit,0,0);
                         baseCssWRef.current=cs.w*fit;previewScaleRef.current=scale;lastPatternPaintRef.current=null;
                         renderToCanvasRef.current(canvas,scale);
                         /* 底圖的虛線選中框：拖佔比時就跟著變（這段刻意不經過 React，框也直接改） */
@@ -10951,8 +10649,24 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                   : allEditing ? {...allPhoto,fx:simpleAllFxRef.current,id:'region-photo-all',type:'image',img:decodedRegionPhotos.current.get(allPhoto!.src)}
                   : baseVideoEditing ? baseVideoSel(imageState, bvEdit, baseVidPoster)
                   : objects.find(o => o.id === selectedObj) || null;
-                const patch = (d0: any) => {
-                  const d = sel?.type === 'shape' ? texFollow(sel, d0) : d0;
+                const patch = (d0: any, input?: AdjustmentInput) => {
+                  let d = sel?.type === 'shape' ? texFollow(sel, d0) : d0;
+                  // 特效卡片照原本點的那一張排隊套用；滑桿可能在面板重畫前就送到，
+                  // 所以只把「這次改的那一項」疊到目前那張原本的設定上
+                  const tuning = simple && (regionEditing || allEditing) ? input : undefined;
+                  const liveEditIdx = tuning?.deferred ? editRegionIndex :
+                    selectedRegionPhotoRef.current ?? (baseSelected ? 0 : null);
+                  const liveRegionPhoto = liveEditIdx !== null ? photoRegionRef.current?.photos[liveEditIdx] : null;
+                  const liveRegionEditing = !!liveRegionPhoto?.src;
+                  const liveAllEditing = tuning ? liveEditIdx === null : !liveRegionEditing && allEditing;
+                  if (tuning) {
+                    if (!liveAllEditing && !liveRegionEditing) return;
+                    if (tuning.deferred && regionEditing && liveRegionPhoto?.src !== regionPhoto?.src) return;
+                    if (tuning.deferred === false && liveEditIdx !== editRegionIndex) {
+                      const base = liveAllEditing ? photoRegionRef.current?.globalFx : liveRegionPhoto?.fx;
+                      d = { ...d, fx: { ...base, ...tuning.delta } };
+                    }
+                  }
                   if (baseVideoEditing) {
                     const keep: any = {};
                     if ('fx' in d) keep.fx = d.fx;
@@ -10961,7 +10675,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     if (Object.keys(keep).length) setBaseVidEdit(e => ({ ...(e.img === v ? e : {}), ...keep, img: v }));
                     return;
                   }
-                  if (allEditing && photoRegionRef.current) {
+                  if (liveAllEditing && photoRegionRef.current) {
                     /* 全部照片：改的是整張拼圖上面那一層（見 renderToCanvas 的 globalFx），不動每一張自己的調整。
                        每一格只要把已經拼好的整張圖套一次（GPU）；色彩表先交給背景執行緒烤，主執行緒不卡 */
                     if (!('fx' in d)) return;
@@ -10989,13 +10703,17 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     photoRegionRef.current = { ...photoRegionRef.current, globalFx: next };
                     /* 把整張拼圖當成「一張照片」來調：拼好的那張不動，每一格只在 GPU 上套一次效果，直接蓋在預覽上
                        （跟編輯單張照片同一種成本）。手停下來才正式重畫一次（切回每一格），畫面就跟存檔完全一樣 */
-                    if (!recolourNative(photoRegionRef.current!) && !showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
+                    // Native colour updates already present the final result, as in
+                    // single-photo tuning. Keep settlement for any prior web overlay.
+                    if (recolourNative(photoRegionRef.current!)) {
+                      if (!globalOverlay.current && !globalSettle.current) return;
+                    } else if (!showGlobalOverlay(next)) commitRegion(photoRegionRef.current!, true);
                     if (globalSettle.current) clearTimeout(globalSettle.current);
                     globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
-                  } else if (regionEditing && photoRegionRef.current) {
+                  } else if (liveRegionEditing && photoRegionRef.current) {
                     clearPhotoDimmer();
                     const beforeEdit = photoRegionRef.current;
-                    const nextRegion = {...beforeEdit,photos:beforeEdit.photos.map((p,i)=>i===editRegionIndex ? {...p,...d} : p)};
+                    const nextRegion = {...beforeEdit,photos:beforeEdit.photos.map((p,i)=>i===liveEditIdx ? {...p,...d} : p)};
                     /* 原生照片層開著、只改顏色：網頁不重畫，只換原生色表（見 recolourNative） */
                     if ('fx' in d && Object.keys(d).length === 1 && recolourNative(nextRegion)) return;
                     /* 編輯裡的拼圖、「全部照片」已經套了整體那一層：調單張時正式路線每一格要
@@ -11006,9 +10724,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     if (gfx) {
                       photoRegionRef.current = nextRegion;
                       if (['brightness', 'exposure', 'contrast'].includes(tuneTool) &&
-                        supportsResidentGlobalTune(nextRegion, gfx, editRegionIndex) &&
-                        supportsSceneColour(nextRegion.photos[editRegionIndex]?.fx as PhotoFx)) {
-                        queueGlobalTuneFrame({ before: beforeEdit, next: nextRegion, index: editRegionIndex, gfx });
+                        supportsResidentGlobalTune(nextRegion, gfx, liveEditIdx) &&
+                        supportsSceneColour(nextRegion.photos[liveEditIdx]?.fx as PhotoFx)) {
+                        queueGlobalTuneFrame({ before: beforeEdit, next: nextRegion, index: liveEditIdx, gfx });
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => {
                           globalSettle.current = 0; globalTuneEpoch.current++; globalTunePending.current = null;
@@ -11016,7 +10734,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         }, globalSettleMs());
                         return;
                       }
-                      if (showGlobalOverlay(gfx, true, editRegionIndex, beforeEdit)) {
+                      if (showGlobalOverlay(gfx, true, liveEditIdx, beforeEdit)) {
                         if (globalSettle.current) clearTimeout(globalSettle.current);
                         globalSettle.current = window.setTimeout(() => { globalSettle.current = 0; hideGlobalOverlay(); globalLast.current = null; commitRegion(photoRegionRef.current!, true); }, globalSettleMs());
                         return;
@@ -11478,7 +11196,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                       isolateFxUpdates={regionEditing||allEditing||liveObjFx}
                       onAdjustmentStart={regionEditing ? ()=>{regionSliderHeld.current=true;regionBlend.current?.setHeld(true);} : allEditing ? ()=>{allSliderHeld.current=true;allBlend.current?.setHeld(true);} : liveObjFx ? ()=>{maskSliderLive.current={id:sel.id,patch:{}};} : undefined}
                       onAdjustmentCommit={regionEditing || allEditing ? finishRegionEdit : liveObjFx ? commitObjFxLive : undefined}
-                      set={(d: any) => {
+                      set={(d: any, input) => {
                         /* 圖片物件拖效果滑桿：跟遮罩滑桿同一招 —— 只改 objectsRef、直接重畫畫布，
                            放開才寫回 state（整個創意拼圖不必每一格重新 render）。
                            拖到 0（變回沒有效果）或從 0 拖出來也一樣走這條：不然那一格要整個
@@ -11497,7 +11215,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                           if('imgStrokeWidth' in d||'imgStrokeGap' in d)occupancyBus.current.forEach(f=>f());
                           return;
                         }
-                        patch(d);
+                        patch(d, input);
                       }} lutList={lutList}
                       loadingLut={loadingLut} setLoadingLut={setLoadingLut}
                       lutRevision={lutRevision} setLutRevision={setLutRevision}
@@ -11863,163 +11581,3 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     </div>
   );
 }
-
-/* ── 滑桿為什麼會頓、這裡怎麼解 ────────────────────────────────────────
-   iOS 的觸控事件是 120Hz 在送的（ProMotion），而我們每收到一次 input
-   就要重畫一整張全解析度的拼圖。畫一張要十幾到幾十毫秒的話，
-   一秒 120 次的請求等於「還沒畫完就又被要求重畫」——
-   畫面看起來卡、CPU／GPU 全程滿載，手機就開始發燙。
-
-   解法是把輸入「收斂到每一幀最多一次」（rAF coalescing，瀏覽器自己的
-   pointerrawupdate／getCoalescedEvents 也是同一個思路）：
-   手指滑動時把最新的值記下來，一格畫面只送出一次。
-   中間被跳過的那些值本來就畫不出來（螢幕一格只能顯示一張），
-   所以**畫質、效果、成品完全不受影響**，只是不再做白工。
-   放開手指時一定會補送最後一個值，所以最終停在哪就是哪。 */
-const useRafOnChange = (onChange: (v: number) => void) => {
-  const pending = React.useRef<number | null>(null);
-  const raf = React.useRef(0);
-  const cb = React.useRef(onChange);
-  cb.current = onChange;
-  React.useEffect(() => () => {
-    if (raf.current) cancelAnimationFrame(raf.current);
-    raf.current = 0;
-    pending.current = null;
-  }, []);
-  const push = React.useCallback((v: number) => {
-    deferHeavyWork();
-    pending.current = v;
-    if (raf.current) return;
-    raf.current = requestAnimationFrame(() => {
-      raf.current = 0;
-      const q = pending.current;
-      pending.current = null;
-      if (q !== null) cb.current(q);
-    });
-  }, []);
-  const flush = React.useCallback(() => {
-    if (raf.current) { cancelAnimationFrame(raf.current); raf.current = 0; }
-    const q = pending.current;
-    pending.current = null;
-    if (q !== null) cb.current(q);
-  }, []);
-  return { push, flush };
-};
-
-/**
- * 滑桿的回饋由這個小元件自己處理。大的編輯器只在手勢結束時提交 state，它的繪製排程每格讀最新的值
- */
-/** 掛上之後（以及 k 變了之後）趁瀏覽器空檔跑一次 run；卸載就取消。visible：掛著的期間設成 true */
-/** 貼圖調整面板開著時：閒置時先畫一次「這個貼圖底下的畫面」並快取，面板關掉就放掉 */
-const TunePrewarm=({id,target,pass,paint}:{id:string;target:{current:string|null};pass:{current:boolean};paint:{current:(()=>void)|null|undefined}})=>{
-  useEffect(()=>{
-    const ric=(window as any).requestIdleCallback as ((f:()=>void,o?:any)=>number)|undefined;
-    const go=()=>{target.current=id;pass.current=true;try{paint.current?.();}finally{pass.current=false;}};
-    const h=ric?ric(go,{timeout:800}):window.setTimeout(go,250);
-    return ()=>{if(ric)(window as any).cancelIdleCallback?.(h);else window.clearTimeout(h);if(target.current===id)target.current=null;};
-  },[id,target,pass,paint]);
-  return null;
-};
-const IdleOnce=({k,run,visible}:{k:string;run:()=>void;visible?:{current:boolean}})=>{
-  const runRef=useRef(run);runRef.current=run;
-  useEffect(()=>{if(!visible)return;visible.current=true;return ()=>{visible.current=false;};},[visible]);
-  useEffect(()=>{
-    const ric=(window as any).requestIdleCallback as ((f:()=>void,o?:any)=>number)|undefined;
-    const id=ric?ric(()=>runRef.current(),{timeout:1500}):window.setTimeout(()=>runRef.current(),300);
-    return ()=>{if(ric)(window as any).cancelIdleCallback?.(id);else window.clearTimeout(id);};
-  },[k]);
-  return null;
-};
-const RegionLiveRange=({value,onChange,onCommit,onStart,min=0,max=100,step=1,label='融合程度'}:{value:number;onChange:(v:number)=>void;onCommit:()=>void;onStart?:()=>void;min?:number;max?:number;step?:number;label?:string})=>{
-  const [shown,setShown]=React.useState(value);
-  const release=React.useRef<(()=>void)|null>(null);
-  const finish=()=>{release.current?.();release.current=null;onCommit();};
-  React.useEffect(()=>()=>release.current?.(),[]);
-  React.useEffect(()=>setShown(value),[value]);
-  return <div className="slider-wrap w-full" style={{height:16}}>
-    {/* 白點連續跟手（step="any"）：無縫、佔比都吃小數，不必一格一格跳 */}
-    <input aria-label={label} type="range" min={min} max={max} step={step===1?"any":step} value={shown} className="premium-slider w-full"
-      onChange={e=>{const v=Number(e.target.value);setShown(v);deferHeavyWork();onChange(v);}}
-      onPointerDown={e=>{e.stopPropagation();release.current?.();release.current=holdPhotoInteraction();onStart?.();}}
-      onPointerUp={finish} onPointerCancel={finish} onTouchEnd={finish} onKeyUp={finish}/></div>;
-};
-
-/** 只有一根軌道的滑桿，同樣把輸入收斂到每一幀一次 */
-const RafRange = ({ min, max, step, value, onChange }: any) => {
-  const { push, flush } = useRafOnChange(onChange);
-  const release=React.useRef<(()=>void)|null>(null);
-  const finish=()=>{flush();release.current?.();release.current=null;};
-  React.useEffect(()=>()=>{release.current?.();},[]);
-  return (
-    <div className="slider-wrap w-full" style={{height:16}}>
-    <input
-      type="range" min={min} max={max} step={step} value={value}
-      onChange={e => push(Number(e.target.value))}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      onTouchEnd={finish}
-      onKeyUp={flush}
-      onPointerDown={e => {e.stopPropagation();release.current?.();release.current=holdPhotoInteraction();}}
-      className="premium-slider w-full"
-    />
-    </div>
-  );
-};
-
-/* wide＝圓點用「寬的那一種」（跟特效細項的並排滑桿同一顆）。
-   只有指定要換的那幾頁會傳，其他地方維持原樣。 */
-const CompactSlider = ({ label, value, min, max, onChange, step = "any", decimals = 0, fixedDecimals = false, onCommit, wide = false, format }: any) => {
-  const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
-  const requestedMax = Number.isFinite(Number(max)) ? Number(max) : 100;
-  const safeMax = Math.max(safeMin, requestedMax);
-  const numericValue = Number(value);
-  const safeValue = Math.max(safeMin, Math.min(safeMax, Number.isFinite(numericValue) ? numericValue : safeMin));
-  // 白點跟著手指連續走，交給編輯器的值一幀一次、照原本的刻度取整（utils/smoothSlider）
-  const { shown, input, end } = useSmoothSlider(safeValue, safeMin, safeMax, step, v => { deferHeavyWork(); onChange(v); }, onCommit);
-  const label2 = snapToStep(shown, safeMin, safeMax, step);
-  return (
-  <div className="flex flex-col">
-    <div className="flex justify-between text-[10px] font-bold text-[#888] mb-2 uppercase tracking-widest">
-      <span>{label}</span>
-      {/* 小數位要能顯示出來，不然 1.25 跟 1.5 在畫面上都是 1，看起來就像滑桿沒作用 */}
-      <span className="text-white font-sans tabular-nums">
-        {format ? format(label2) : decimals > 0 ? (fixedDecimals ? label2.toFixed(decimals) : label2.toFixed(decimals).replace(/\.?0+$/, '') || '0') : Math.round(label2)}
-      </span>
-    </div>
-    {/* onCommit：手指／滑鼠放開時才觸發（動畫頁拿它來自動重播） */}
-    <div className="slider-wrap" style={{ height: 16 }}>
-      <input type="range" min={safeMin} max={safeMax} step="any" value={shown}
-        onChange={e => input(Number(e.target.value))}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onTouchEnd={end}
-        onKeyUp={end}
-        className={wide ? 'slim-slider w-full' : 'premium-slider w-full'} onPointerDown={e => e.stopPropagation()} />
-    </div>
-  </div>
-  );
-};
-
-const LayoutIcon = ({ type, active }: any) => {
-  const pos = type.split('-')[1];
-  // 滿版：整個方塊都是照片，不存在遮罩分區。
-  if (type === FULL) {
-    return (
-      <div className={`w-5 h-5 rounded-[2px] border transition-all shrink-0 ${active ? 'border-white scale-110 shadow-lg' : 'border-[#444]'}`} />
-    );
-  }
-  // 四周包圍：畫成一個「框」，中間留白就是那張原圖
-  if (pos === 'around') {
-    return (
-      <div className={`w-5 h-5 rounded-[2px] border ${active ? 'border-white scale-110 shadow-lg' : 'border-[#333]'} relative overflow-hidden transition-all shrink-0`}>
-        <div className={`absolute inset-0 transition-colors ${active ? 'bg-white' : 'bg-[#333]'}`} />
-        <div className="absolute inset-[4px] bg-[#111] rounded-[1px]" />
-      </div>
-    );
-  }
-  return (
-    <div className={`w-5 h-5 rounded-[2px] border ${active ? 'border-white scale-110 shadow-lg' : 'border-[#333]'} relative overflow-hidden transition-all shrink-0`}>
-      <div className={`absolute transition-colors ${active ? 'bg-white' : 'bg-[#333]'} ${pos === 'top' ? 'top-0 left-0 right-0 h-1/2' : pos === 'bottom' ? 'bottom-0 left-0 right-0 h-1/2' : pos === 'left' ? 'top-0 left-0 bottom-0 w-1/2' : 'top-0 right-0 bottom-0 w-1/2'}`} />
-    </div>
-  );
-};

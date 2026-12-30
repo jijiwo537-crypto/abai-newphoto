@@ -5,10 +5,12 @@ const grid = readFileSync(new URL('../components/GridLayoutTool.tsx', import.met
 const creative = readFileSync(new URL('../components/CollageTool.tsx', import.meta.url), 'utf8');
 
 test('shape glow uses the same display→strength mapping in both editors', () => {
-  // 光暈改成共用的 shapeGlowFromUi（邊框類上限較低），兩個編輯器必須走同一支
-  assert.match(grid, /shapeGlow: shapeGlowFromUi\(v, outlineShape \|\| isLine\)/);
-  assert.match(creative, /glow: shapeGlowFromUi\(v, outlineShape \|\| isLine\), glowColor/);
-  assert.match(creative, /: \{ glow: shapeGlowFromUi\(v, outlineShape \|\| isLine\) \}/);
+  for (const code of [grid, creative]) {
+    assert.match(code, /const glowFlag = outlineShape \|\| isLine/);
+    assert.match(code, /isLine \? LINE_GLOW_CAP : isGrid(?:Shape)? \? GRID_GLOW_CAP : isScoreKind\([^)]+\) \? 0\.1 : isFancyKind\([^)]+\) \? 0\.1 : 1/);
+  }
+  assert.match(grid, /shapeGlow: shapeGlowFromUi\(v \* cap, glowFlag\)/);
+  assert.match(creative, /const g = shapeGlowFromUi\(v \* glowCap, glowFlag\);[\s\S]*?\? \{ glow: g, glowColor:[^}]+\}\s*: \{ glow: g \}/);
 });
 
 test('empty cell chrome updates in the same geometry frame, not a following frame', () => {
@@ -63,7 +65,7 @@ test('sorting hides selection ink before the deferred selection reset', () => {
 
 test('transition UI lifetime follows the actual pose, including equal-size mode changes', () => {
   assert.doesNotMatch(grid, /pagesVisualTimerRef/);
-  const settled = grid.slice(grid.indexOf('if (Math.abs(kRef.current - pagesScale)'), grid.indexOf('kAnimRef.current = {', grid.indexOf('if (Math.abs(kRef.current - pagesScale)')));
+  const settled = grid.slice(grid.indexOf('if (!pageMorphRef.current && Math.abs(kRef.current - pagesScale)'), grid.indexOf('kAnimRef.current = {', grid.indexOf('if (!pageMorphRef.current && Math.abs(kRef.current - pagesScale)')));
   assert.match(settled, /kAnimRef.current = null/);
   assert.match(settled, /setPagesVisual\(pagesMode\)/);
   const pinch = grid.slice(grid.indexOf('canvasZoomRef.current = { startDist:'), grid.indexOf('canvasZoomRef.current = { startDist:') + 650);

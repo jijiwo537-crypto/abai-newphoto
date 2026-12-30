@@ -1,3 +1,4 @@
+import { beginMediaPicker } from './pickerVisibility';
 /* App 自己的相簿畫面（對應 ios/App/App/PhotoLibraryPlugin.swift、components/NativeGallery.tsx）。
  *
  * openGallery 會在畫面最上層開一個相簿，選好就回傳一般的 File（同時記下原生路徑與相簿 id，
@@ -83,9 +84,14 @@ const decodeThumb = (id: string, url: string) => {
   im.src = url;
   void im.decode().then(() => {
     decodedThumbs.set(id, im);
-    while (decodedThumbs.size > 240) { const k = decodedThumbs.keys().next().value; if (k === undefined) break; decodedThumbs.delete(k); }
+    /* 12/25：每種相簿的第一屏不能丟。以前單純丟最舊的 —— 最舊的正好是第一屏，相簿往下滑過一次，
+       之後每次點工具都等不到「第一屏備妥」，空等滿 0.6 秒才滑出來（使用者：點工具很慢才開啟相簿） */
+    if (decodedThumbs.size > 240) { const keep = new Set<string>(); firstPages.forEach(p => p.items.slice(0, FIRST_SCREEN).forEach(a => keep.add(a.id)));
+      for (const k of [...decodedThumbs.keys()]) { if (decodedThumbs.size <= 240) break; if (!keep.has(k)) decodedThumbs.delete(k); } }
   }).catch(() => { /* 解不出來就照原本淡入 */ });
 };
+/** 相簿一打開看得到的張數 */
+export const FIRST_SCREEN = 18;
 export const isThumbDecoded = (id: string) => decodedThumbs.has(id);
 
 /* 「最近項目」第一頁的清單（依篩選分開記）：預熱或上一次打開時拿到的，下次打開先用它畫，不用等 */
@@ -143,7 +149,7 @@ async function flush() {
 
 /** 相簿一打開就先把第一頁的縮圖要好（不等格子出現在畫面上） */
 export function prefetchThumbs(ids: string[]) {
-  for (const id of ids) if (!thumbUrl.has(id) && !waiting.has(id)) { waiting.set(id, []); queued.push(id); }
+  for (const id of ids) { const url = thumbUrl.get(id); if (url) decodeThumb(id, url); else if (!waiting.has(id)) { waiting.set(id, []); queued.push(id); } }   // 網址有、解碼好的被丟掉了：重新解碼（以前跳過，永遠備不妥）
   if (queued.length && !timer) timer = setTimeout(flush, 0);
 }
 
@@ -183,7 +189,7 @@ export function openGallery(o: { limit: number; filter: GalleryFilter; noAlpha?:
   /** 點下去就直接進工具（不顯示匯入中）：見 NativeGallery 的 onInstant */ onInstant?: (thumb: string | null) => void; onInstantFail?: () => void;
   /** 編輯的導入相簿：上面多一排「編輯／拼圖／批量編輯」（見 NativeGallery 的 modes），選好時 onMode 回報是哪一種 */
   /** 多選時下方那一條左邊的字 */ trayHint?: string;
-  modes?: boolean; initialMode?: 'edit' | 'collage' | 'batch'; onMode?: (mode: 'edit' | 'collage' | 'batch') => void }): Promise<File[] | null> {
+  onExternalImportCover?: (visible: boolean) => void; modes?: boolean; initialMode?: 'edit' | 'collage' | 'batch'; onMode?: (mode: 'edit' | 'collage' | 'batch') => void }): Promise<File[] | null> {
   if (opening) return opening;              // 連點兩下不會疊兩個相簿
   opening = (async () => {
     const p = await photoLibrary();
@@ -196,17 +202,35 @@ export function openGallery(o: { limit: number; filter: GalleryFilter; noAlpha?:
       host.setAttribute('data-abai-gallery', '');
       document.body.appendChild(host);
       const root = createRoot(host);
+      const releaseVisual = beginMediaPicker();
+      let closed = false;
       const close = (files: File[] | null) => {
-        resolve(files);
-        /* 等收起來的動畫跑完再拆掉 */
-        setTimeout(() => { root.unmount(); host.remove(); }, 40);
+        if (closed) return;
+        closed = true;
+        const unmount = () => {
+          root.unmount();
+          host.remove();
+          releaseVisual();
+        };
+        if (!files?.length) {
+          // Cancellation/handoff has already finished its exit transition.
+          // Keep the dock suppressed until the host itself is gone.
+          queueMicrotask(() => { unmount(); resolve(files); });
+        } else {
+          resolve(files);
+          // Successful import overlays stay in place until the next tool
+          // has claimed the handoff; a separate visual lease prevents flashes.
+          setTimeout(unmount, 40);
+        }
       };
-      root.render(createElement(NativeGallery, { api: p, limit: o.limit, filter: o.filter, noAlpha: !!o.noAlpha, hero: o.hero, quiet: !!o.quiet, rawLimit: o.rawLimit || 0, onInstant: o.onInstant, onInstantFail: o.onInstantFail, modes: !!o.modes, initialMode: o.initialMode, trayHint: o.trayHint, onMode: o.onMode, onClose: close }));
+      root.render(createElement(NativeGallery, { api: p, limit: o.limit, filter: o.filter, noAlpha: !!o.noAlpha, hero: o.hero, quiet: !!o.quiet, rawLimit: o.rawLimit || 0, onInstant: o.onInstant, onInstantFail: o.onInstantFail, modes: !!o.modes, initialMode: o.initialMode, trayHint: o.trayHint, onMode: o.onMode, onExternalImportCover: o.onExternalImportCover, onClose: close }));
     });
   })().finally(() => { opening = null; });
   return opening;
 }
 
+/** 測試用：相簿內容變了之後，在背景重新備好第一屏的次數 */
+export let galleryRewarms = 0;
 /** App 打開後在背景預熱相簿：哪些是去背圖、第一頁的清單、前幾十張縮圖（已解碼）。
  *  之後打開相簿一出來就是完整的，不會先灰一片。沒有相簿權限時什麼都不做（不會跳詢問）。 */
 export function warmGalleryAlpha() {
@@ -217,13 +241,24 @@ export function warmGalleryAlpha() {
       const { status } = await p.access();
       if (status !== 'authorized' && status !== 'limited') return;
       void p.warmAlpha?.({ limit: 800 }).catch(() => {});
-      for (const filter of ['images', 'any'] as GalleryFilter[]) {
-        try {
-          const r = await p.assets({ album: 'recents', filter, offset: 0, limit: 150 });
-          rememberFirstPage(filter, r);
-          prefetchThumbs(r.items.slice(0, 48).map(a => a.id));
-        } catch { /* 拿不到就等打開時再拿 */ }
-      }
+      const warm = async (thumbs: number) => {
+        for (const filter of ['images', 'any'] as GalleryFilter[]) {
+          try {
+            const r = await p.assets({ album: 'recents', filter, offset: 0, limit: 150 });
+            rememberFirstPage(filter, r);
+            prefetchThumbs(r.items.slice(0, thumbs).map(a => a.id));
+          } catch { /* 拿不到就等打開時再拿 */ }
+        }
+      };
+      await warm(48);
+      /* 相簿內容變了（剛存完作品、拍了新照片）：趁還沒打開相簿，先把新的第一屏備好。
+         相簿開著時它自己會更新；連續好幾次變動（存一整批、iCloud 同步）只在停下來 1.5 秒後做一次 */
+      let again: ReturnType<typeof setTimeout> | null = null;
+      const later = () => {
+        if (again) clearTimeout(again);
+        again = setTimeout(() => { again = null; if (document.hidden || opening) return; void warm(FIRST_SCREEN).then(() => { galleryRewarms++; }); }, 1500);
+      };
+      await p.addListener('libraryChanged', later);
     })().catch(() => {});
   }, 2500);
 }

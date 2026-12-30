@@ -3,7 +3,7 @@ import { dropImgOnUnmount } from '../utils/imgRelease';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
 import { BusyLayer, HeldBusy, afterBusyPainted } from './BusyLayer';
 import { safeSize } from '../utils/exportLimits';
-import { fullResFromProcessed, originalAt } from '../utils/fullResExport';
+import { fullResFromProcessed, originalAt, requireFullSize } from '../utils/fullResExport';
 /** 讀出畫布像素（GPU 畫布先複製到一般畫布再讀） */
 const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
   try {
@@ -12,15 +12,16 @@ const readPixels = (c: HTMLCanvasElement): Uint8ClampedArray | null => {
     const d = g.getImageData(0, 0, t.width, t.height).data; t.width = t.height = 0; return d;
   } catch { return null; }
 };
+import { editorTurn } from '../utils/editorWarmup';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { saveDraft } from '../utils/toolDraft';
-import type { ExitChoice } from '../types';
+import { saveDraft, saveExitDraft, saveExportProject, markEditableProjectSaved } from '../utils/toolDraft';
+import type { RequestExit } from '../types';
 import { ChevronLeft } from 'lucide-react';
 import { Icon } from './Icon';
 import { SaveButton } from './SaveButton';
 import { BusySpinner } from './BusySpinner';
 import { ExportActionLift } from './ExportActionLift';
-import { canExportHeic, exportHeic } from '../utils/heicExport';
+import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { openGlassMenu, nativeDialog } from '../utils/nativeGlass';
 import { flushSync } from 'react-dom';
@@ -40,6 +41,7 @@ import { packWeight, buildHueProtectFrom } from '../utils/protectMask';
 import { buildSkinMap, skinWeight, withoutSkin, type SkinMap } from '../utils/skinProtect';
 import { releaseStillFaces } from '../utils/faceStill';
 import { aiColorMatchLut, warmAiColorMatch, cancelAiColorMatch, type AiEngine } from '../utils/aiColorMatch';
+import { hasNativeColorMatch } from '../utils/nativeColorMatch';
 import { sampleMaskAt } from '../utils/colorTransfer';
 import { useMatchRefs, addMatchRefs, removeMatchRef } from '../utils/matchRefs';
 /** 仿色做法：統計法三種＋AI（CAP-VSTNet 學成 LUT，見 utils/aiColorMatch） */
@@ -57,7 +59,7 @@ interface Props {
   /** 嵌在編輯器裡：照片目前的構圖（畫面照構圖顯示，見 studioGeo） */
   geo?: GeoParams | null;
   onCancel: (keepDraft?: boolean) => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onHome: () => void;
   /** 換一張要調色的照片 */
   onImportNew: () => void;
@@ -72,6 +74,8 @@ interface Props {
   /** 嵌在「編輯」的「仿色」分頁裡：不佔整個畫面、不導出，上面一列換成「取消／完成」，
       編輯器切分頁時呼叫 commitRef 拿成品（還沒選參考圖就是 null） */
   embedded?: {
+    isVisible?: () => boolean;
+    previewFor?: (src: string, w: number, h: number) => ImageData | null;
     commitRef: React.MutableRefObject<(() => StudioResult | null) | null>;
     onDone: (res: StudioResult | null) => void;
     onCancel: () => void;
@@ -97,7 +101,9 @@ const fixPageScroll = () => {
   fix(); requestAnimationFrame(fix); setTimeout(fix, 350);
 };
 
-const PREVIEW_MAX = 1400;
+const PREVIEW_MAX = 1800;
+// 色表取樣保留原有的 1400 → 900 路徑，預覽解析度不參與色表統計。
+const SAMPLE_MAX = 1400;
 const STAT_MAX = 900;   // 統計用的縮圖，再大也不會更準
 
 const loadImage = (src: string) => new Promise<HTMLImageElement>((res, rej) => {
@@ -141,7 +147,8 @@ const toImageData = (img: HTMLImageElement, max: number, from: CanvasImageSource
   const x = c.getContext('2d', { willReadFrequently: true })!;
   x.imageSmoothingQuality = 'high';
   x.drawImage(from, 0, 0, w, h);
-  return x.getImageData(0, 0, w, h);
+  try { return x.getImageData(0, 0, w, h); }
+  finally { c.width = c.height = 0; }
 };
 
 export const ColorMatchStudio: React.FC<Props> = ({
@@ -204,9 +211,21 @@ export const ColorMatchStudio: React.FC<Props> = ({
     return toImageData(im, max, pb && pb.img === im ? pb.bmp : im);
   };
   const waitBmp = async (im: HTMLImageElement) => {
-    const w = plainBmpWaitRef.current;
-    if (!w || w.img !== im || plainBmpRef.current?.img === im) return;
-    await Promise.race([w.p, new Promise(r => setTimeout(r, 5000))]);
+    if (typeof createImageBitmap !== 'function' || plainBmpRef.current?.img === im) return;
+    // 只在需要取樣時建立舊尺寸副本，不讓背景解碼結果覆蓋已顯示的清晰預覽。
+    if (plainBmpWaitRef.current?.img !== im) {
+      const k = Math.min(1, SAMPLE_MAX / Math.max(im.naturalWidth, im.naturalHeight));
+      const p = fetch(im.src).then(r => r.blob()).then(b => createImageBitmap(b, {
+        resizeWidth: Math.max(1, Math.round(im.naturalWidth * k)),
+        resizeHeight: Math.max(1, Math.round(im.naturalHeight * k)), resizeQuality: 'high',
+      }).catch(() => createImageBitmap(b))).then(bmp => {
+        if (!cmAliveRef.current || srcImgRef.current !== im) { bmp.close(); return; }
+        plainBmpRef.current?.bmp.close();
+        plainBmpRef.current = { img: im, bmp };
+      }).catch(() => {});
+      plainBmpWaitRef.current = { img: im, p };
+    }
+    await Promise.race([plainBmpWaitRef.current.p, new Promise(r => setTimeout(r, 5000))]);
   };
   const sg = useStudioGeo(embedded ? geo : null, srcImg ? srcImg.naturalWidth || srcImg.width : 0, srcImg ? srcImg.naturalHeight || srcImg.height : 0);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -265,7 +284,12 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const commitStrength = () => {
     const L = liveStrengthRef.current;
     window.clearTimeout(L.timer);
-    if (L.pending) { L.pending = false; setStrength(L.v); }
+    if (L.pending) {
+      L.pending = false;
+      // 拖回原值時 React 不會重畫，仍須驗證最後顯示的一格。
+      if (!L.raf && L.v === strengthNowRef.current) paintRef.current(L.v);
+      setStrength(L.v);
+    }
   };
   // 狀態從別的地方改了（換做法、還原紀錄）：滑桿跟數字跟上
   useEffect(() => {
@@ -309,6 +333,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     };
   }, [formatOpen]);
   /* 成品是 blob 網址：換新的之前先回收，離開時也要回收 */
+  const savedProjectRef = useRef<{id:string;output:string|null}|null>(null);
   const finalUrlRef = useRef<string | null>(null);
   const putFinal = useCallback((u: string) => {
     revokeUrl(finalUrlRef.current);
@@ -343,7 +368,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
   /* GPU 只負責算，畫面上看到的永遠是同一張一般畫布（canvasRef）：GPU 算完直接複製過去。
      不把 GPU 畫布本身掛上去顯示 —— iPhone 的 Safari 擺 WebGL 畫布的位置跟一般畫布差零點幾個像素，
      導入參考圖（換成 GPU 畫布顯示）之後，前後對比、切換分頁時照片就看得出在動。 */
-  const present = () => {
+  const present = (verify = true) => {
     const gl = glRef.current, cvs = canvasRef.current;
     if (!gl || !cvs) return;
     if (cvs.width !== gl.canvas.width || cvs.height !== gl.canvas.height) { cvs.width = gl.canvas.width; cvs.height = gl.canvas.height; }
@@ -352,7 +377,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     /* 自我檢查：GPU 那張複製過來是空的（WebKit 偶爾會這樣），之後都改用 CPU 畫，馬上重畫一次 */
     /* 原圖本身是透明的（去背 PNG）時畫面空白是正常的，不能當成 GPU 壞掉 */
     const pv = previewRef.current;
-    if (pv && !blankData(pv) && !hasPixels(cvs)) { glBrokenRef.current = true; glReadyRef.current = false; requestAnimationFrame(() => paintRef.current()); }
+    if (verify && pv && !blankData(pv) && !hasPixels(cvs)) { glBrokenRef.current = true; glReadyRef.current = false; requestAnimationFrame(() => paintRef.current()); }
   };
   const glBrokenRef = useRef(false);
   /** 還沒仿色（沒選參考圖）時畫布上的樣子：直接把解碼好的原圖縮進去。
@@ -369,15 +394,13 @@ export const ColorMatchStudio: React.FC<Props> = ({
     if (!g) return;
     g.imageSmoothingQuality = 'high';
     g.clearRect(0, 0, w, h);
-    /* 依序：另一條路解出的點陣圖 → 算好的預覽像素 → 直接畫照片 */
-    const pb = plainBmpRef.current, pv = previewRef.current;
-    if (pb && pb.img === im) g.drawImage(pb.bmp, 0, 0, w, h);
-    else if (pv && pv.width === w && pv.height === h) g.putImageData(pv, 0, 0);
-    else g.drawImage(im, 0, 0, w, h);
-    /* 自我檢查：畫完是空的就下一格再畫（點陣圖解好之後就會改用它），最多約 8 秒；
-       期間如果已經選了參考圖、換了照片，就不再補畫 */
-    /* 用點陣圖畫的就不再重試（照片本身是透明的 PNG 時，空白是正常的） */
-    if (!(pb && pb.img === im) && tries < 480 && !hasPixels(cvs)) {
+    const pv = previewRef.current;
+    if (pv && previewSrcRef.current === im && pv.width === w && pv.height === h) {
+      g.putImageData(pv, 0, 0);
+      return;
+    }
+    g.drawImage(im, 0, 0, w, h);
+    if (tries < 480 && !hasPixels(cvs)) {
       requestAnimationFrame(() => {
         if (srcImgRef.current !== im || canvasRef.current !== cvs || lutsPickedRef.current) return;
         drawPlain(cvs, tries + 1);
@@ -412,8 +435,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
     const my = Math.max(0, (kk - 1) * c.h * 0.5);
     setViewT({ k: kk, tx: Math.max(-mx, Math.min(mx, tx)), ty: Math.max(-my, Math.min(my, ty)) });
   }, []);
-  // 參考圖改的是顏色，不是原圖的構圖
-  useEffect(() => { setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc]);
+  // 只在更換來源時重設。嵌入時由編輯器交接構圖，不能蓋掉剛套用的縮放。
+  useEffect(() => { if (!embedded) setViewT({ k: 1, tx: 0, ty: 0 }); }, [imageSrc]);
 
   const onStageDown = (e: React.PointerEvent) => {
     // 前後對比那顆按鈕自己有事情要做，不要被當成縮放
@@ -466,21 +489,35 @@ export const ColorMatchStudio: React.FC<Props> = ({
     return () => { gl?.dispose(); glRef.current = null; };
   }, []);
 
-  useEffect(() => { let active=true; loadImage(imageSrc).then(image=>{if(active){plainBmpRef.current=null;
-      /* 另一條路解碼（見 plainBmpRef）：解好就重畫一次；這條路失敗也沒關係，照舊用 <img> */
-      if (typeof createImageBitmap === 'function') plainBmpWaitRef.current = { img: image, p: fetch(imageSrc).then(r => r.blob()).then(b => {
-        const W0 = image.naturalWidth || image.width, H0 = image.naturalHeight || image.height, k = Math.min(1, PREVIEW_MAX / Math.max(W0, H0));
-        return createImageBitmap(b, { resizeWidth: Math.max(1, Math.round(W0 * k)), resizeHeight: Math.max(1, Math.round(H0 * k)), resizeQuality: 'high' } as ImageBitmapOptions)
-          .catch(() => createImageBitmap(b));
-      }).then(bmp => {
-        if (!active || srcImgRef.current !== image) { bmp.close(); return; }
-        plainBmpRef.current?.bmp.close();
-        plainBmpRef.current = { img: image, bmp };
-        /* 預覽像素（GPU 貼圖、CPU 仿色都從它來）也改用這張重算：原本那份可能是空白的 */
-        try { const d = toImageData(image, PREVIEW_MAX, bmp); if (!blankData(d)) { previewSrcRef.current = image; setPreview(d); } } catch { /* 照舊 */ }
-        if (!lutsPickedRef.current && canvasRef.current) drawPlain(canvasRef.current);
-      }).catch(() => {}) };
-skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(prev&&prev!==image)setTimeout(()=>{if(srcImgRef.current!==prev)prev.removeAttribute('src');},0);}setSrcImg(image);/* 還沒選參考圖也要先畫出原圖，不然切進仿色頁畫面是空的 */try{const d=toImageData(image, PREVIEW_MAX);/* 全透明＝照片還沒解碼好，先不要用（不然會一直貼一張空白） */if(!blankData(d)){previewSrcRef.current=image;setPreview(d);}else previewSrcRef.current=null;}catch(e){previewSrcRef.current=null;console.error('preview',e);}}}).catch(() => {});return()=>{active=false;}; }, [imageSrc]);
+  useEffect(() => {
+    let active = true;
+    const urgent = () => !active || !embedded || embedded.isVisible?.() !== false;
+    void loadImage(imageSrc).then(async image => {
+      if (!urgent()) await editorTurn(urgent);
+      if (!active) return;
+      const w = image.naturalWidth, h = image.naturalHeight;
+      const k = Math.min(1, PREVIEW_MAX / Math.max(w, h));
+      let pixels: ImageData | null = null;
+      try {
+        pixels = embedded?.previewFor?.(imageSrc, Math.max(1, Math.round(w*k)), Math.max(1, Math.round(h*k))) ?? null;
+        if (!pixels || blankData(pixels)) pixels = await safePixels(image, PREVIEW_MAX);
+      } catch { /* drawPlain 會直接畫原圖 */ }
+      if (!active) return;
+      plainBmpRef.current?.bmp.close();
+      plainBmpRef.current = null;
+      plainBmpWaitRef.current = null;
+      skinRef.current = null;
+      weightRef.current = null;
+      const prev = srcImgRef.current;
+      if (prev && prev !== image) setTimeout(() => {
+        if (srcImgRef.current !== prev) prev.removeAttribute('src');
+      }, 0);
+      previewSrcRef.current = pixels && !blankData(pixels) ? image : null;
+      setPreview(previewSrcRef.current ? pixels : null);
+      setSrcImg(image);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [imageSrc, embedded]);
   useEffect(() => {
     if (!referenceSrc) { setRefImg(null); return; }
     /* 算過的參考圖：不等圖片解碼，這一下就換上它的顏色（解碼完的那一次會直接命中快取，不會再算） */
@@ -574,18 +611,18 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     if (cmAliveRef.current) return;
     for (const im of [srcImgRef.current, refImgRef.current, previewSrcRef.current]) im?.removeAttribute('src');
     plainBmpRef.current?.bmp.close(); plainBmpRef.current = null; plainBmpWaitRef.current = null; previewSrcRef.current = null;
-    /* 12/12：預覽像素（長邊 1400，約 6MB）跟著算出來的幾份也放掉 —— 實機每進出一次編輯器就多留一份（heapGrowthTop 指到 toImageData），
+    /* 12/12：預覽像素（長邊 1800）跟著算出來的幾份也放掉 —— 實機每進出一次編輯器就多留一份（heapGrowthTop 指到 toImageData），
        連開十幾次網頁程序被系統收掉 */
     /* 只把引用拿掉不夠（實機量到那份像素還是活著，有別的地方抓著這個物件）：直接把像素記憶體轉移走（detach），
-       不管誰還抓著 ImageData，裡面的 6MB 都立刻還回去。已經卸載，之後不會再讀它 */
+       不管誰還抓著 ImageData，裡面的像素 都立刻還回去。已經卸載，之後不會再讀它 */
     const drop = (x: ImageData | null | undefined) => { try { const b = x?.data?.buffer; if (b && b.byteLength) structuredClone(b, { transfer: [b] }); } catch { /* 舊系統不支援就算了 */ } };
     drop(previewRef.current); drop(glImageRef.current); drop(processedRef.current);
     previewRef.current = null; glImageRef.current = null; processedRef.current = null; skinRef.current = null; weightRef.current = null;
     luts0Ref.current = null; lutCacheRef.current = { src: null, map: new Map() };
   }, 0); }; }, []);
 
-  /* AI 模式（AI 寫實＝CAP-VSTNet）：第一次選到才算（要下載模型、算十幾秒）。
-     算好的 LUT 跟其他做法放在一起；AI 跑完背景執行緒就關掉，記憶體立刻還回去（見 aiColorMatch） */
+  /* AI 模式（AI 寫實＝CAP-VSTNet）：第一次選到才算（手機用顯示卡算 1 秒左右；電腦的瀏覽器用 CPU，要十幾秒）。
+     算好的 LUT 跟其他做法放在一起；AI 跑完記憶體立刻還回去（見 aiColorMatch） */
   const aiFor = useRef<object | null>(null);
   useEffect(() => {
     const engine = AI_ENGINE[picked];
@@ -596,10 +633,12 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     setBusy(true); setAiBusy(true); setAiError('');
     const map = skinRef.current?.img === srcImg ? skinRef.current.map : null;
     const skin = map && map.faces ? (u: number, v: number) => sampleMaskAt(map.skin, map.w, map.h, u, v) : undefined;
-    /* 停一下才開始：連續點好幾張參考圖時，中間經過的那幾張不會各開一次 AI（每開一次就佔幾百 MB） */
-    new Promise<void>((res, rej) => { const t = window.setTimeout(res, 350); stopWait = () => { clearTimeout(t); rej(new Error('cancelled')); }; })
-      /* AI 那段要好幾百 MB：找臉的模型（膚色已經算好了）先關掉，兩份不要同時佔著；之後換參考圖會自動重新載入 */
-      .then(() => { releaseStillFaces(); })
+    /* 停一下才開始：連續點好幾張參考圖時，中間經過的那幾張不會各開一次 AI（用網頁算的話，每開一次就佔幾百 MB）。
+       用網頁算時，找臉的模型（膚色已經算好了）也先關掉，兩份不要同時佔著；用顯示卡算不在網頁的記憶體裡，留著，換參考圖就不必重新載入 */
+    new Promise<void>((res, rej) => {
+      let t = 0; stopWait = () => { clearTimeout(t); rej(new Error('cancelled')); };
+      void hasNativeColorMatch().then(gpu => { t = window.setTimeout(() => { if (!gpu) releaseStillFaces(); res(); }, gpu ? 120 : 350); });
+    })
       .then(() => aiColorMatchLut(srcImg, srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height,
         refImg, refImg.naturalWidth || refImg.width, refImg.naturalHeight || refImg.height, skin, engine))
       .then(lut => {
@@ -653,7 +692,8 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         gl.clearProtectMap();
         glWeightRef.current = null;
       }
-      if (gl.draw(picked, st, 0, keepL)) { present(); return; }
+      // 首張、換表、放手仍檢查。連續調整時不強制 GPU 每一幀同步讀回。
+      if (gl.draw(picked, st, 0, keepL)) { present(!liveStrengthRef.current.pending); return; }
     }
     // 退回 CPU
     const cvs = canvasRef.current;
@@ -720,7 +760,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
   }, [initialState]);
 
   /** 現在這一組設定。參考圖也一起存 —— 少了它就重算不出同一組顏色。 */
-  const matchState = () => ({ picked, strength, referenceSrc });
+  const matchState = () => ({ picked, strength, referenceSrc, __histKey:(initialState as {__histKey?:string}|null|undefined)?.__histKey });
 
   /* 自動草稿：跟編輯器、人像一樣，停手 1 秒就存一次。
      以前只在「離開時選保存」才存，中途當掉或被系統收掉，這次的仿色就全沒了。
@@ -732,24 +772,28 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     if (embedded || !referenceSrc || !imageSrc) return;
     /* 剛打開的第一輪是預設值或剛還原的值，不算使用者的編輯 */
     if (!matchDraftArmed.current) { matchDraftArmed.current = true; if (!initialState) return; }
-    const t = window.setTimeout(() => {
+    let t = 0;
+    const save = () => {
+      /* 12/25：手還在拖強度就先不存（第一次要連整張照片一起寫，會跟滑桿搶資源），停下來再存 */
+      if (liveStrengthRef.current.pending) { t = window.setTimeout(save, 400); return; }
       try {
         const first = matchDraftSrcRef.current !== imageSrc;
         matchDraftSrcRef.current = imageSrc;
         /* 沒真的寫進去（暫停重試中、空間不足、資料庫失敗）：下一次要再帶照片，不能只存參數 */
         void saveDraft('match', first ? imageSrc : null, { picked, strength, referenceSrc }).then(ok => { if (!ok) matchDraftSrcRef.current = null; }, () => { matchDraftSrcRef.current = null; });
       } catch { matchDraftSrcRef.current = null; }
-    }, 1000);
+    };
+    t = window.setTimeout(save, 1000);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picked, strength, referenceSrc, imageSrc, embedded]);
 
   /** 用目前這組設定把任一張圖算成指定大小（GPU 一次畫完；沒有 WebGL2 才走 CPU） */
-  const renderAt = (img: HTMLImageElement, w: number, h: number): HTMLCanvasElement | null => {
+  const renderAt = (img: HTMLImageElement, w: number, h: number, amount = strength): HTMLCanvasElement | null => {
     if (!luts) return null;
     const pw = useWeight();
     const gpu = LutRenderer.renderOnce(
-      img, w, h, luts[picked], strength / 100, 0,
+      img, w, h, luts[picked], amount / 100, 0,
       pw ? { rgba: packWeight(pw.weight), w: pw.w, h: pw.h } : null, keepL,
     );
     if (gpu) return gpu;
@@ -759,7 +803,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     x.drawImage(img, 0, 0, w, h);
     const d = x.getImageData(0, 0, w, h);
     applyLut(d.data, luts[picked], {
-      strength: strength / 100, skinProtect: 0, preserveLuminance: keepL === 1,
+      strength: amount / 100, skinProtect: 0, preserveLuminance: keepL === 1,
       protect: useWeight(), width: w,
     });
     x.putImageData(d, 0, 0);
@@ -772,12 +816,11 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     const c = renderAt(srcImg, full.w, full.h);
     if (!c) return null;
     // 超過手機畫布上限的大照片：在上限內算，再用導向上採樣做出原尺寸（見 utils/fullResExport）
-    if (full.k < 1) {
-      const P = readPixels(c), D = originalAt(srcImg, full.w, full.h);
-      const u = P && await fullResFromProcessed(srcImg, P, D, full.w, full.h, 'image/png');
-      if (u) { c.width = c.height = 0; return u; }
-    }
-    try { return await canvasToUrl(c); } finally { c.width = c.height = 0; }
+    try {
+      if (full.k >= 1) return await canvasToUrl(c);
+      const P = readPixels(c);
+      return P ? await fullResFromProcessed(srcImg, P, originalAt(srcImg, full.w, full.h), full.w, full.h) : null;
+    } finally { c.width = c.height = 0; }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcImg, luts, picked, strength]);
 
@@ -787,17 +830,18 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
   const takeResult = (): StudioResult | null => {
     if (!referenceSrc || !srcImg || !luts) return null;
     /* 工具交出去之後不會重開：設定沒變過就不用再換一次照片 */
-    const sig = JSON.stringify({ picked, strength, referenceSrc });
+    const amount = liveStrengthRef.current.pending ? liveStrengthRef.current.v : strength;
+    const sig = JSON.stringify({ picked, strength: amount, referenceSrc });
     if (sig === committedSigRef.current) return null;
     const W = srcImg.naturalWidth || srcImg.width, H = srcImg.naturalHeight || srcImg.height;
     const k = Math.min(1, 2048 / Math.max(W, H));
-    const out = renderAt(srcImg, Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)));
+    const out = renderAt(srcImg, Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)), amount);
     if (!out) return null;
     // GPU 畫布換下一張就沒了：先複製成一般畫布
     const preview = document.createElement('canvas');
     preview.width = out.width; preview.height = out.height;
     preview.getContext('2d')!.drawImage(out, 0, 0);
-    const render = renderAt;
+    const render = (im: HTMLImageElement, w: number, h: number) => renderAt(im, w, h, amount);
     committedSigRef.current = sig;
     return {
       preview,
@@ -806,23 +850,29 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         const im = new Image();
         if (!src.startsWith('blob:') && !src.startsWith('data:')) im.crossOrigin = 'anonymous';
         im.onload = async () => {
-          const z = safeSize(im.naturalWidth, im.naturalHeight); const c = render(im, z.w, z.h);
-          if (!c) { res(null); return; }
-          if (z.k < 1) {
-            const P = readPixels(c), D = originalAt(im, z.w, z.h);
-            const u = P && await fullResFromProcessed(im, P, D, z.w, z.h, 'image/png').catch(() => null);
-            if (u) { c.width = c.height = 0; res(u); return; }
-          }
-          canvasToUrl(c).then(res, () => res(null)).finally(() => { c.width = c.height = 0; });
+          let c: HTMLCanvasElement | null = null;
+          try {
+            const z = safeSize(im.naturalWidth, im.naturalHeight);
+            c = render(im, z.w, z.h);
+            if (!c) return res(null);
+            if (z.k >= 1) return res(await canvasToUrl(c));
+            const P = readPixels(c);
+            res(P ? await fullResFromProcessed(im, P, originalAt(im, z.w, z.h), z.w, z.h) : null);
+          } catch { res(null); }
+          finally { if (c) c.width = c.height = 0; }
         };
         im.onerror = () => res(null);
         im.src = src;
       }),
     };
   };
-  if (embedded) embedded.commitRef.current = takeResult;
+  useLayoutEffect(() => {
+    if (!embedded) return;
+    const ref = embedded.commitRef;
+    ref.current = takeResult;
+    return () => { if (ref.current === takeResult) ref.current = null; };
+  });
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
-  useEffect(() => () => { if (embedded) embedded.commitRef.current = null; }, []);
   const finishEmbedded = () => { if (embedded) embedded.onDone(takeResult()); };
   /* 跟編輯器共用預覽縮放：切過來的那一下直接跳到同一個大小（不補間，不然會看到它滑過去） */
   const [viewJump, setViewJump] = useState(false);
@@ -840,45 +890,60 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     if(exitPending.current)return;exitPending.current=true;
     try{
       if(!referenceSrc){onCancel();return;}
-      const choice=onRequestExit?await onRequestExit():'discard';
-      if(choice==='cancel')return;
-      if(choice==='save'){await saveDraft('match',imageSrc,matchState());}
+      const choice = onRequestExit ? await onRequestExit(() =>
+        saveExitDraft('match', imageSrc, matchState())) : 'discard';
+      if (choice === 'cancel') return;
       onCancel(choice==='save');
     }finally{exitPending.current=false;}
   };
 
   const saveCanvas = async (canvas: HTMLCanvasElement) => {
+    const finishProject = async (url:string) => {
+      if (!embedded) await saveExportProject('match',imageSrc,matchState(),id=>{ savedProjectRef.current={id,output:url}; });
+      putFinal(url);
+    };
     /* App 裡：網頁的無損成品交給原生收尾（廣色域、HDR、10 位元 HEIC、拍攝資訊；見 utils/nativeFinish）。
        大照片先用導向上採樣做出原尺寸的無損 PNG 再交過去 */
+    const big = srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1;
+    if (big && srcImg) {
+      const P = readPixels(canvas);
+      if (!P) throw new Error('無法讀取仿色圖層');
+      const D = originalAt(srcImg, canvas.width, canvas.height);
+      const directJpeg = !isNative() && exportFormat === 'jpg';
+      const full = (type: 'image/jpeg' | 'image/png') =>
+        fullResFromProcessed(srcImg, P, D, canvas.width, canvas.height, type).then(requireFullSize);
+      const base = await full(directJpeg ? 'image/jpeg' : 'image/png');
+      let file: string | null = null;
+      try {
+        file = isNative() ? await nativeFinish(base, imageSrc, exportFormat) : null;
+        if (!file) {
+          if (exportFormat === 'heic') file = await exportHeicFromUrl(base);
+          else if (exportFormat === 'jpg' && !directJpeg) file = await full('image/jpeg');
+          else file = base;
+        }
+        const preview = requireFullSize(await canvasToUrl(canvas));
+        revokeUrl(finalPreviewRef.current);
+        finalPreviewRef.current = preview;
+        setFinalPreview(preview);
+        await finishProject(requireFullSize(file));
+      } catch (error) {
+        if (file && file !== base) revokeUrl(file);
+        file = null;
+        throw error;
+      } finally { if (file !== base) revokeUrl(base); }
+      return;
+    }
     if (isNative()) {
-      const big = srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1;
-      const P = big ? readPixels(canvas) : null, D = big && P ? originalAt(srcImg!, canvas.width, canvas.height) : null;
-      const base = big ? (P && D ? await fullResFromProcessed(srcImg!, P, D, canvas.width, canvas.height, 'image/png') : null) : await canvasToUrl(canvas);
+      const base = await canvasToUrl(canvas);
       const fin = base ? await nativeFinish(base, imageSrc, exportFormat) : null;
       if (fin) {
-        const previewUrl = big ? await canvasToUrl(canvas) : base!;
-        if (big && base) revokeUrl(base);
         revokeUrl(finalPreviewRef.current);
-        finalPreviewRef.current = previewUrl;
-        setFinalPreview(previewUrl);
-        putFinal(fin);
+        finalPreviewRef.current = base;
+        setFinalPreview(base);
+        await finishProject(fin);
         return;
       }
       if (base) revokeUrl(base);
-    }
-    /* 超過手機畫布上限的大照片：這張是上限內算的，用導向上採樣做出原尺寸檔案（見 utils/fullResExport）；
-       預覽與歷史紀錄用上限內那張就夠 */
-    if (srcImg && safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height).k < 1 && exportFormat !== 'heic') {
-      const P = readPixels(canvas), D = originalAt(srcImg, canvas.width, canvas.height);
-      const big = P ? await fullResFromProcessed(srcImg, P, D, canvas.width, canvas.height, exportFormat === 'jpg' ? 'image/jpeg' : 'image/png') : null;
-      if (big) {
-        const previewUrl = await canvasToUrl(canvas);
-        revokeUrl(finalPreviewRef.current);
-        finalPreviewRef.current = previewUrl;
-        setFinalPreview(previewUrl);
-        putFinal(big);
-        return;
-      }
     }
     // 歷史紀錄和瀏覽器預覽維持無損 PNG；分享出去的檔案用選的編碼
     const previewUrl = await canvasToUrl(canvas);
@@ -892,7 +957,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
     revokeUrl(finalPreviewRef.current);
     finalPreviewRef.current = previewUrl;
     setFinalPreview(previewUrl);
-    putFinal(fileUrl);
+    await finishProject(fileUrl);
   };
 
   const handleSave = () => {
@@ -1055,7 +1120,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
       ) : (
       <header className={`relative h-14 flex items-center justify-between px-4 shrink-0 bg-black/40 ${formatOpen?'':'backdrop-blur-xl'} z-[81]`}>
         {/* 退出鍵跟經典拼圖同一顆：左箭頭、同樣的顏色與按壓回饋 */}
-        <button onClick={leave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
+        <button aria-label="返回" onClick={leave} className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
           <ChevronLeft size={22} />
         </button>
         <div ref={formatMenuRef}>
@@ -1116,7 +1181,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
         </div>
         {(busy || referenceLoading) && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-black/55 transition-opacity" role="status" aria-label={aiBusy || isAi(picked) ? 'AI仿色中' : '仿色中'}>
-            {/* 標準：一句「仿色中…」；專業（AI 要算十幾秒）：三句輪流，讓人知道它在做什麼 */}
+            {/* 標準：一句「仿色中…」；專業（AI 在電腦上要算十幾秒）：三句輪流，讓人知道它在做什麼 */}
             {/* 標準：一句「仿色中…」。專業：從頭到尾都是專業那幾句（前面先算標準表的那一小段也是），
                 四句依序各出現一次，最後一句停著（不會再繞回第一句） */}
             {aiBusy || isAi(picked)
@@ -1180,7 +1245,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
             {/* 跟濾鏡的強度滑桿同一個做法：拖的時候不經過 React，每一格直接叫 GPU 重畫一次、數字直接改；
                 放手（或停下來一下）才把值存回狀態。整個仿色畫面不會每一格重新 render 一次 */}
             <input ref={strengthInputRef} type="range" min={0} max={maxFor(picked)} defaultValue={Math.min(strength, maxFor(picked))}
-              data-cm-slider="強度"
+              aria-label="強度" data-cm-slider="強度"
               onInput={(e) => liveStrength(Number((e.target as HTMLInputElement).value))}
               onPointerUp={() => commitStrength()} onTouchEnd={() => commitStrength()} onKeyUp={() => commitStrength()}
               className="custom-range" />
@@ -1240,7 +1305,7 @@ skinRef.current=null;weightRef.current=null;{const prev=srcImgRef.current;if(pre
           </div>
         </div>
         <div data-export-actions className="flex flex-col gap-3 px-6 pb-8">
-          <SaveButton urls={[finalUrl]} review />
+          <SaveButton onSaved={savedProjectRef.current?.output === finalUrl && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={[finalUrl]} review />
           {/* 「繼續調整」與「接著調色」併成最下面同一排 */}
           <div className="flex gap-3">
             <button

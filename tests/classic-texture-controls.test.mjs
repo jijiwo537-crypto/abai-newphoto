@@ -13,8 +13,10 @@ test('classic background texture UI 0–100 maps to original 15–130 units',()=
 });
 test('texture page gains 36px scroll room without changing the preview',()=>{
  assert.match(grid,/data-classic-texture-bottom-space className=\{patternType !== 'none' \? 'h-\[44px\]' : 'h-2'\}/);
- assert.match(grid,/data-classic-controller\s+style=\{\{ height: 'max\(calc\(36dvh - 6px\), 304px\)'/);
+ assert.match(grid,/data-classic-controller data-cross-panel[^\n]+\n\s+style=\{\{ height:crossHeight,minHeight:crossHeight,maxHeight:crossHeight/);
 });
 test('add-symbol buttons use the creative third-row second vortex icon',()=>{
- for(const file of ['GridLayoutTool','CollageTool'])assert.match(fs.readFileSync(`components/${file}.tsx`,'utf8'),/data-add-symbol-icon="vortex" style=\{\{transform:'translateX\(-1.125px\)'\}\}><VortexIcon size=\{18\}/);
+ /* 跨頁拼圖 V18 起，貼圖／符號改成同一個分段切換，沒有單獨的新增符號按鈕 */
+ assert.match(grid,/data-cross-segment-id="material:symbol"/);
+ assert.match(fs.readFileSync('components/CollageTool.tsx','utf8'),/data-add-symbol-icon="vortex" style=\{\{transform:'translateX\(-1.125px\)'\}\}><VortexIcon size=\{18\}/);
 });

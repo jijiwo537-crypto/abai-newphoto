@@ -7,10 +7,10 @@ test('every image editor shares mosaic and glass brick without positional omissi
  assert.match(defs,/id: 'fxMosaic', label: '馬賽克'/);
  assert.match(defs,/id: 'fxGlass', label: '玻璃磚'/);
  assert.doesNotMatch(defs,/fxCrystal|結晶化/);
- for(const file of ['../components/ImageEditor.tsx','../components/GridLayoutTool.tsx']){
+ for(const file of ['../components/ImageEditor.tsx','../utils/fxParamDefaults.ts']){ // 拼圖特效清單已移到 fxParamDefaults.ts
   const editor=read(file);
   assert.match(editor,/FX_DEFS.filter\(d => d.id !== 'fxSharpen'\)/);
   assert.doesNotMatch(editor,/slice\(0, -3\)|fxCrystal/);
  }
- assert.match(read('../components/CollageTool.tsx'),/ImageAdjustPanel/);
+ assert.match(readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),/ImageAdjustPanel/);
 });

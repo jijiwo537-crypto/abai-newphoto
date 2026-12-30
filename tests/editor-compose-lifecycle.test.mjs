@@ -22,7 +22,7 @@ test('obsolete sharpening jobs cannot overwrite the current photo and cancel on 
  const s=read('components/ImageEditor.tsx');
  assert.match(s,/if \(buffers.current !== ownedBuffers\) return/);
  assert.match(s,/clearTimeout\(sharpenTimerRef.current\)/);
- assert.match(s,/if \(sameGeoPixels\(bufferGeoRef.current, g\)\)/);
+ assert.match(s,/if \(!force && sameGeoPixels\(bufferGeoRef.current, g\)\)/);
  assert.match(s,/if \(initial\) bufferGeoRef.current = DEFAULT_GEO/);
  assert.match(s,/stageInset=\{16\}/);
  assert.match(s,/if \(activeCategory === 'compose'\) return/);

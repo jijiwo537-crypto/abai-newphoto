@@ -1,3 +1,4 @@
+import { retireGl } from './glRetire';
 /** One reusable GPU surface for horizontal displacement. Premultiplied alpha avoids strip seams. */
 let source: HTMLCanvasElement | undefined;
 let nativeOutput: HTMLCanvasElement | undefined;
@@ -5,7 +6,7 @@ let state: {canvas:HTMLCanvasElement;gl:WebGLRenderingContext;tex:WebGLTexture;u
 function gpu() {
  if(state!==undefined)return state;
  state=null;
- const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:true,antialias:false});
+ const canvas=document.createElement('canvas'),gl=canvas.getContext('webgl',{alpha:true,premultipliedAlpha:true,preserveDrawingBuffer:true,antialias:false, depth: false, stencil: false});
  if(!gl)return null;
  const shader=(type:number,code:string)=>{const s=gl.createShader(type)!;gl.shaderSource(s,code);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error('Motion shader');return s;};
  try{
@@ -68,6 +69,6 @@ export function paintSelectedWarp(ctx:CanvasRenderingContext2D,w:number,h:number
 export function releaseSelectedMotionSurfaces() {
  if(nativeOutput){nativeOutput.width=nativeOutput.height=1;nativeOutput=undefined;}
  if(source){source.width=source.height=1;source=undefined;}
- if(state){state.gl.deleteTexture(state.tex);state.gl.getExtension('WEBGL_lose_context')?.loseContext();state.canvas.width=state.canvas.height=1;}
+ if(state){state.gl.deleteTexture(state.tex);retireGl(state.gl);state.canvas.width=state.canvas.height=1;}
  state=undefined;
 }

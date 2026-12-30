@@ -57,7 +57,7 @@ export class NativeSeamless {
       }
       const photo = base.photos[i];
       const g = seamGeometry(rects, i, w, h, base.seamlessAmount || 0);
-      const crop = seamImageTransform({ url: photo.src, zoom: photo.zoom || 1, offsetX: photo.offsetX || 0,
+      const crop = seamImageTransform({ zoom: photo.zoom || 1, offsetX: photo.offsetX || 0,
         offsetY: photo.offsetY || 0, rotation: 0 }, photo.width, photo.height, g);
       rows.push([canvas._id!, g.ex, g.ey, g.ew, g.eh, g.left, g.top, g.right, g.bottom,
         crop.cx + crop.tx, crop.cy + crop.ty, crop.scale * photo.width, crop.scale * photo.height]);

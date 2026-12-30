@@ -1,4 +1,5 @@
 
+import { retireGl } from '../utils/glRetire';
 import React, { useRef, useEffect, forwardRef, useImperativeHandle, useState } from 'react';
 import { loadCameraLut, readyCameraLut } from '../utils/cameraLuts';
 import {CAMERA_FX_ZERO, CAMERA_LOWFI_GLSL, CAMERA_HIGHLIGHT_FS, CAMERA_SPILL_STEP, type CameraFx} from '../utils/cameraEffects';
@@ -502,7 +503,7 @@ export const Viewfinder = forwardRef(({ video, lutUrl, lutAmount = 1, exposure, 
     const canvas = canvasRef.current;   // 卸下時 ref 已經被清掉了，先記住
     return () => {
     const gl = glRef.current;
-    window.setTimeout(() => { if (gl && canvas && !canvas.isConnected) { try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* 已經沒了 */ } canvas.width = canvas.height = 1; } }, 0);
+    window.setTimeout(() => { if (gl && canvas && !canvas.isConnected) { retireGl(gl); canvas.width = canvas.height = 1; } }, 0);
     };
   }, []);
 

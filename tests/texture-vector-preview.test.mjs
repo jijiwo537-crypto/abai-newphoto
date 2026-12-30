@@ -25,7 +25,7 @@ test('squash is persisted and passed into every classic shape texture renderer',
 test('shape squash is only offered for dot, star and heart, never none or stripes',()=>{
  for(const file of ['../components/CollageTool.tsx','../components/GridLayoutTool.tsx']){
   const code=read(file);
-  assert.match(code,/isGridTex\(tex\) && <div className="col-span-2">\{(?:shapeSlider|slider)\('壓扁'/);
+  assert.match(code,/isGridTex\(tex\) && <div className="col-span-2">\{(?:shapeSlider|slider)\('擠壓',\s*maskTextureSquashToUi\(/);
   assert.match(code,/\) : patternType !== 'none' && \(/);
  }
  assert.match(read('../utils/pattern.ts'),/isGridTex = \(t\?: string\) => t === 'dot' \|\| t === 'star' \|\| t === 'heart'/);

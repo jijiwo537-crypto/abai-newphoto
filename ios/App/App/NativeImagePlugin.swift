@@ -20,6 +20,23 @@ import CoreImage
 import UIKit
 import os
 
+/// App 現在能不能用圖形處理器。iOS 不准背景的 App 用它：切到背景後 Core Image 不會丟錯誤，而是安靜地交出空白的圖。
+/// 做之前拿一次 mark（nil＝在背景），做完再比一次：不一樣＝中途離開過，這次的結果不能用
+enum ABAIForeground {
+    private static let lock = NSLock()
+    private static var active = true, leaves = 0, watching = false
+    /// 在主執行緒呼叫（外掛載入時）
+    static func watch() {
+        guard !watching else { return }
+        watching = true
+        active = UIApplication.shared.applicationState != .background
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in lock.lock(); active = false; leaves += 1; lock.unlock() }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in lock.lock(); active = true; lock.unlock() }
+    }
+    static var mark: Int? { lock.lock(); defer { lock.unlock() }; return active ? leaves : nil }
+}
+
 @objc(NativeImagePlugin)
 public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "NativeImagePlugin"
@@ -27,6 +44,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     override public func load() {
         // 原生光學存檔的診斷（第一塊的輸入／輸出亮度）寫進穩定性紀錄
         ABAIOptics.shared.diagnostic = { StabilityPlugin.write($0) }
+        ABAIForeground.watch()
     }
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
@@ -48,6 +66,10 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "endBackgroundTask", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "subjectMask", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lineArt", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lineArtRelease", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "colorMatch", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "colorMatchCancel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "transferFullRes", returnType: CAPPluginReturnPromise),
     ]
 
@@ -92,8 +114,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func capabilities(_ call: CAPPluginCall) {
         // 不出 HDR（見 render）：回報不支援增益圖，網頁就不會走 HDR 的路
         let hdr = false
-        var heic10 = true
-        if #unavailable(iOS 15.0) { heic10 = false }
+        let heic10 = true
         let headroom = 1.0   // 不用 EDR（不出 HDR 亮度），永遠回報 1
         call.resolve(["hdrGainMap": hdr, "heic10": heic10, "edrHeadroom": headroom, "tiledExport": true, "tiledOptics": true, "sharpen": true, "localTone": true, "grain": true, "colorNoise2": true, "masks": true, "rawExtras": true, "glowFirst": true, "rawTiled": true, "tiledMasks": true, "opticMasks": true, "multiOptic": true, "transferFullRes": true, "glowFx": true])
     }
@@ -139,6 +160,43 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
     }
+
+    /// 點陣文字的線稿：path＝RGBA 原始像素檔，回傳每點一個位元組的灰階檔（見 ABAILineArt）
+    @objc func lineArt(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), let rgba = try? Data(contentsOf: url),
+              let model = Bundle.main.url(forResource: "line-art", withExtension: "onnx", subdirectory: "public/models") else { call.reject("缺照片或模型"); return }
+        let t = CACurrentMediaTime()
+        ABAILineArt.shared.run(model: model, rgba: rgba, width: call.getInt("width") ?? 0, height: call.getInt("height") ?? 0) { r in
+            do {
+                let out = ABAIImageCore.newFileURL(ext: "raw")
+                try r.get().write(to: out)
+                call.resolve(["path": out.path, "ms": Int((CACurrentMediaTime() - t) * 1000)])
+            } catch { call.reject("線稿沒算成：\(error)") }
+        }
+    }
+    @objc func lineArtRelease(_ call: CAPPluginCall) { ABAILineArt.shared.release(); call.resolve() }
+
+    /// 「專業」仿色：path、refPath＝原圖、參考圖的 RGBA 原始像素檔，回傳仿色後的原圖（每點三個 32 位元浮點，先整張紅、再綠、再藍；見 ABAIColorMatch）。
+    /// 在背景或算到一半離開 App：iOS 不讓背景的 App 用顯示卡，回錯誤碼 background，網頁等回到前景再叫一次
+    @objc func colorMatch(_ call: CAPPluginCall) {
+        guard let mark = ABAIForeground.mark else { call.reject("在背景", "background"); return }
+        func picture(_ path: String, _ w: String, _ h: String) -> ABAIColorMatch.Picture? {
+            guard let url = ABAIImageCore.fileURL(from: call.getString(path) ?? ""), let d = try? Data(contentsOf: url) else { return nil }
+            return .init(rgba: d, w: call.getInt(w) ?? 0, h: call.getInt(h) ?? 0)
+        }
+        guard let content = picture("path", "width", "height"), let style = picture("refPath", "refWidth", "refHeight"),
+              let model = Bundle.main.url(forResource: "fwd", withExtension: "onnx", subdirectory: "public/models/cap") else { call.reject("缺照片或模型"); return }
+        let t = CACurrentMediaTime()
+        ABAIColorMatch.shared.run(model: model, content: content, style: style) { r in
+            guard ABAIForeground.mark == mark else { call.reject("算到一半離開了 App", "background"); return }
+            do {
+                let out = ABAIImageCore.newFileURL(ext: "raw")
+                try r.get().write(to: out)
+                call.resolve(["path": out.path, "ms": Int((CACurrentMediaTime() - t) * 1000)])
+            } catch { call.reject("仿色沒算成：\(error)") }
+        }
+    }
+    @objc func colorMatchCancel(_ call: CAPPluginCall) { ABAIColorMatch.shared.cancel(); call.resolve() }
 
     /// 縮小解碼並存成小檔。有透明的存 PNG，其餘存 P3 JPEG。
     @objc func downsample(_ call: CAPPluginCall) {
@@ -240,8 +298,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         /* 局部陰影／亮部（見 ABAIImageCore.localTone）：底圖、增益表都是 base64 的 Float32 */
         let localBase = call.getString("localBase").flatMap { Data(base64Encoded: $0) }, localGain = call.getString("localGain").flatMap { Data(base64Encoded: $0) }
         let localBaseW = call.getInt("localBaseW") ?? 0, localBaseH = call.getInt("localBaseH") ?? 0
+        /* 拍照的後製（utils/cameraShots.ts）：App 在背景、或做到一半切到背景，都回 background，回到前景再做一次 */
+        let foregroundOnly = call.getBool("foregroundOnly") ?? false
         queue.async {
             autoreleasepool {
+                let mark = ABAIForeground.mark
+                if foregroundOnly && mark == nil { call.reject("App 在背景", "background"); return }
                 var image: CIImage?
                 if maxPixel > 0, let cg = ABAIImageCore.downsample(url, maxPixel: maxPixel) { image = CIImage(cgImage: cg) }
                 else { image = ABAIImageCore.ciImage(url, expandHDR: wantHDR) }
@@ -370,8 +432,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     if preview > 0, let pv = ABAIImageCore.writePreview(sdr, maxPixel: preview, space: baseOnly ? CGColorSpace(name: CGColorSpace.sRGB) : nil) {
                         res["previewPath"] = pv.path
                     }
+                    if foregroundOnly && ABAIForeground.mark != mark {
+                        for k in ["path", "previewPath"] { if let p = res[k] as? String { try? FileManager.default.removeItem(atPath: p) } }
+                        call.reject("App 切到背景", "background"); return
+                    }
                     call.resolve(res)
-                } catch { call.reject(error.localizedDescription) }
+                } catch { call.reject(error.localizedDescription, foregroundOnly && ABAIForeground.mark != mark ? "background" : ABAIImageCore.isDiskFull(error) ? "disk_full" : nil) }
             }
         }
     }
@@ -443,7 +509,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         let tiles = (call.getArray("tiles") as? [[String: Any]]) ?? []
         guard W > 0, H > 0, W <= 20000, H <= 20000, W * H <= 80_000_000, !tiles.isEmpty else { call.reject("尺寸不對"); return }
         /* P5：照片交給原生合成。cells＝每一格照片（成品像素、左上原點）：path、格子 l/t/r/b、整張照片位置 ix/iy/iw/ih、色表鍵 cube；
-           cubes＝色表本身（跟原生照片層同一份）。有 cells 時每一塊的照片格子是挖空的（透明），這裡先畫照片、再疊上每一塊 */
+           gcube＝「全部照片」的色表鍵（每一格都一樣）；cubes＝色表本身（跟原生照片層同一份）。有 cells 時每一塊的照片格子是挖空的（透明），
+           這裡先畫照片、再疊上每一塊 */
         let cellList = (call.getArray("cells") as? [[String: Any]]) ?? []
         var cubeMap: [String: ABAIImageCore.Cube] = [:]
         for o in (call.getArray("cubes") as? [[String: Any]]) ?? [] {
@@ -466,6 +533,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var seriesIn: [String: Double] = [:]
         for (k, v) in (call.getObject("globalFx") ?? [:]) { if let n = v as? NSNumber { seriesIn[k] = n.doubleValue } }
         let series = seriesIn
+        /* 整體的顏色什麼時候套（跟預覽 NativeCollageLayerPlugin 的 draw、修圖同一個順序）：整體是發光類（柔光、光暈、曝光溢出…）→ 光算完才套；
+           其他算在整張上的特效 → 先套在拼好的整張上再算特效；都沒有 → 每一格各自套 */
+        let glow = ABAICollageLayerView.isGlow(series) || (spatialWork.map { ABAICollageLayerView.isGlow($0.fx) } ?? false)
+        let hold = glow || !series.isEmpty, holdKey = hold ? cellList.first?["gcube"] as? String : nil
+        let globCube: ABAIImageCore.Cube? = holdKey.flatMap { cubeTable[$0] }
+        if holdKey != nil, globCube == nil { call.reject("整體的色表不見了"); return }
         queue.async {
             autoreleasepool {
                 let big = ABAIImageCore.newFileURL(ext: "abpx")
@@ -507,7 +580,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                     try out.seek(toOffset: UInt64(W * H * 4)); out.write(Data(tail))
                     try out.close()
                     // 拼好的這張就是一般的 .abpx：照原本的 encode 編碼（保留色彩空間）
-                    guard var img = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    guard let tilesImg = ABAIImageCore.ciImage(big) else { throw NSError(domain: "tiles", code: 6) }
+                    var img = tilesImg
                     if !cellList.isEmpty {
                         var sp: ABAICollageLayerView.Spatial? = nil
                         if let s = spatialWork {
@@ -516,14 +590,20 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                             guard ims.count == layers.count else { throw NSError(domain: "tiles", code: 9) }
                             sp = .init(key: "export", layers: ims, scene: CGRect(x: 0, y: 0, width: W, height: H))
                         }
-                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H, spatial: sp) else { throw NSError(domain: "tiles", code: 7) }
+                        guard let composed = NativeImagePlugin.composePhotos(cells: cellList, cubes: cubeTable, over: img, width: W, height: H, spatial: sp, hold: hold, after: series.isEmpty ? globCube : nil) else { throw NSError(domain: "tiles", code: 7) }
                         img = composed
                     }
                     if !series.isEmpty {
                         let fctx = CIContext(options: [.workingColorSpace: ABAIImageCore.linearP3, .cacheIntermediates: false])
-                        let flat = img.composited(over: CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: W, height: H)))
-                        guard let fxd = ABAICollageLayerView.fxImage(flat, series, cap: max(W, H), ctx: fctx) else { throw NSError(domain: "tiles", code: 10) }
-                        img = fxd
+                        let full = CGRect(x: 0, y: 0, width: W, height: H)
+                        var flat = img.composited(over: CIImage(color: .black).cropped(to: full))
+                        if !glow, let g = globCube { flat = ABAIImageCore.apply(cube: g, to: flat) }
+                        /* 漏光、噪點、暗角：每一點只看自己的位置，直接算；其他交給特效引擎整張算 */
+                        guard var fxd = ABAICollageLayerView.isPointFx(series) ? ABAICollageLayerView.applyPointFx(flat, series, photo: full)
+                            : ABAICollageLayerView.fxImage(flat, series, cap: max(W, H), ctx: fctx) else { throw NSError(domain: "tiles", code: 10) }
+                        if glow, let g = globCube { fxd = ABAIImageCore.apply(cube: g, to: fxd) }
+                        /* 跟預覽一樣只有照片那幾格有特效：底色、間隔、邊框照網頁畫的那幾塊（照片格子在那幾塊上是挖空的） */
+                        img = cellList.isEmpty ? fxd : tilesImg.composited(over: fxd).cropped(to: full)
                     }
                     let data = try ABAIImageCore.encode(img, format: format, quality: quality, space: CGColorSpace(name: p3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB))
                     let file = ABAIImageCore.newFileURL(ext: format == .png ? "png" : (format == .jpeg ? "jpg" : "heic"))
@@ -541,11 +621,13 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
     /// P5：照片從原圖畫在底下（套色表），網頁畫的那一張（照片格子挖空）疊在上面，最後鋪在不透明黑底上（成品一律不透明）。
     /// 畫法跟原生照片層（NativeCollageLayerPlugin 的 draw）一樣：照片整張縮放到它的位置、只露出格子範圍（對齊像素）、色表在縮放前套。
     /// 每張照片只解到成品需要的大小（ImageIO 解碼時就縮），同一張照片多格共用一份。任何一格讀不到就整個失敗（呼叫端改走原本的存法）
-    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int, spatial: ABAICollageLayerView.Spatial? = nil) -> CIImage? {
+    static func composePhotos(cells: [[String: Any]], cubes: [String: ABAIImageCore.Cube], over tiles: CIImage, width W: Int, height H: Int, spatial: ABAICollageLayerView.Spatial? = nil,
+                              hold: Bool = false, after: ABAIImageCore.Cube? = nil) -> CIImage? {
+        /* hold＝整體有特效：每一格先不套整體的顏色。光暈層疊好之後才套（after）；整張特效的那一種由呼叫端套 */
         let Hf = CGFloat(H)
         var decoded: [String: CIImage] = [:]
         var need: [String: Int] = [:]
-        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var seam: ABAICollageLayerView.Seam? = nil; var optics: [String: Double]? = nil }
+        struct C { let path: String; let rect: CGRect; let place: CGRect; let cube: String?; var gcube: String? = nil; var seam: ABAICollageLayerView.Seam? = nil; var optics: [String: Double]? = nil }
         var list: [C] = []
         for o in cells {
             func d(_ k: String) -> CGFloat? { (o[k] as? NSNumber).map { CGFloat($0.doubleValue) } }
@@ -559,7 +641,8 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 c.seam = .init(g: g, box: CGRect(x: ex, y: ey, width: ew, height: eh), left: el, top: et, right: er, bottom: eb)
             }
             if let op = o["optics"] as? [String: Any] { c.optics = op.compactMapValues { ($0 as? NSNumber)?.doubleValue } }
-            if let k = c.cube, cubes[k] == nil { return nil }
+            c.gcube = o["gcube"] as? String
+            for k in [c.cube, c.gcube] { if let k = k, cubes[k] == nil { return nil } }
             list.append(c)
             need[p] = max(need[p] ?? 0, Int(max(iw, ih).rounded(.up)))
         }
@@ -573,11 +656,12 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         var out = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 1)).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         /* 無縫（P4）：同一組照片加權平均（公式同預覽，見 ABAICollageLayerView 的 seam 核心），整組畫完才放上去 */
         let zero = out
-        var acc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect)? = nil
+        var acc: (g: Int, sum: CIImage, cov: CIImage, clip: CGRect, glob: ABAIImageCore.Cube?)? = nil
         func flush() -> Bool {
             guard let a = acc else { return true }
             acc = nil
-            guard let k = ABAICollageLayerView.seamDiv, let res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) else { return false }
+            guard let k = ABAICollageLayerView.seamDiv, var res = k.apply(extent: a.clip, arguments: [a.sum, a.cov]) else { return false }
+            if let g = a.glob { res = ABAIImageCore.apply(cube: g, to: res) }   // 整體的顏色：融合好之後才套（同預覽）
             out = res.cropped(to: a.clip).composited(over: out)
             return true
         }
@@ -587,7 +671,10 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             let e = im.extent
             guard e.width > 0, e.height > 0 else { return nil }
             var src = im
-            if let k = c.cube, let cube = cubes[k] { src = ABAIImageCore.apply(cube: cube, to: src) }
+            /* 順序同預覽（見 NativeCollageLayerPlugin 的 draw）：發光類特效 → 照片自己的顏色 → 其他特效 → 整體的顏色 */
+            let own = c.cube.flatMap { cubes[$0] }, glob = hold ? nil : c.gcube.flatMap { cubes[$0] }
+            let late = c.optics.map(ABAICollageLayerView.isGlow) ?? false
+            if let cube = own, !late { src = ABAIImageCore.apply(cube: cube, to: src) }
             /* 12/8 深夜：照片自己的特效（跟原生照片層預覽同一套）。一般特效：在成品需要的大小（超過 4096 分條算，≤8192）算好再當作照片放上去 */
             let placeCI = CGRect(x: c.place.minX, y: Hf - c.place.maxY, width: c.place.width, height: c.place.height)
             if let o = c.optics, ABAICollageLayerView.isGeneralFx(o) {
@@ -603,19 +690,21 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 .transformed(by: CGAffineTransform(translationX: c.place.minX, y: Hf - c.place.maxY))
             if let o = c.optics, !ABAICollageLayerView.isGeneralFx(o) {
                 if ABAICollageLayerView.isPointFx(o) {
-                    guard let r = ABAICollageLayerView.applyPointFx(img.clampedToExtent().cropped(to: placeCI), o, photo: placeCI) else { return nil }
+                    guard let r = ABAICollageLayerView.applyPointFx(img.clampedToExtent().cropped(to: placeCI.integral), o, photo: placeCI) else { return nil }
                     img = r
                 } else {
                     guard let layers = ABAICollageLayerView.opticLayers(src, o, ctx: ABAIImageCore.context),
-                          let r = ABAICollageLayerView.applyOptics(img.clampedToExtent().cropped(to: placeCI), .init(key: "", layers: layers, scene: c.place), k: 1, height: Hf) else { return nil }
+                          let r = ABAICollageLayerView.applyOptics(img.clampedToExtent().cropped(to: placeCI.integral), .init(key: "", layers: layers, scene: c.place), k: 1, height: Hf) else { return nil }
                     img = r
                 }
             }
+            if let cube = own, late { img = ABAIImageCore.apply(cube: cube, to: img) }
+            if let cube = glob, c.seam == nil { img = ABAIImageCore.apply(cube: cube, to: img) }
             let l = c.rect.minX.rounded(), r = c.rect.maxX.rounded(), t = c.rect.minY.rounded(), b = c.rect.maxY.rounded()
             let clip = CGRect(x: l, y: Hf - b, width: r - l, height: b - t)
             guard clip.width > 0, clip.height > 0 else { continue }
             if let sm = c.seam {
-                if acc == nil { acc = (sm.g, zero, zero, clip) }
+                if acc == nil { acc = (sm.g, zero, zero, clip, glob) }
                 guard var a = acc else { return nil }
                 let box = CGRect(x: sm.box.minX, y: Hf - sm.box.maxY, width: sm.box.width, height: sm.box.height)
                 let band = CIVector(x: sm.left, y: sm.bottom, z: sm.right, w: sm.top)
@@ -634,6 +723,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             guard let shown = ABAICollageLayerView.applyOptics(out, sp, k: 1, height: Hf) else { return nil }
             out = shown.cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
         }
+        if let g = after { out = ABAIImageCore.apply(cube: g, to: out) }
         return tiles.composited(over: out).cropped(to: CGRect(x: 0, y: 0, width: W, height: H))
     }
 
@@ -733,7 +823,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
                 if url.standardizedFileURL.path.hasPrefix(ABAIImageCore.tempDir.standardizedFileURL.path) { try FileManager.default.moveItem(at: url, to: dest) }
                 else { try FileManager.default.copyItem(at: url, to: dest) }
                 call.resolve(["path": dest.path])
-            } catch { call.reject(error.localizedDescription) }
+            } catch { call.reject(error.localizedDescription, ABAIImageCore.isDiskFull(error) ? "disk_full" : nil) }
         }
     }
 

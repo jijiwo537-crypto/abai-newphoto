@@ -28,7 +28,7 @@ export function paintTrackingMaterials(canvas,source,options){
  try{
   let s=states.get(canvas);if(s===false)return false;
   if(!s){
-   const gl=canvas.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:true});if(!gl){states.set(canvas,false);return false;}
+   const gl=canvas.getContext('webgl',{alpha:false,antialias:false, depth: false, stencil: false,preserveDrawingBuffer:true});if(!gl){states.set(canvas,false);return false;}
    const shader=(type,src)=>{const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));return sh;};
    const program=gl.createProgram();
    gl.attachShader(program,shader(gl.VERTEX_SHADER,'attribute vec2 p;uniform vec2 size;uniform vec4 rect;varying vec2 uv;void main(){vec2 q=rect.xy+p*rect.zw;uv=vec2(q.x/size.x,1.-q.y/size.y);gl_Position=vec4(uv*2.-1.,0.,1.);}'));

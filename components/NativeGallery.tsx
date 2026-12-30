@@ -1,3 +1,6 @@
+import { recoveryMessage } from '../utils/shellRecovery';
+import { ALBUM_SHEET_CLOSE_MS, ALBUM_SHEET_EASE, albumBackdropStyle, albumSheetStyle, albumSheetHasExited } from '../utils/albumSheetMotion';
+import { markMediaPickerExit } from '../utils/pickerVisibility';
 import { BATCH_RAW_NOTE } from '../utils/batchLimit';
 /* App 自己的相簿畫面（只在 App 裡出現，網頁版不會載入）。
  *
@@ -11,7 +14,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   type GalleryFilter, type LibraryAlbum, type LibraryAsset, type LibraryStatus, type PhotoLibraryApi,
   cachedThumb, exportAssets, prefetchThumbs, requestThumb, setThumbSource,
-  isThumbDecoded, cachedFirstPage, rememberFirstPage, bigThumb, rawHeroThumb, rawAssetIds,
+  isThumbDecoded, cachedFirstPage, rememberFirstPage, FIRST_SCREEN, bigThumb, rawHeroThumb, rawAssetIds,
 } from '../utils/nativeGallery';
 import { haptic } from '../utils/haptics';
 import { ImportSpinner } from './BusySpinner';
@@ -23,7 +26,7 @@ export type PickMode = 'edit' | 'collage' | 'batch';
 const PICK_MODES: [PickMode, string][] = [['edit', '編輯'], ['collage', '拼圖'], ['batch', '批量編輯']];
 /** 簡易拼圖：一次 2～9 張 */
 const COLLAGE_MIN = 2, COLLAGE_MAX = 9;
-const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+const EASE = ALBUM_SHEET_EASE;
 
 const CSS = `
 @keyframes abg-pop { from { transform: scale(.86); opacity: 0 } to { transform: scale(1); opacity: 1 } }
@@ -82,9 +85,10 @@ const Cell = React.memo(function Cell({ a, order, multi, onTap, raw = false }: {
       {!loaded && <span className="skel" />}
       {url && <img src={url} alt="" draggable={false} className={loaded ? 'on' : ''} style={instant ? { transition: 'none' } : undefined} onLoad={() => setLoaded(true)} />}
       {a.video && (
-        <span className="absolute left-0 right-0 bottom-0 h-7 flex items-end justify-end px-1.5 pb-1 text-[11px] font-semibold text-white pointer-events-none"
-          style={{ background: 'linear-gradient(to top, rgba(0,0,0,.55), transparent)' }}>
-          {fmtDuration(a.duration)}
+        <span className="absolute left-0 right-0 bottom-0 h-7 flex items-end justify-end px-1.5 pb-1 text-[11px] font-semibold text-white pointer-events-none">
+          <span aria-hidden="true" className="gallery-video-fade absolute inset-0"
+            style={{ '--abai-fade-fallback': 'linear-gradient(to top, rgba(0,0,0,.55), transparent)' } as React.CSSProperties} />
+          <span className="relative">{fmtDuration(a.duration)}</span>
         </span>
       )}
       {/* RAW 照片：左下角標 RAW（跟照片 App 一樣） */}
@@ -146,7 +150,8 @@ export const NativeGallery: React.FC<{
   trayHint?: string;
   initialMode?: PickMode;
   onMode?: (mode: PickMode) => void;
-}> = ({ api, limit: baseLimit, filter, onClose, noAlpha = false, hero, quiet = false, rawLimit: baseRawLimit = 0, onInstant, onInstantFail, modes = false, initialMode = 'edit', onMode, trayHint = '' }) => {
+  onExternalImportCover?: (visible: boolean) => void;
+}> = ({ api, limit: baseLimit, filter, onClose, noAlpha = false, hero, quiet = false, rawLimit: baseRawLimit = 0, onInstant, onInstantFail, modes = false, initialMode = 'edit', onMode, onExternalImportCover, trayHint = '' }) => {
   const [mode, setModeState] = useState<PickMode>(initialMode);
   /* 這一種模式能選幾張：編輯 1 張、拼圖最多 9 張、批量照呼叫端給的上限 */
   const limit = !modes ? baseLimit : mode === 'edit' ? 1 : mode === 'collage' ? COLLAGE_MAX : baseLimit;
@@ -154,7 +159,10 @@ export const NativeGallery: React.FC<{
   const minPick = modes && mode === 'collage' ? COLLAGE_MIN : 1;
   const multi = limit !== 1;
   const [shown, setShown] = useState(false);              // 滑上來的動畫
-  const [status, setStatus] = useState<LibraryStatus | 'checking'>('checking');
+  const [status, setStatus] = useState<LibraryStatus | 'checking' | 'error'>('checking');
+  const [accessAttempt, setAccessAttempt] = useState(0);
+  /** 相簿第一頁讀取失敗（R23）：不能顯示成「這裡沒有照片」，要說讀不到並可重試 */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [albums, setAlbums] = useState<LibraryAlbum[]>([]);
   const [album, setAlbum] = useState<LibraryAlbum>({ id: 'recents', title: '最近項目', count: 0, cover: '' });
   const [albumOpen, setAlbumOpen] = useState(false);
@@ -189,6 +197,11 @@ export const NativeGallery: React.FC<{
   const loadingRef = useRef(false);
   const genRef = useRef(0);
   const closedRef = useRef(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const closingResult = useRef<{ files: File[] | null } | null>(null);
+  const [closing, setClosing] = useState(false);
+  const cancelExitMarked = useRef(false);
+
   const headerRef = useRef<HTMLDivElement>(null);
   const [headerH, setHeaderH] = useState(56);
   const exportingRef = useRef(false);
@@ -202,20 +215,57 @@ export const NativeGallery: React.FC<{
     /* 選好了：不要往下滑（滑動中轉圈會跟著移動），直接交出去，
        接手的匯入畫面是同一個位置、同一款的黑底轉圈 */
     if (files && files.length) { onClose(files); return; }
+    closingResult.current = { files };
+    setClosing(true);
     setShown(false);
-    setTimeout(() => onClose(files), 480);
   }, [onClose]);
 
+  // Release control on the actual last frame, not on a fixed timer which
+  // may run too soon (interrupted transition) or too late (no animation).
+  useLayoutEffect(() => {
+    if (!closing) return;
+    const el = sheetRef.current;
+    let r = 0;
+    const reachedBottom = () => !el || !el.isConnected
+      || el.getBoundingClientRect().top >= (el.parentElement?.getBoundingClientRect().bottom ?? window.innerHeight) - 0.02;
+    const settle = () => {
+      // At the tail of an ease-out the sheet may almost touch the bottom
+      // several frames early. Do not treat that as a completed transition.
+      if (!albumSheetHasExited(el)) { r = requestAnimationFrame(settle); return; }
+      const result = closingResult.current;
+      closingResult.current = null;
+      if (result) onClose(result.files);
+    };
+    const end = (e: TransitionEvent) => {
+      if (e.target !== el || e.propertyName !== 'transform' || !reachedBottom()) return;
+      cancelAnimationFrame(r);
+      settle();
+    };
+    el?.addEventListener('transitionend', end);
+    r = requestAnimationFrame(() => {
+      if (!cancelExitMarked.current && closingResult.current?.files?.length === 0 && !reachedBottom()) {
+        cancelExitMarked.current = true;
+        const transform = el?.getAnimations?.().find(a => (a as CSSTransition).transitionProperty === 'transform');
+        const duration = transform?.effect?.getComputedTiming().endTime;
+        markMediaPickerExit('gallery', typeof duration === 'number' && Number.isFinite(duration) ? duration : ALBUM_SHEET_CLOSE_MS);
+      }
+      settle();
+    });
+    return () => { cancelAnimationFrame(r); el?.removeEventListener('transitionend', end); };
+  }, [closing, onClose]);
+
   useLayoutEffect(() => { setThumbSource(api); }, [api]);
-  /* 滑上來之前先等第一屏的縮圖都準備好（預熱過的話幾乎是立刻），最多等 0.6 秒 ——
+  /* 滑上來之前先等第一屏的縮圖都準備好（預熱過的話幾乎是立刻），最多等 0.1 秒（點了就要有反應；超過就先滑上來、縮圖淡入）——
      使用者看到的相簿一出來就是完整的，不是一片灰再一格一格出現 */
   useLayoutEffect(() => {
     const t0 = performance.now();
     let r = 0;
+    prefetchThumbs(itemsRef.current.slice(0, FIRST_SCREEN).map(a => a.id));
     const tick = () => {
-      const first = itemsRef.current.slice(0, 18);
+      if (closedRef.current) return;
+      const first = itemsRef.current.slice(0, FIRST_SCREEN);
       const ready = first.length > 0 && first.every(a => isThumbDecoded(a.id));
-      if (ready || performance.now() - t0 > 600) { setShown(true); return; }
+      if (ready || performance.now() - t0 > 100) { setShown(true); return; }
       r = requestAnimationFrame(tick);
     };
     r = requestAnimationFrame(tick);
@@ -230,10 +280,10 @@ export const NativeGallery: React.FC<{
         let { status: s } = await api.access();
         if (s === 'notDetermined') s = (await api.request()).status;
         if (alive) setStatus(s);
-      } catch { if (alive) setStatus('denied'); }
+      } catch { if (alive) setStatus('error'); }
     })();
     return () => { alive = false; };
-  }, [api]);
+  }, [api, accessAttempt]);
 
   const loadPage = useCallback(async (reset: boolean) => {
     if (loadingRef.current && !reset) return;
@@ -241,9 +291,10 @@ export const NativeGallery: React.FC<{
     const gen = reset ? ++genRef.current : genRef.current;
     try {
       const offset = reset ? 0 : items.length;
+      { const qf = (window as any).__abaiQAFailGalleryLoad; if (reset && typeof qf === 'number' && qf > 0) { (window as any).__abaiQAFailGalleryLoad = qf - 1; throw new Error('qa-gallery-load'); } }   // 實機測試掛勾（R23）
       const r = await api.assets({ album: album.id, filter, offset, limit: PAGE });
       if (gen !== genRef.current) return;
-      setTotal(r.total);
+      setTotal(r.total); if (reset) setLoadFailed(false);
       if (reset) prefetchThumbs(r.items.slice(0, 60).map(a => a.id));
       // 記下第一頁：下次打開相簿直接用它先畫
       if (reset && album.id === 'recents') rememberFirstPage(filter, r);
@@ -258,7 +309,7 @@ export const NativeGallery: React.FC<{
         });
       }
     } catch {
-      if (gen === genRef.current && reset) { setItems([]); setTotal(0); }
+      if (gen === genRef.current && reset) { setItems([]); setTotal(0); setLoadFailed(true); }
     } finally {
       if (gen === genRef.current) loadingRef.current = false;
     }
@@ -317,7 +368,7 @@ export const NativeGallery: React.FC<{
       } catch (e: any) {
         haptic('error');
         onInstantFail?.();
-        alert(`照片讀不進來：${String(e?.message ?? e ?? '請再試一次')}`);
+        alert(recoveryMessage(e, 'gallery'));
         onClose([]);
       }
       return;
@@ -326,6 +377,7 @@ export const NativeGallery: React.FC<{
     /* 單張 RAW：不播過場（RAW 要先解析一段時間，飛完會停在那裡等），改成直接顯示「解析 RAW」的載入畫面 */
     /* 選到的照片裡有 RAW（單張或批量）：轉圈的字改成「正在解析RAW」 */
     const raws = await rawAssetIds(ids);
+    if (closedRef.current) return;
     const isRaw = ids.length === 1 && raws.has(ids[0]);
     if (raws.size) setRawImportHint(true);
     if (hero && ids.length === 1 && !isRaw && heroAllowed()) {
@@ -338,21 +390,24 @@ export const NativeGallery: React.FC<{
       const a = itemsRef.current.find(x => x.id === ids[0]);
       beginToolEntrance(hero, a && a.w && a.h ? a.w / a.h : undefined);
     }
+    onExternalImportCover?.(true);
     setExporting(true);
     try {
       const files = await exportAssets(ids);
       close(files);
     } catch (e: any) {
+      if (closedRef.current) return;
       cancelImportHero();
       cancelToolEntrance();
       setRawImportHint(false);
       exportingRef.current = false;
       setExporting(false);
+      onExternalImportCover?.(false);
       haptic('error');
-      alert(`照片讀不進來：${String(e?.message ?? e ?? '請再試一次')}`);
+      alert(recoveryMessage(e, 'gallery'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [close, hero, modes, onMode, onInstant, onInstantFail, onClose]);
+  }, [close, hero, modes, onMode, onInstant, onInstantFail, onClose, onExternalImportCover]);
 
   /* 用 ref 記目前選了哪些：點一下不會讓上千格全部重畫 */
   const pickedRef = useRef<string[]>([]);
@@ -453,17 +508,14 @@ export const NativeGallery: React.FC<{
     return () => ro.disconnect();
   }, []);
 
-  const sheet: React.CSSProperties = {
-    transform: shown ? 'translateY(0)' : 'translateY(100%)',
-    /* 上來 0.56 秒、下去 0.46 秒（原本 0.42 秒太快） */
-    transition: `transform ${shown ? '.56s' : '.46s'} ${EASE}`,
-  };
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sheet = albumSheetStyle(shown, reducedMotion);
 
   return (
     <div className="fixed inset-0 z-[10000] select-none" style={{ WebkitUserSelect: 'none' }}>
       <style>{CSS}</style>
-      <div className="absolute inset-0 bg-black" style={{ opacity: shown ? 0.6 : 0, transition: `opacity ${shown ? '.48s' : '.4s'} ease` }} />
-      <div className="absolute inset-0 flex flex-col bg-black text-white" style={sheet}>
+      <div className="absolute inset-0 bg-black" style={albumBackdropStyle(shown, reducedMotion)} />
+      <div ref={sheetRef} data-gallery-sheet data-gallery-closing={closing || undefined} inert={closing} className="absolute inset-0 flex flex-col bg-black text-white" style={sheet}>
         {/* 上方：返回（ㄑ）／相簿名稱 */}
         <div ref={headerRef} className="relative z-20 shrink-0 bg-black/85 backdrop-blur-xl" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
           <div className="h-12 px-2 grid grid-cols-[1fr_auto_1fr] items-center">
@@ -502,7 +554,7 @@ export const NativeGallery: React.FC<{
             <div className="px-4 pb-2.5 flex items-center gap-3 text-[12.5px] text-white/65">
               <span className="flex-1 leading-snug">你只開放了部分照片給 ABAI。</span>
               <button type="button" className="shrink-0 h-7 px-3 rounded-full bg-white/15 text-white text-[12.5px] font-semibold active:opacity-60"
-                onClick={() => { haptic('tick'); void api.manageLimited().then(() => reload()); }}>選更多照片</button>
+                onClick={() => { haptic('tick'); void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access'))); }}>選更多照片</button>
             </div>
           )}
           {multi && limit > 1 && ok && !quiet && !(modes && mode === 'collage') && (
@@ -542,6 +594,11 @@ export const NativeGallery: React.FC<{
 
         {/* 照片方格 */}
         <div ref={scrollRef} className="flex-1 min-h-0 abg-scroll">
+          {status === 'error' && <div className="p-6 text-center" role="alert">
+            無法確認相簿權限。<button className="p-3 underline" onClick={() => {
+              setStatus('checking'); setAccessAttempt(n => n + 1);
+            }}>重試</button>
+          </div>}
           {status === 'checking' && <div className="h-full flex items-center justify-center"><Spinner /></div>}
 
           {(status === 'denied' || status === 'restricted') && (
@@ -564,12 +621,19 @@ export const NativeGallery: React.FC<{
             </div>
           )}
 
-          {ok && total === 0 && (
+          {ok && loadFailed && (
+            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" role="alert">
+              <span>無法讀取相簿。</span>
+              <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
+                onClick={() => { haptic('tick'); reload(); }}>重試</button>
+            </div>
+          )}
+          {ok && total === 0 && !loadFailed && (
             <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3">
               <span>{filter === 'videos' ? '這裡沒有影片' : '這裡沒有照片'}</span>
               {status === 'limited' && (
                 <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
-                  onClick={() => void api.manageLimited().then(() => reload())}>選更多照片</button>
+                  onClick={() => void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access')))}>選更多照片</button>
               )}
             </div>
           )}
@@ -634,7 +698,7 @@ export const NativeGallery: React.FC<{
 
         {/* 把原檔拿出來的時候 */}
         {/* 讀原檔時：跟接下來匯入畫面一模一樣的黑底轉圈，兩段接起來看起來就是同一個 */}
-        {exporting && (
+        {exporting && !onExternalImportCover && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-black">
             <ImportSpinner belowStatusBar />
           </div>

@@ -24,6 +24,7 @@ export const nativeFlag = (key: string): boolean => {
 /** 12/11：拼圖原生那幾段（整體特效、單張特效交給原生）跟原生照片層一起預設打開：App 裡沒設定＝開、'0' 關。
  *  （之前用 nativeFlag 預設關，只有跑過專業測試的手機被測試打開，一般使用者其實走網頁畫法） */
 export const nativeOnFlag = (key: string): boolean => {
-  if (!isNative()) return false;
+  /* 測試頁的假原生層（tests/native-parity/scene/soloLayer.ts）指定的開關也算開著：瀏覽器裡才比得到「交給原生的資料」 */
+  if (!isNative() && !(globalThis as any).__abaiFakeLayer?.flags?.includes(key)) return false;
   try { return localStorage.getItem(key) !== '0'; } catch { return true; }
 };

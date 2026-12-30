@@ -1,0 +1,18 @@
+{
+ "chromium/chrome:backdrop-masks": "675x675:c0af0972a3b982773872aedee262f20253e31675d5df2272fa22ff5894d236f1",
+ "chromium/chrome:mask-right-star": "1012x675:77b677acd7c8afc755ce843e6f7c8484aae68ac40a59a5a9bd09bc4524335fd0",
+ "chromium/chrome:mask-bottom-dots": "900x900:9def52db292c92403aa9c5c974bf6331a8551ec881589a7f2f06747699283109",
+ "chromium/chrome:around-glow-link": "540x675:191e1f221e35b8174d6b31e1302ea8d619ab5136f1ba6529d940625c820e775d",
+ "chromium/chrome:gingham": "1012x675:57b83a1c8e04b501b32fedf751d5917bae0ba2c07e539c64615aeae97f22081a",
+ "chromium/chrome:stripes": "900x900:614ed590e0679b54fbe023cad33f11062c6754075bbf326439df0e47986a3568",
+ "chromium/chrome:full-objects": "675x675:bcf0f890d4b1c443f636220ef6b92f7145c648bb32277dc45ba574cda6b91d47",
+ "chromium/chrome:multi-photo": "1012x675:934a2eaa528b641e3e5c2f9959b8d2d9efecfdd3369c06a29f360471705cae80",
+ "chromium/chrome:layout-two-pages#1": "2824x5020:f85353f5704991c5ec91b144e3fda84ffa332c5a49bc38e4aaab4eb6df4e6ba9",
+ "chromium/chrome:layout-two-pages#2": "2824x5020:ba151eee1a1693b05c7c9c0dbb460d1e99da785bb4a621218c7c3077453d5873",
+ "chromium/chrome:layout-floating-photo#1": "2824x5020:f7d7ca9e3d2f5dd0c0e5968024f5ce4bde275ee3b8de9d9b5abaed6656c2659b",
+ "chromium/chrome:layout-floating-photo#2": "2824x5020:ba151eee1a1693b05c7c9c0dbb460d1e99da785bb4a621218c7c3077453d5873",
+ "chromium/chrome:glow-right-star": "1012x675:ffdae208cbbc865d6d6e3551dad5f9e326a700d0ad1fb98c8fad863d29c901a2",
+ "chromium/chrome:glow-link-heart": "1012x675:f99300d8a62852419c89c0f1a4cf6cddd40fc2f85f0067f663859a0097f27140",
+ "chromium/chrome:glow-shapes": "675x675:2c44db4ec2e81feaa4f1ade2c4e4db44d040bddbb2fcacad44d39d9b5ce7b305",
+ "chromium/chrome:glow-holes": "675x675:e86decb63cbf2e049db596a5ba4fbbef994637c0d12d60454338b5d22b2fcbf4"
+}

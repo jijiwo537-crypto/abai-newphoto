@@ -41,7 +41,7 @@ export class CreativeViewportFeatherSurface {
         const c=get2dWide(cv)!;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);c.globalCompositeOperation='source-over';
         c.setTransform(m.a,0,0,m.d,(x*m.a+m.e)-l,(y*m.d+m.f)-t);
         c.save();c.beginPath();c.rect(g.ex,g.ey,g.ew,g.eh);c.clip();c.fillStyle='#121212';c.fillRect(g.ex,g.ey,g.ew,g.eh);
-        if(image){const tr=seamImageTransform({url:p.src,zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
+        if(image){const tr=seamImageTransform({zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
           c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(image,tr.cx+tr.tx-p.width*tr.scale/2,tr.cy+tr.ty-p.height*tr.scale/2,p.width*tr.scale,p.height*tr.scale);}
         c.restore();c.globalCompositeOperation='destination-in';
         const hx=this.horizontal,vy=this.vertical;

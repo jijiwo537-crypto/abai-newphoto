@@ -18,7 +18,7 @@ test('seams retain their stacking order and reveal only after settle, with a fad
   assert.match(seams, /settledSortSeams/);
   assert.match(seams, /globalAlpha = t \* t \* \(3 - 2 \* t\)/);
   assert.match(seams, /z: 400000/);
-  assert.match(source, /flushSync\(\(\) => setDragSettle\(t < 1/);
+  assert.match(source, /flushSync\(\(\)=>\{setDragSettle\(t<1\?/);
   assert.match(source, /dx: dragSettle\.x, s: dragSettle.s, live: true/);
 });
 

@@ -1,3 +1,4 @@
+import { retireGl } from './glRetire';
 /**
  * RAW 的即時沖洗（網頁 GPU 版）
  *
@@ -476,6 +477,6 @@ export class RawGpu {
     this.fbs.clear();
     gl.deleteTexture(this.lin); gl.deleteTexture(this.base); if (this.cube) gl.deleteTexture(this.cube); if (this.match) gl.deleteTexture(this.match); if (this.lowCube) gl.deleteTexture(this.lowCube);
     gl.deleteProgram(this.prog); if (this.fxProg) { gl.deleteProgram(this.fxProg.down); gl.deleteProgram(this.fxProg.blur); gl.deleteProgram(this.fxProg.fx); }
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    retireGl(gl);
   }
 }

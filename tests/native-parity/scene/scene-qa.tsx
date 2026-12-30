@@ -15,6 +15,9 @@ import { applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, w
 import { awaitPhotoIdle } from '../../../utils/photoInteractionIdle';
 import { warmLowfiLut } from '../../../utils/lowfiLut';
 import { PhotoSceneColour, supportsSceneColour } from '../../../utils/photoSceneColour';
+import { fake, installFakeLayer, soloCompare, soloDump, soloFx } from './soloLayer';
+import { FX_DEFS } from '../../../utils/glEffects';
+import { shapePickerSections } from '../../../utils/layoutShapes';
 // 網頁版的 GPU 功能：跟 CollageTool 傳進去的同一批（比的是「狀態轉換」對不對，不是特效實作）
 const gpu = { sliderHeld, CreativeSeamless, applyPhotoFx, supportsResidentPhotoEffects, hasPhotoFx, getLoadedLut, warmPhotoFxSurface, warmPhotoSceneColour, awaitPhotoIdle, warmLowfiLut, PhotoSceneColour, supportsSceneColour };
 
@@ -35,10 +38,31 @@ const holesIn = (n: number, w: number, h: number) => Array.from({ length: n }, (
   const cols = Math.ceil(Math.sqrt(n * w / h)), rows = Math.ceil(n / cols), cx = i % cols, cy = Math.floor(i / cols);
   return { id: `h${i}`, x: (cx + .5 + (i % 3 - 1) * .15) * w / cols, y: (cy + .5 + (i % 2 ? .2 : -.2)) * h / rows, randomFactor: (i * 37 % 10) - 5, angle: (i * 23) % 60 };
 });
+/* 面板上的每一種圖形＋各種文字，一頁 15 個（?page=第幾頁）；輪流帶上旋轉、發光、半透明、描邊、虛線 */
+const everyObject = (() => {
+  const T = [{}, { bold: true, strokeWidth: 3, strokeColor: '#ff2d55' }, { glow: 14, glowColor: '#5ac8fa' }, { shadowAmt: 60 }, { bgOn: true, bgColor: '#ff9500', bgAlpha: 80 }, { color2: '#ff375f' }, { depth: 40, depthColor: '#5856d6' }, { strokeWidth: 2, stroke2Width: 3, stroke2Color: '#ffcc00' }, { underline: true, alpha: .5 }, { fontFamily: 'Inter', italic: true }];
+  const all: any[] = [...T.map(t => (i: number) => text({ size: 34, w: 180, h: 48, rot: i * 13 % 50 - 25, ...t }))];
+  for (const [, list] of shapePickerSections()) for (const it of list as any[]) all.push((i: number) => { const w = 130, h = it.ratio ? Math.max(4, Math.min(190, Math.round(w * it.ratio))) : w;
+    return { type: 'shape', kind: it.kind, hole: it.hole, filled: it.filled, shapeItemId: it.id, lineBase: Math.max(w, h), textureBaseW: w, textureBaseH: h, lineW: 6, dash: i % 7 === 3 ? 8 : 0, color: ['#ffd60a', '#ffffff', '#34c759'][i % 3], glow: i % 4 === 1 ? 40 : 0, glowColor: '#5ac8fa', opacity: i % 5 === 2 ? 60 : 100, w, h, rot: (it.rot || 0) + i * 17 % 60 - 30 }; });
+  const page = +(params.get('page') || 0), n = 15; (window as any).__abaiPages = Math.ceil(all.length / n);
+  return all.slice(page * n, page * n + n).map((f, i) => { const o = f(page * n + i); return { id: `e${page * n + i}`, ...o, ...{ id: `e${page * n + i}` }, x: (i % 5 + .5) * 202 - o.w / 2, y: (Math.floor(i / 5) + .5) * 225 - o.h / 2 }; });
+})();
 export const CASES: Record<string, any> = {
+  'every-object': { layout: 'image-full', canvasRatio: '3:2', holeCount: 0, holes: [], multi: true, objects: everyObject },
   'mask-right-star': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', holes: holesIn(18, 300, 650) },
   'mask-bottom-dots': { layout: 'mask-bottom', canvasRatio: '1:1', holeCount: 12, holeType: 'heart', holeSize: 35, holes: holesIn(12, 880, 280), patternType: 'dot', dotSize: 15, dotGap: 0, maskColor: '#f4b6c2' },
   'around-glow-link': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 10, holeType: 'circle', holeSize: 45, holes: holesIn(10, 520, 660), holeGlow: 60, linkMode: 'solid', maskColor: '#1f2a44' },
+  /* 圖案發光的邊：各種形狀、亮光＋深色照片、兩側都有（使用者 12/27：圖案周圍有深色鋸齒邊） */
+  ...Object.fromEntries(['star', 'circle', 'heart'].flatMap(k => [
+    [`glow-right-${k}`, { layout: 'mask-right', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 300, 650), holeGlow: 60, holeGlowColor: '#ffffff', maskColor: '#f4b6c2' }],
+    [`glow-dark-${k}`, { layout: 'mask-right', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 300, 650), holeGlow: 60, holeGlowColor: '#ffffff', maskColor: '#101014' }],
+    [`glow-link-${k}`, { layout: 'mask-right', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 300, 650), holeGlow: 60, holeGlowColor: '#ffffff', linkMode: 'solid', maskColor: '#ffffff' }],
+    [`glow-full-${k}`, { layout: 'image-full', canvasRatio: '3:2', holeCount: 12, holeType: k, holeSize: 40, holes: holesIn(12, 900, 600), holeGlow: 60, holeGlowColor: '#ffffff', maskColor: '#ffffff' }],
+  ])),
+  'glow-shapes': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, holes: [], objects: ['star', 'heart', 'circle', 'triangle', 'square'].flatMap((kind, i) => [true, false].flatMap((filled, j) => ([['#ffffff', '#ffffff'], ['#ffd60a', '#ff2d55']] as const).map(([color, glowColor], q) =>
+    ({ id: `g${i}${j}${q}`, type: 'shape', kind, filled, color, glow: 60, glowColor, x: 30 + i * 195, y: 30 + (j * 2 + q) * 240, w: 130, h: 130, rot: i * 11, lineW: 8, dash: 0 })))) },
+  'glow-holes': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, holes: [], objects: ['star', 'heart', 'love', 'flower', 'bow'].flatMap((hole, i) => [true, false].flatMap((filled, j) => ([['#ffffff', '#ffffff'], ['#ffd60a', '#ff2d55']] as const).map(([color, glowColor], q) =>
+    ({ id: `h${i}${j}${q}`, type: 'shape', kind: 'hole', hole, filled, color, glow: 60, glowColor, x: 30 + i * 195, y: 30 + (j * 2 + q) * 240, w: 130, h: 130, rot: i * 11, lineW: 8, opacity: q ? 50 : 100 })))) },
   'gingham': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 8, holeType: 'circle', holes: holesIn(8, 300, 650), patternType: 'gingham', maskColor: '#c7e8c0' },
   'stripes': { layout: 'mask-bottom', canvasRatio: '1:1', holeCount: 8, holeType: 'square', holes: holesIn(8, 880, 280), patternType: 'stripe', maskColor: '#ffd6a5' },
   'full-objects': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, objects: [
@@ -49,13 +73,57 @@ export const CASES: Record<string, any> = {
     { id: 'm1', type: 'shape', kind: 'mask-frost', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 180, y: 160, w: 360, h: 300, rot: 8, lineW: 6, dash: 0 },
     { id: 'm2', type: 'shape', kind: 'mask-bricks', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 380, y: 420, w: 300, h: 260, rot: -6, lineW: 6, dash: 0 },
     { id: 'm3', type: 'shape', kind: 'mask-mosaic', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 60, y: 480, w: 260, h: 240, rot: 0, lineW: 6, dash: 0 } ] },
+  /* 毛玻璃類遮罩疊在多張照片＋圖案上（最重的組合：玻璃下面有照片、遮罩、圖案、文字） */
+  'glass-multi': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 6, holeType: 'star', holes: holesIn(6, 300, 650), multi: true, objects: [
+    text({ id: 't1', x: 120, y: 200 }),
+    { id: 'm1', type: 'shape', kind: 'mask-frost', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 300, y: 180, w: 420, h: 320, rot: 8, lineW: 6, dash: 0 },
+    { id: 'm2', type: 'shape', kind: 'mask-negative', filled: true, color: '#ffffff', glow: 0, glowColor: '#ffffff', x: 60, y: 380, w: 260, h: 200, rot: -6, lineW: 6, dash: 0 },
+    text({ id: 't2', x: 420, y: 60, size: 60 }) ] },
   /* 影片當底＋照片（影片當底時，其餘照片一律變成浮動物件）：一張原樣、一張旋轉＋調色＋暗角 */
   'video-photo': { layout: 'image-full', canvasRatio: '4:5', holeCount: 0, objects: [
     { id: 'ph1', type: 'image', src: URL.createObjectURL(files[1]), x: 60, y: 80, w: 360, h: 270, rot: 0 },
     { id: 'ph2', type: 'image', src: URL.createObjectURL(files[2]), x: 380, y: 480, w: 400, h: 300, rot: -9, fx: { contrast: 30, sat: 25, vignette: 60 } },
     text({ y: 820 }) ] },
   'multi-photo': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 6, holeType: 'star', holes: holesIn(6, 300, 650), multi: true },
+  /* 整張由原生畫（solo.cjs）另外加的：佔比小於 1 的多張照片、遮罩在左／上／四周、放在遮罩下面的物件、沒有洞、空格子、無縫 */
+  'solo-left-multi': { layout: 'mask-left', canvasRatio: '3:2', maskScale: .6, holeCount: 8, holeType: 'star', holeSize: 45, holes: holesIn(8, 300, 650), maskColor: '#31456a', multi: true },
+  'solo-top-below': { layout: 'mask-top', canvasRatio: '1:1', maskScale: .7, holeCount: 8, holeType: 'heart', holeSize: 60, holes: holesIn(8, 880, 280), maskColor: '#ffd6a5', multi: true, objects: [
+    text({ id: 'b1', below: true, x: 60, y: 60, w: 420, h: 120, size: 90, color: '#101010' }),
+    { id: 'b2', type: 'shape', kind: 'heart', below: true, filled: true, color: '#ff375f', glow: 30, glowColor: '#ff375f', x: 480, y: 90, w: 260, h: 240, rot: 12, lineW: 6, dash: 0 },
+    text({ id: 'a1', x: 200, y: 560 }) ] },
+  'solo-text-holes': { layout: 'mask-bottom', canvasRatio: '1:1', maskScale: .8, holeCount: 6, holeType: 'text', customText: 'AB', holeSize: 70, holes: holesIn(6, 880, 280), maskColor: '#223322', linkMode: 'solid', objects: [
+    text({ id: 'b1', below: true, x: 100, y: 700, w: 600, h: 120, size: 100, color: '#ffffff' }) ] },
+  'solo-around-multi': { layout: 'mask-around', canvasRatio: '4:5', maskScale: .5, holeCount: 10, holeType: 'circle', holeSize: 45, holes: holesIn(10, 520, 660), maskColor: '#1f2a44', multi: true },
+  'solo-full-multi': { layout: 'image-full', canvasRatio: '1:1', holeCount: 0, multi: true, objects: [text({})] },
+  'solo-no-holes': { layout: 'mask-right', canvasRatio: '3:2', maskScale: .45, holeCount: 0, holes: [], patternType: 'dot', dotSize: 18, dotGap: 10, maskColor: '#c7e8c0', multi: true },
+  'solo-empty-cell': { layout: 'mask-bottom', canvasRatio: '1:1', maskScale: .5, holeCount: 5, holeType: 'square', holeSize: 60, holes: holesIn(5, 880, 280), maskColor: '#445566', multi: true, emptyCell: 1 },
+  'solo-seam': { layout: 'mask-right', canvasRatio: '3:2', maskScale: .6, holeCount: 5, holeType: 'circle', holeSize: 60, holes: holesIn(5, 300, 650), maskColor: '#665544', multi: true, patch: { seamless: true, seamlessAmount: 60 } },
+  'solo-around-seam': { layout: 'mask-around', canvasRatio: '4:5', maskScale: .5, holeCount: 6, holeType: 'circle', holeSize: 60, holes: holesIn(6, 520, 660), maskColor: '#665544', multi: true, patch: { seamless: true, seamlessAmount: 40 } },
 };
+/* 「全部照片」「單張照片」的特效（?simple&plain&solo，見 fx.cjs）：每一種特效單獨開，再加上常見的搭配（特效＋調色、單張＋整體、無縫） */
+const FX_ONE: Record<string, any> = { soft: { soft: 60, softThreshold: 80, softRadius: 100 }, fringe: { fringeIntensity: 60, fringeSize: 10, fringeFeather: 100 }, blur: { blur: 8 },
+  leak: { leakOpacity: 60 }, noise: { colorNoise: 50 }, vignette: { vignette: 60 }, ...Object.fromEntries(FX_DEFS.map(d => [d.id, { [d.id]: d.onAmount ?? 60 }])) };
+for (const [id, fx] of Object.entries(FX_ONE)) { CASES[`fx-all-${id}`] = { patch: { globalFx: fx } }; CASES[`fx-one-${id}`] = { photoFx: { 1: fx } }; }
+Object.assign(CASES, {
+  'fx-mix-all-vhs-colour': { patch: { globalFx: { fxVhs: 60, exposure: 20, contrast: 20 } } },
+  'fx-mix-all-y2k-colour': { patch: { globalFx: { fxY2k: 60, exposure: -30 } } },
+  'fx-mix-all-soft-colour': { patch: { globalFx: { ...FX_ONE.soft, exposure: -30 } } },
+  'fx-mix-all-fringe-colour': { patch: { globalFx: { ...FX_ONE.fringe, contrast: 40, exposure: 20, temp: 30 } } },
+  'fx-mix-all-blur-colour': { patch: { globalFx: { blur: 8, contrast: 40 } } },
+  'fx-mix-all-noise-colour': { patch: { globalFx: { colorNoise: 50, exposure: 20 } } },
+  'fx-mix-one-soft-colour': { photoFx: { 0: { ...FX_ONE.soft, exposure: -30 } } },
+  'fx-mix-one-y2k-colour': { photoFx: { 0: { fxY2k: 60, exposure: -30 } } },
+  'fx-mix-one-vhs-colour': { photoFx: { 0: { fxVhs: 60, exposure: 20, contrast: 20 } } },
+  'fx-mix-one-vhs-all-colour': { photoFx: { 1: { fxVhs: 60 } }, patch: { globalFx: { exposure: 20, sat: -40 } } },
+  'fx-mix-one-soft-all-colour': { photoFx: { 1: { ...FX_ONE.soft, contrast: 20 } }, patch: { globalFx: { exposure: -20, temp: 30 } } },
+  'fx-mix-one-soft-all-vhs': { photoFx: { 0: FX_ONE.soft }, patch: { globalFx: { fxVhs: 60 } } },
+  'fx-mix-one-colour-all-soft': { photoFx: { 0: { exposure: 30 }, 2: { sat: -100 } }, patch: { globalFx: { ...FX_ONE.soft, contrast: 30 } } },
+  'fx-mix-one-colour-all-vhs': { photoFx: { 0: { exposure: 30 }, 2: { sat: -100 } }, patch: { globalFx: { fxVhs: 60, contrast: 30 } } },
+  'fx-mix-seam-vhs-colour': { patch: { seamless: true, seamlessAmount: 60, globalFx: { fxVhs: 60, exposure: 20 } } },
+  'fx-mix-seam-soft-colour': { patch: { seamless: true, seamlessAmount: 60, globalFx: { ...FX_ONE.soft, exposure: -30 } } },
+  'fx-mix-seam-colour': { patch: { seamless: true, seamlessAmount: 60, globalFx: { contrast: 40, sat: 40 } } },
+});
+(window as any).__abaiFxCases = Object.keys(CASES).filter(k => k.startsWith('fx-'));
 const name = params.get('case') || 'mask-right-star';
 const st = CASES[name];
 /* ?video：底圖用一段影片（跟使用者匯入影片同一條路）。用畫布錄 1 秒的 webm 當測試影片 */
@@ -73,7 +141,8 @@ async function testVideo(): Promise<File> {
 const baseFile = params.has('video') ? await testVideo() : files[0];
 /* 簡易拼圖用：細節多的大照片（細線、小字），模糊或位移一看就知道 */
 const detailFiles: File[] = [];
-if (params.has('simple')) for (const [i, color] of colors.entries()) {
+if (params.has('plain')) detailFiles.push(...files);   // 比顏色、特效用：不要細線（縮圖演算法不同會蓋過真正的差別）
+else if (params.has('simple')) for (const [i, color] of colors.entries()) {
   const c = document.createElement('canvas'); c.width = 4000; c.height = 3000; const g = c.getContext('2d')!;
   g.fillStyle = color; g.fillRect(0, 0, 4000, 3000); g.strokeStyle = '#fff'; g.lineWidth = 3;
   for (let x = 0; x < 4000; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 600, 3000); g.stroke(); }
@@ -81,6 +150,41 @@ if (params.has('simple')) for (const [i, color] of colors.entries()) {
   for (let y = 80; y < 3000; y += 160) for (let x = 40; x < 4000; x += 500) g.fillText(`ABAI ${i}`, x, y);
   const blob = await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/jpeg', 0.92));
   detailFiles.push(new File([blob], `d${i}.jpg`, { type: 'image/jpeg' }));
+}
+/* ?solo：塞一個假的原生照片層（見 soloLayer.ts），照 App 的走法「整張由原生畫」 */
+if (params.has('solo')) {
+  installFakeLayer(params.has('simple') ? detailFiles : files);
+  if (name.startsWith('fx-')) fake.flags = ['abaiNativeCollageSpatial'];   // App 裡預設打開；瀏覽器要指定（見 utils/isNative.ts）
+  const w = window as any;
+  w.__abaiFake = fake;
+  w.__abaiSoloReady = async () => {
+    const probe = w.__abaiCreativeProbe; if (!probe) return false;
+    if (st.photoFx && !w.__abaiPhotoFx) { const ps = probe.state().photoRegion?.photos; if (!ps?.length) return false; w.__abaiPhotoFx = true; probe.patchRegion({ photos: ps.map((p: any, i: number) => st.photoFx[i] ? { ...p, fx: st.photoFx[i] } : p) }); }
+    if (st.patch && !w.__abaiPatched) { w.__abaiPatched = true; probe.patchRegion(st.patch); }
+    if (st.emptyCell !== undefined && !w.__abaiPatched) { w.__abaiPatched = true; const ps = probe.state().photoRegion?.photos; if (ps) probe.patchRegion({ photos: ps.map((p: any, i: number) => i === st.emptyCell ? { src: '', width: 0, height: 0 } : p) }); }
+    return !!probe.layer()?.isSolo;
+  };
+  w.__abaiSoloCompare = (tol = 2, dump = false) => soloCompare(w.__abaiCreativeProbe, tol, dump);
+  w.__abaiSoloDump = (fx = false) => soloDump(w.__abaiCreativeProbe, fx);
+  w.__abaiSoloFx = (dump = false) => soloFx(w.__abaiCreativeProbe, dump);
+  /* 作品座標（或第幾顆圖案；照片側的）→ 螢幕上的點；k＝作品 1 單位是幾個螢幕像素 */
+  w.__abaiSoloPoint = (x: number | 'hole' | 'photo', y: number) => {
+    const probe = w.__abaiCreativeProbe, c = probe.canvas() as HTMLCanvasElement, r = c.getBoundingClientRect(), s0 = probe.state(), o = probe.offsets();
+    if (!o) return null; const k = r.width / o.cw;
+    if (x === 'photo') {   // 第幾格照片（沒有圖案擋住的一點）
+      const cells = fake.last?.cells.filter((q: any) => (q.part ?? 0) !== 1) ?? [], q = cells[y]; if (!q) return null;
+      const dots = (s0.holes ?? []).map((h: any) => [r.left + (h.x + (s0.layout === 'mask-around' ? o.mx : o.ix)) * k, r.top + (h.y + (s0.layout === 'mask-around' ? o.my : o.iy)) * k]);
+      let best = null as any, far = -1;
+      for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) { const X = q.l + (q.r - q.l) * i / 10, Y = q.t + (q.b - q.t) * j / 10, d = Math.min(999, ...dots.map((p: number[]) => Math.hypot(p[0] - X, p[1] - Y))); if (d > far) { far = d; best = { x: X, y: Y, k }; } }
+      return best;
+    }
+    if (x === 'hole') { const h = s0.holes?.filter((q: any) => q.side !== 'mask')[y]; return h ? { x: r.left + (h.x + o.ix) * k, y: r.top + (h.y + o.iy) * k, k } : null; }
+    return { x: r.left + x * k, y: r.top + y * k, k };
+  };
+  let watching = false, seen = { frames: 0, left: 0, hides: 0, moved: false }, hides0 = 0, first = '';
+  const watch = () => { if (!watching) return; const probe = w.__abaiCreativeProbe; if (fake.comparing) { hides0 = fake.hides - seen.hides; requestAnimationFrame(watch); return; }
+    seen.frames++; seen.hides = fake.hides - hides0; if (!probe.layer()?.isSolo) seen.left++; const st0 = probe.state(), sig = JSON.stringify([st0.objects, st0.holes, st0.imageTransform, st0.photoRegion]); if (!first) first = sig; else if (sig !== first) seen.moved = true; requestAnimationFrame(watch); };
+  w.__abaiSoloWatch = (on: boolean) => { if (on) { seen = { frames: 0, left: 0, hides: 0, moved: false }; first = ''; hides0 = fake.hides; watching = true; watch(); return null; } watching = false; return seen; };
 }
 /* ?simple：編輯裡的拼圖（簡易拼圖），跟 App 一樣只給照片、不給作品設定 */
 createRoot(document.getElementById('root')!).render(params.has('simple')
@@ -101,7 +205,9 @@ createRoot(document.getElementById('root')!).render(params.has('simple')
   let diff = 0, maxd = 0;
   for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3])); if (d) diff++; if (d > maxd) maxd = d; }
   let nonBg = 0; for (let i = 0; i < a.length; i += 4) if (a[i] + a[i + 1] + a[i + 2] > 30) nonBg++;
-  return { w: A.width, h: A.height, diff, maxd, nonBg };
+  /* 標準答案用：存檔路線那張的像素指紋（拆檔、重構前後要一模一樣） */
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', a))).map(x => x.toString(16).padStart(2, '0')).join('');
+  return { w: A.width, h: A.height, diff, maxd, nonBg, hash };
 };
 
 /* 分塊存檔（utils/tiledExport）：同一份作品「整張畫」和「一塊一塊畫（每塊多畫 margin 再裁掉）再拼起來」要逐像素相同。

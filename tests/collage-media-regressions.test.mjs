@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const grid = readFileSync(new URL('../components/GridLayoutTool.tsx', import.meta.url), 'utf8');
-const creative = readFileSync(new URL('../components/CollageTool.tsx', import.meta.url), 'utf8');
+const creative = readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
 
 test('classic media uses a shared affine preview transform, not per-child CSS zoom layout', () => {
   const block = grid.slice(grid.indexOf('// CSS zoom 會重排每個子元素'), grid.indexOf('// CSS zoom 會重排每個子元素') + 469);
@@ -23,7 +23,7 @@ test('creative animation retains transient flashes but hides persistent selectio
   assert.match(creative, /activeTab !== 'motion' && selectedPattern/);
   assert.match(creative, /activeTab !== 'motion' && !composeState/);
   assert.match(creative, /activeTab !== 'motion' && imageState && selectedObj/);
-  assert.match(creative, /isMain && !motionLockRef\.current && selectedObj/);
+  assert.match(creative, /const pola = !motionLockRef\.current && polaPhoto/);
 });
 
 test('grid line width uses the same object-relative unit in both editors', () => {

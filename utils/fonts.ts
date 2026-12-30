@@ -10,6 +10,7 @@
 import { t } from './locale';
 import { FONT_PREVIEW_INDEX } from './fontPreviewIndex';
 import { isFontDownloaded, loadStoredFont, downloadFont, type FontSource } from './fontStore';
+import { forgetFont } from './fontForget';
 export type FontCategory = 'zh' | 'en' | 'ja' | 'ko';
 
 export const FONT_CATEGORIES: { id: FontCategory; label: string }[] = [
@@ -491,6 +492,10 @@ export const SYMBOL_FONT = 'PingFang TC';
 const requested = new Map<string, Promise<void>>();
 /** CSS 已經下載完的家族。要「同步」知道能不能直接量字寬時用。 */
 const cssDone = new Set<string>();
+/** 這個家族的字體宣告真的在了：在這之前問到的「可以」、量到的大小都不算數，全部作廢 */
+const cssReady = (family: string) => { if (cssDone.has(family)) return; cssDone.add(family); forgetFont(family); };
+/** 字體宣告（@font-face）真的已經登記。fonts.check 對還沒登記的字體也會回「可以」，不能只問它 */
+const hasFace = (family: string) => { try { for (const f of document.fonts as any) if (String(f.family).replace(/["']/g, '') === family) return true; } catch { return true; } return false; };
 const EXTRA_FONT_URLS: Record<string, string> = {
   'Cubic 11': 'https://cdn.jsdelivr.net/gh/ACh-K/Cubic-11@main/fonts/web/Cubic_11.woff2',
   'ChenYuluoyan': 'https://cdn.jsdelivr.net/gh/Chenyu-otf/chenyuluoyan_thin@main/ChenYuluoyan-2.0-Thin.ttf',
@@ -653,7 +658,7 @@ export async function downloadFontFully(family: string, opts: { quiet?: boolean 
   /* quiet：只存到本機、不在這次重新登記（字體已經在用了；重新登記一百多份會讓畫面一直以為字型換了而重畫） */
   const ok = await downloadFont(family, fontSource(family), { register: !opts.quiet });
   if (ok && opts.quiet) return true;
-  if (ok) { cssDone.add(family); requested.set(family, Promise.resolve()); window.dispatchEvent(new Event('abai-font-ready')); }
+  if (ok) { cssReady(family); requested.set(family, Promise.resolve()); window.dispatchEvent(new Event('abai-font-ready')); }
   return ok;
 }
 
@@ -664,15 +669,15 @@ export async function downloadFontFully(family: string, opts: { quiet?: boolean 
  * 會拿到「可以」的假答案（其實是配到系統的退回字體）。
  */
 export function ensureFont(family: string): Promise<void> {
-  if (family === SYMBOL_FONT) { cssDone.add(family); return Promise.resolve(); }
+  if (family === SYMBOL_FONT) { cssReady(family); return Promise.resolve(); }
   if (typeof document === 'undefined') return Promise.resolve();
   /* Noto Sans TC 已由 index.html 在開場畫面期間載完。App 解鎖之後直接認領
      那份字身，避免第一次新增文字又插入同一張 Google Fonts 樣式表，導致
      量測延後一格、文字和選中框看起來抖一下。 */
   if (family === DEFAULT_FONT
       && document.documentElement.classList.contains('fonts-loaded')
-      && document.fonts?.check(`400 40px "${family}"`)) {
-    cssDone.add(family);
+      && document.fonts?.check(`400 40px "${family}"`) && hasFace(family)) {
+    cssReady(family);
     return Promise.resolve();
   }
   const hit = requested.get(family);
@@ -680,7 +685,7 @@ export function ensureFont(family: string): Promise<void> {
   /* 已經下載到本機的字體：直接從本機登記，不用網路、不用等（見 utils/fontStore） */
   if (isFontDownloaded(family) && !storeFailed.has(family)) {
     const p = loadStoredFont(family).then(ok => {
-      if (ok) { cssDone.add(family); window.dispatchEvent(new Event('abai-font-ready')); return; }
+      if (ok) { cssReady(family); window.dispatchEvent(new Event('abai-font-ready')); return; }
       storeFailed.add(family); requested.delete(family); return ensureFont(family);
     });
     requested.set(family, p);
@@ -688,7 +693,7 @@ export function ensureFont(family: string): Promise<void> {
   }
   if (EXTRA_FONT_URLS[family]) {
     const p = new FontFace(family, `url("${EXTRA_FONT_URLS[family]}")`).load().then(face => {
-      document.fonts.add(face); cssDone.add(family);
+      document.fonts.add(face); cssReady(family);
     }).catch(() => { requested.delete(family); });
     requested.set(family, p);
     return p;
@@ -698,14 +703,14 @@ export function ensureFont(family: string): Promise<void> {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = EXTRA_FONT_CSS[family];
-      const done = () => { cssDone.add(family); resolve(); };
+      const done = () => { cssReady(family); resolve(); };
       link.onload = done; link.onerror = () => { requested.delete(family); resolve(); };
       document.head.appendChild(link);
     });
     requested.set(family, p);
     return p;
   }
-  if (registerFamily(family)) { cssDone.add(family); const ok = Promise.resolve(); requested.set(family, ok); return ok; }
+  if (registerFamily(family)) { cssReady(family); const ok = Promise.resolve(); requested.set(family, ok); return ok; }
   const p = new Promise<void>(resolve => {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
@@ -713,9 +718,11 @@ export function ensureFont(family: string): Promise<void> {
       'https://fonts.googleapis.com/css2?family=' +
       encodeURIComponent(family).replace(/%20/g, '+') +
       (SINGLE_WEIGHT_FONTS.has(family) ? ':wght@400&display=swap' : ':wght@400;700&display=swap');
-    const done = () => { cssDone.add(family); resolve(); };
+    const done = () => { cssReady(family); resolve(); };
     link.onload = done;
-    link.onerror = done;
+    /* R30：CSS 沒下載到（離線、網路斷一下）不能記成「已載入」—— 以前記了之後整段使用期間都不會再抓，
+       網路回來也一直是系統字。改成跟上面字體檔那條一樣：放掉這次的紀錄，下次用到再抓 */
+    link.onerror = () => { requested.delete(family); link.remove(); resolve(); };
     document.head.appendChild(link);
   });
   requested.set(family, p);
@@ -766,7 +773,14 @@ export function ensureItalic(family: string): Promise<boolean> {
         document.fonts.load(`italic 700 40px "${family}"`).catch(() => {});
       }
     };
-    link.onerror = () => { italicSupport.set(family, false); link.remove(); resolve(false); };
+    /* Google Fonts 對沒有斜體的家族回 400，這種才記成「沒有斜體」；
+       離線時同樣會失敗，但那不是答案（R30）—— 不記，下次再問 */
+    link.onerror = () => {
+      link.remove();
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) italicPending.delete(family);
+      else italicSupport.set(family, false);
+      resolve(false);
+    };
     document.head.appendChild(link);
   });
   italicPending.set(family, p);
@@ -778,13 +792,15 @@ export function knownItalic(family: string) {
   return italicSupport.get(family);
 }
 
-/** 匯出前要確定字體真的下載完了，否則 canvas 會用退回字體畫出去。 */
-export async function waitForFont(family: string, weight = 400, italic = false) {
+/** 匯出前要確定字體真的下載完了，否則 canvas 會用退回字體畫出去。
+    text：這段字本身。中文字體拆成一百多小份，不給字的話只會等到英數那一份，中文可能還是系統字 */
+export async function waitForFont(family: string, weight = 400, italic = false, text = '') {
   await ensureFont(family);
   if (italic) await ensureItalic(family);
   if (typeof document === 'undefined' || !document.fonts) return;
   try {
-    await document.fonts.load(`${italic ? 'italic ' : ''}${weight} 64px "${family}"`);
+    const css = `${italic ? 'italic ' : ''}${weight} 64px "${family}"`;
+    await Promise.all([document.fonts.load(css), text ? document.fonts.load(css, text) : null]);
     await document.fonts.ready;
   } catch {
     /* 載不到就讓瀏覽器自己退回預設字體 */
@@ -859,7 +875,8 @@ export function warmFontSamples() {
     await Promise.all(batchFetches);
     /* 有預先畫好預覽圖的字體（字體選單直接顯示圖，見 FontCard）不必一開 App 就下載範例字 ——
        四百多個字體全部下載會拖慢整個 App。先把那幾張預覽圖抓下來，選單一打開就是完整的。 */
-    if (typeof Image !== 'undefined') for (const c of Object.keys(FONT_PREVIEW_INDEX)) { const im = new Image(); im.src = `${import.meta.env.BASE_URL}font-previews/${c}.png`; }
+    // 只預抓檔案（約 1MB），不在首頁解碼成約 33MB 的點陣圖；字體選單打開時由 prepareSprite 解碼完才顯示
+    if (typeof fetch !== 'undefined') for (const c of Object.keys(FONT_PREVIEW_INDEX)) void fetch(`${import.meta.env.BASE_URL}font-previews/${c}.png`).catch(() => {});
     const queue = FONTS.filter(f => !FONT_PREVIEW_INDEX[f.category]?.includes(f.name));
     const worker = async () => {
       while (queue.length) await prepareFontSample(queue.shift()!);

@@ -1,0 +1,106 @@
+import { useEffect, useState, useRef } from 'react';
+import { nativePlugin } from './nativeBridge';
+import { isNative } from './native';
+import type {NativeButtonMenuItem} from './nativeGlass';
+type Frame={id:string;x:number;y:number;w:number;h:number;hidden:boolean;opacity:number};
+type ClipRect={x:number;y:number;w:number;h:number};
+type PageGlass={
+  show(o:{group:string;items:unknown[];animate:boolean;clip?:ClipRect}):Promise<void>;
+  hide(o:{group:string;animate:boolean}):Promise<void>;
+  reposition(o:{group:string;frames:Frame[];clip?:ClipRect}):Promise<void>;
+  addListener(ev:'tap', cb:(d:{group:string;id:string})=>void):Promise<{remove:()=>void}>;
+  addListener(ev:'pageDrag', cb:(d:{group:string;id:string;phase:string;x:number})=>void):Promise<{remove:()=>void}>;
+};
+let serial=0;
+// Preserve the actual anchor, including negative/offscreen coordinates.
+/** 頁面下方那兩顆的大小：明顯比右邊的加號（40）小；手指按得到的範圍由原生補到 44 */
+export const PAGE_BUTTON = 28;
+export const PLUS_BUTTON = 40;
+export function crosspageCircleFrame(id:string,r:{left:number;top:number;right:number;bottom:number;width:number;height:number},visible=true,opacity=1):Frame{
+  const d=id==='plus'?PLUS_BUTTON:PAGE_BUTTON;
+  return {id,x:(r.left+r.right-d)/2,y:(r.top+r.bottom-d)/2,w:d,h:d,hidden:r.width<2||r.height<2||!visible,opacity};
+}
+/** UIKit owns the actual controls; the HTML anchors are permanently invisible on a native device
+ * (incl. initial mount and exits). Only expose the web fallback after native bridge failure. */
+export function useCrosspageNativeControls(active:boolean, root:React.RefObject<HTMLDivElement|null>, menuFor:(id:string)=>NativeButtonMenuItem[], onMenu:(id:string)=>void, version:string, pageButtonsVisible:boolean, plusVisible:boolean, heldPageID:string|null, onDrag:(id:string,phase:string,x:number)=>void) {
+  const [nativeOwner,setNativeOwner]=useState(()=>isNative());
+  const enabled=useRef(active);enabled.current=active;
+  const menuRef=useRef(menuFor);menuRef.current=menuFor;
+  const actionRef=useRef(onMenu);actionRef.current=onMenu;
+  const dragRef=useRef(onDrag);dragRef.current=onDrag;
+  const refresh=useRef<()=>void>(()=>{});
+  const visibility=useRef(pageButtonsVisible);visibility.current=pageButtonsVisible;
+  const plusVisibility=useRef(plusVisible);plusVisibility.current=plusVisible;
+  const held=useRef(heldPageID);held.current=heldPageID;
+  useEffect(()=>{refresh.current();},[version,pageButtonsVisible,plusVisible,heldPageID]);
+  useEffect(()=>{
+    if(!active||!isNative())return;
+    let live=true, raf=0,pending=false, signature='',keys='', initialized=false;
+    let sent=new Map<string,string>(),dragging='';
+    let priorVisible=visibility.current,lastClip:ClipRect|undefined,holdClipUntil=0,clipTimer:number|undefined;
+    let plugin:PageGlass|null=null,sub:{remove:()=>void}|undefined, dragSub:{remove:()=>void}|undefined, observer:MutationObserver|undefined,resize:ResizeObserver|undefined;
+    const group='crosspage-page-chrome-v4-'+(++serial);
+    const elements=()=>Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-cross-native-page]')||[]);
+    const schedule=()=>{if(live&&enabled.current&&!raf)raf=requestAnimationFrame(tick);};
+    refresh.current=schedule;
+    const tick=()=>{
+      raf=0;if(!live||!enabled.current||pending||!plugin||!root.current)return;
+      const viewport=root.current.querySelector<HTMLElement>('[data-grid-preview-viewport]');if(!viewport)return;
+      const bounds=viewport.getBoundingClientRect();
+      const measured={x:bounds.left,y:bounds.top,w:bounds.width,h:bounds.height};
+      if(priorVisible&&!visibility.current){holdClipUntil=performance.now()+145;clearTimeout(clipTimer);clipTimer=window.setTimeout(schedule,150);}
+      if(visibility.current)holdClipUntil=0;
+      priorVisible=visibility.current;
+      const clip=performance.now()<holdClipUntil&&lastClip?lastClip:measured;
+      lastClip=clip;
+      const frames=elements().map(el=>{
+        const id=el.dataset.crossNativePage!,rect=el.getBoundingClientRect();
+        /* 離畫面半個螢幕以上的先藏起來（玻璃不用畫），位置寫固定值＝捲動時不用一直傳。
+           正在拖的那顆不能藏：藏起來系統會中斷手勢。多留半個螢幕，捲進來之前就已經擺好。 */
+        if(id!==`drag:${held.current}`&&id!==`drag:${dragging}`&&(rect.right<bounds.left-bounds.width/2||rect.left>bounds.right+bounds.width/2)){
+          const d=id==='plus'?PLUS_BUTTON:PAGE_BUTTON;return {id,x:-1000,y:-1000,w:d,h:d,hidden:true,opacity:0};
+        }
+        // Page controls remain mounted and retain the ongoing long-press recognizer.
+        return crosspageCircleFrame(id,rect,getComputedStyle(el).visibility!=='hidden',id==='plus'?(plusVisibility.current?1:0):(visibility.current||id===`drag:${held.current}`?1:0));
+      });
+      const menus=frames.map(f=>f.id==='plus'||f.id.startsWith('drag:')?[]:menuRef.current(f.id));
+      const sigs=new Map(frames.map(f=>[f.id,JSON.stringify(f)] as const));
+      const next=JSON.stringify([frames,clip]),key=JSON.stringify([frames.map(f=>f.id),menus]);
+      if(next===signature&&key===keys)return;
+      pending=true;
+      const rebuild=key!==keys||!initialized;
+      const work=rebuild?plugin.show({group,animate:false,clip,items:frames.map((f,i)=>({...f,kind:'circle',symbol:f.id==='plus'?'plus':f.id.startsWith('drag:')?'abai.pagegrip':'ellipsis',pointSize:f.id==='plus'?20:15,menu:menus[i]}))}):plugin.reposition({group,frames:frames.filter(f=>sent.get(f.id)!==sigs.get(f.id)),clip});
+      void work.then(()=>{if(!live)return;signature=next;keys=key;sent=sigs;initialized=true;setNativeOwner(true);}).catch(async()=>{if(live){live=false;cancelAnimationFrame(raf);await plugin?.hide({group,animate:false});setNativeOwner(false);}}).finally(()=>{pending=false;if(!live)void plugin?.hide({group,animate:false});else schedule();});
+    };
+    void nativePlugin<PageGlass>('NativeGlass').then(async p=>{
+      if(!live)return;if(!p){setNativeOwner(false);return;}plugin=p;
+      sub=await p.addListener('tap',d=>{
+        if(!live||!enabled.current||d.group!==group)return;
+        if(d.id.startsWith('page-action:'))actionRef.current(d.id);
+        else elements().find(el=>el.dataset.crossNativePage===d.id)?.click();
+      });
+      dragSub=await p.addListener('pageDrag',d=>{
+        if(!live||d.group!==group)return;
+        const done=d.phase==='end'||d.phase==='cancel';
+        // 開始拖之後，就算介面剛好被關掉，結束／取消還是要送到，不然那一頁會停在拖曳中
+        if(!enabled.current&&!(done&&dragging))return;
+        if(d.phase==='begin')dragging=d.id.slice(5);
+        dragRef.current(d.id,d.phase,d.x);
+        if(done)dragging='';
+      });
+      if(!live){sub.remove();dragSub.remove();return;}
+      const node=root.current;
+      if(node){
+        observer=new MutationObserver(records=>{if(records.some(r=>r.type==='childList'||(r.target instanceof Element&&(r.target.matches('[data-cross-native-page]')||r.target.querySelector('[data-cross-native-page]')))))schedule();});
+        observer.observe(node,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class']});
+        resize=new ResizeObserver(schedule);resize.observe(node);
+        const viewport=node.querySelector('[data-grid-preview-viewport]');if(viewport)resize.observe(viewport);
+        node.addEventListener('scroll',schedule,true);
+        node.addEventListener('transitionrun',schedule,true);node.addEventListener('transitionend',schedule,true);
+      }
+      schedule();
+    }).catch(()=>{if(live)setNativeOwner(false);});
+    return()=>{live=false;if(dragging){const id='drag:'+dragging;dragging='';dragRef.current(id,'cancel',0);}clearTimeout(clipTimer);cancelAnimationFrame(raf);observer?.disconnect();resize?.disconnect();root.current?.removeEventListener('scroll',schedule,true);root.current?.removeEventListener('transitionrun',schedule,true);root.current?.removeEventListener('transitionend',schedule,true);sub?.remove();dragSub?.remove();void plugin?.hide({group,animate:false});refresh.current=()=>{};};
+  },[active,root]);
+  return nativeOwner;
+}

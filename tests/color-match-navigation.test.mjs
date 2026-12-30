@@ -18,8 +18,7 @@ test('reference import preserves framing and presents GPU content before exposin
  assert.match(refImport,/setMatchReferenceLoading\(true\)/);
 });
 test('match uses the shared save/cancel prompt and persists the reference photograph',()=>{
- assert.match(source,/const choice=onRequestExit\?await onRequestExit\(\)/);
- assert.match(source,/saveDraft\('match',imageSrc,matchState\(\)\)/);
+ assert.match(source,/await onRequestExit\(\(\) =>\s*saveExitDraft\('match', imageSrc, matchState\(\)\)\)/);
  assert.match(app,/draft.tool === 'match'/);
  assert.match(app,/setMatchRef\(draft.state\?\.referenceSrc \?\? null\)/);
  const drafts=fs.readFileSync('utils/toolDraft.ts','utf8');

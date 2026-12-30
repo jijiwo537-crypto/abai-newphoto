@@ -11,3 +11,15 @@ export function setRawImportHint(on: boolean) {
 export function useRawImportHint() {
   return useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f); }; }, () => rawHint);
 }
+
+/* 導入影片時轉圈下面的字（12/26 使用者還在挑：匯入中／影片準備中／正在載入影片／馬上就好）。要換只改這一行，翻譯在 translations.json */
+export const VIDEO_IMPORT_TEXT = '影片準備中';
+let videoHint = false;
+export function setVideoImportHint(on: boolean) {
+  if (videoHint === on) return;
+  videoHint = on;
+  subs.forEach(f => f());
+}
+export function useVideoImportHint() {
+  return useSyncExternalStore(f => { subs.add(f); return () => { subs.delete(f); }; }, () => videoHint);
+}

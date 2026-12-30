@@ -20,7 +20,7 @@ export class CreativeFeatherSurface {
     const rects=regionRects(region,logicalW,logicalH);
     const nativeBytes=rects.reduce((bytes,_,i)=>{
       const p=region.photos[i],g=seamGeometry(rects,i,logicalW,logicalH,region.seamlessAmount||0);
-      const tr=seamImageTransform({url:p.src,zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
+      const tr=seamImageTransform({zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
       const density=decoded.has(p.src)?1/tr.scale:1;
       return bytes+4*(Math.ceil(g.ew*density)+2)*(Math.ceil(g.eh*density)+2);
     },0);
@@ -69,7 +69,7 @@ export class CreativeFeatherSurface {
       const r=Math.min(right,Math.ceil((x+(g.ex+g.ew)*ratio)*m.a+m.e)),b=Math.min(bottom,Math.ceil((y+(g.ey+g.eh)*ratio)*m.d+m.f));
       if(r<=l||b<=t)continue;
       let cell=scene.cells[i];if(!cell)cell=scene.cells[i]={canvas:document.createElement('canvas'),key:'',x:0,y:0,scale:1};
-      const tr=seamImageTransform({url:p.src,zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
+      const tr=seamImageTransform({zoom:p.zoom||1,offsetX:p.offsetX||0,offsetY:p.offsetY||0,rotation:0},p.width,p.height,g);
       // 整數的來源像素原點讓快取的照片是同一組取樣格，唯一的內插就是最後 viewport 取樣。
       // 密度＝螢幕上看得到的密度（分級，不超過原圖）：快取只跟照片／裁切／密度級有關，跟平移無關
       const density=image?Math.min(1/tr.scale,level(dispD)):1;
@@ -81,13 +81,23 @@ export class CreativeFeatherSurface {
       const imageId=image?`${image.currentSrc||image.src}|${image.naturalWidth}x${image.naturalHeight}`:'';
       if(cell.key!==cropKey||cell.image!==imageId){
         const ix=tr.cx+tr.tx-p.width*tr.scale/2,iy=tr.cy+tr.ty-p.height*tr.scale/2;
-        const sx=Math.floor((g.ex-ix)*density),sy=Math.floor((g.ey-iy)*density);
+        /* 四周各多留一個像素，這裡不裁在格子的邊上：取樣格不會剛好落在格子邊，裁在這裡最外圈只蓋到一部分、
+           剩下補成深灰 —— 整張拼圖的外緣會有一條淡淡的暗邊，整體柔光從這張取光時還會放大成左側一整片變暗
+           （12/24 跟 GPU 版比，角落差 14.8）。真正的裁切在下面貼到畫面那一次做，那裡對齊螢幕像素 */
+        const sx=Math.floor((g.ex-ix)*density)-1,sy=Math.floor((g.ey-iy)*density)-1;
         const dx=ix+sx/density,dy=iy+sy/density;
-        const cv=cell.canvas;cv.width=Math.max(1,Math.ceil((g.ex+g.ew-dx)*density));cv.height=Math.max(1,Math.ceil((g.ey+g.eh-dy)*density));
+        const cv=cell.canvas;cv.width=Math.max(1,Math.ceil((g.ex+g.ew-dx)*density)+1);cv.height=Math.max(1,Math.ceil((g.ey+g.eh-dy)*density)+1);
         const c=get2dWide(cv)!;c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,cv.width,cv.height);c.globalCompositeOperation='source-over';
         c.setTransform(density,0,0,density,-dx*density,-dy*density);
-        c.save();c.beginPath();c.rect(g.ex,g.ey,g.ew,g.eh);c.clip();c.fillStyle='#121212';c.fillRect(g.ex,g.ey,g.ew,g.eh);
-        if(image){c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(image,ix,iy,p.width*tr.scale,p.height*tr.scale);}
+        const px=1/density,iw=p.width*tr.scale,ih=p.height*tr.scale;
+        c.save();c.fillStyle='#121212';c.fillRect(dx,dy,cv.width*px,cv.height*px);
+        if(image){
+          c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
+          // 照片剛好鋪到格子邊時，照片自己的邊緣也往外延伸（只在最外圈墊一張稍大的），那一排像素才是滿的
+          c.save();c.beginPath();c.rect(dx,dy,cv.width*px,cv.height*px);c.rect(ix+1.5*px,iy+1.5*px,Math.max(0,iw-3*px),Math.max(0,ih-3*px));c.clip('evenodd');
+          c.drawImage(image,ix-3*px,iy-3*px,iw+6*px,ih+6*px);c.restore();
+          c.drawImage(image,ix,iy,iw,ih);
+        }
         c.restore();c.globalCompositeOperation='destination-in';
         const gx=c.createLinearGradient(g.ex,0,g.ex+g.ew,0);stops(gx,g.left/g.ew,g.right/g.ew);c.fillStyle=gx;c.fillRect(dx,dy,cv.width/density,cv.height/density);
         const gy=c.createLinearGradient(0,g.ey,0,g.ey+g.eh);stops(gy,g.top/g.eh,g.bottom/g.eh);c.fillStyle=gy;c.fillRect(dx,dy,cv.width/density,cv.height/density);

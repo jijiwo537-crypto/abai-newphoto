@@ -58,6 +58,8 @@ export class ClassicVectorScene {
   pagePatternKey?: (id:string)=>unknown;
   /** 每一層（z）各自一張底圖：多個遮罩互相不會把對方抓好的那張蓋掉 */
   private backdropSlots = new Map<number,{canvas:HTMLCanvasElement;view:string;stamp:string|undefined}>();
+  /** 切換頁面比例途中：畫面上的頁面框是新頁面的幾倍寬、幾倍高（null＝沒有在過渡） */
+  pageMorph: { x: number; y: number } | null = null;
   private capturingBackdrop = false;
   backdropCacheStamp: string | undefined;
   private backdropTokens = new WeakMap<object,number>();

@@ -1,0 +1,12 @@
+{
+ "identity": "735886feb119d7827ec4d315559b10aee7f24adc09448bac48d5484d1c1e731c",
+ "exposure-contrast": "790d2710af728fb4dcc8a99babcf6de22febd4378e302411b617446a3ff12e38",
+ "white-balance": "5b8f54060ebe503d83996e05736c66edc2a226df0c667fc66cb2683670e9ef79",
+ "saturation-vibrance": "5c4c225797ff92d1824b243fd0d8ab2aa958d37cc587d76b6ed05ec13c676aaa",
+ "tone-ranges": "493fd895ebeeb9e7a9f36ca178e1b16c60fbe5251ca27ed48a12884ef08c7126",
+ "hsl-bands": "add277bc9dbc34d7f8e6fd24ca109646050ce7f4f986004fd0428ffad9cbceaf",
+ "curves": "c917851d1fce382969e3b9301d9edc76e820bd0e2c5deeedf69dd9e0a33b39b3",
+ "film-lut-60": "2343ebc1abebe24bc47278988fabb3c2eaf602bd289756856e68bfaddadea319",
+ "sharpen": "99d701445e48a837fccf13fa710f7edb346162352a26b24ffb90e0288c5b14d9",
+ "everything": "e03960d3df6bdf26739841ab515c9d0e415b6e2c0f635ef162ff4dc4d47f5f4c"
+}

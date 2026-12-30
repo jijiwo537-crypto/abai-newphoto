@@ -7,7 +7,7 @@ const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 test('creative occupancy and seamless sliders retain layout with enlarged touch zones',()=>{
  const s=read('components/CollageTool.tsx');
  for(const name of ['RegionLiveRange','RafRange']){
-  const block=s.slice(s.indexOf('const '+name+' =')>=0?s.indexOf('const '+name+' ='):s.indexOf('const '+name+'='));
+  const block=name==='RegionLiveRange'?read('components/RegionLiveRange.tsx'):s.slice(s.indexOf('const '+name+' =')>=0?s.indexOf('const '+name+' ='):s.indexOf('const '+name+'='));
   assert.match(block.slice(0,1600),/slider-wrap w-full/);
  }
  assert.match(read('styles.css'),/slider-wrap::before[^}]*height: 56px/);
@@ -44,7 +44,7 @@ test('off-center thumb drag claims immediately, updates diagonally, prevents scr
  const input=new Input();
  const wrap={classList:{contains:c=>c==='slider-wrap'},querySelector:()=>input,getBoundingClientRect:()=>input.getBoundingClientRect(),setPointerCapture:()=>events.push('capture'),releasePointerCapture:()=>events.push('release')};
  const add=(name,fn)=>listeners.set(name,fn);
- const sandbox={exports:{},require:()=>({fineSliderValue:()=>50}),HTMLInputElement:Input,Event,PointerEvent:Event,MouseEvent:Event,getComputedStyle:()=>({getPropertyValue:()=>14}),document:{addEventListener:add,querySelectorAll:()=>[wrap]},window:{addEventListener:add,removeEventListener:(name)=>listeners.delete(name)}};
+ const sandbox={exports:{},require:()=>({fineSliderValue:()=>50,noteRangeValue(){},haptic(){}}),HTMLInputElement:Input,Event,PointerEvent:Event,MouseEvent:Event,getComputedStyle:()=>({getPropertyValue:()=>14}),document:{addEventListener:add,querySelectorAll:()=>[wrap]},window:{addEventListener:add,removeEventListener:(name)=>listeners.delete(name)}};
  vm.runInNewContext(ts.transpileModule(read('utils/sliderTouch.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,sandbox);
  sandbox.exports.installSliderTouch();
  listeners.get('pointerdown')({target:wrap,clientX:200,clientY:128,pointerId:1,pointerType:'touch'});

@@ -8,7 +8,7 @@ import { isNative } from '../utils/native';
 export function ExportActionLift() {
   const ref=useRef<HTMLSpanElement>(null);
   useLayoutEffect(()=>{
-    const root=ref.current?.closest<HTMLElement>('[data-export-screen]');
+    const root: HTMLElement | null = ref.current?.closest<HTMLElement>('[data-export-screen]');
     const actions=root?.querySelector<HTMLElement>('[data-export-actions]');
     if(!root||!actions)return;
     const apply=()=>{

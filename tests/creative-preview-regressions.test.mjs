@@ -52,6 +52,21 @@ test('preview gestures do not request a full content repaint on every move',()=>
 test('entry transition keeps its bitmap until geometry has settled',()=>{
   assert.ok(creative.includes('motionTransitionUntilRef.current = performance.now() + 420;'));
   assert.ok(creative.includes('Math.max(90, motionTransitionUntilRef.current - performance.now() + 32)'));
-  assert.ok(creative.includes('if (now < motionTransitionUntilRef.current) { last = now; deferHeavyWork(400); return; }'));
+  assert.ok(creative.includes('if (now < motionTransitionUntilRef.current) { last = now; waiting = true; deferHeavyWork(400); return; }'));
   assert.ok(creative.includes('if (performance.now() < motionTransitionUntilRef.current) return;'));
+});
+/* 12/22 使用者：進出動畫頁，預覽裡每個物件錯位、時機不同 → 整張（底色＋照片＋上層物件）由原生同一個圖層一起移動 */
+test('entering or leaving the animation tab moves the whole picture as one native layer',()=>{
+  const native=readFileSync(new URL('../ios/App/App/NativeCollageLayerPlugin.swift',import.meta.url),'utf8');
+  const layer=readFileSync(new URL('../utils/nativeCollageLayer.ts',import.meta.url),'utf8');
+  // 切頁時先走「一張圖」；做不到才退回舊的兩套動畫
+  assert.ok(creative.includes('if (slideOnePiece(entering)) return;'));
+  // 動畫頁也由同一張原生畫面畫照片：進出時不換模式（換模式的那幾格就是閃和錯開的來源）
+  assert.ok(!creative.includes("creativeOk && activeTabRef.current !== 'motion'"));
+  // 過場中不換手、不重拍、不縮放
+  assert.ok(creative.includes('if (slideRef.current) return;   // 進出動畫頁的過場中：不換手、不重拍'));
+  // 新位置和過場在同一則訊息送出；原生只動那一個圖層，上層圖永遠疊在螢幕上那張的整張範圍上
+  assert.ok(layer.includes('...(slide ? { slide } : {})'));
+  assert.ok(native.includes('v.camT = slideCam(v)'));
+  assert.ok(native.includes('placeOverlay(from)'));
 });

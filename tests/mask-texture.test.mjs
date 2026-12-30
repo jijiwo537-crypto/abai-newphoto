@@ -52,7 +52,9 @@ test('squash participates in rendering cache, history and full-width non-stripe 
  const src=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  assert.match(src,/setDotSquash\(st\.dotSquash \?\? 50\)/);
  assert.match(src,/setDotSquash\(e\.dotSquash \?\? 50\)/);
- assert.ok((src.match(/dotSize, dotGap, dotSquash/g)||[]).length>=5);
+ assert.match(src,/envSrcRef.current = \{[^}]*dotSize, dotGap, dotSquash/);
+ assert.match(src,/imageState, pushHistory, markDirty,[^\]]*dotSquash/);
+ assert.match(src,/maskColor, patternType, dotColor, dotGap, dotSize, dotSquash, sgs/);
  assert.match(src,/col-span-2" data-mask-texture-squash/);
  assert.match(src,/paintMaskTexture\(fCtx, patternType, maskW, maskH,[\s\S]*?dotSquash\)/);
 });

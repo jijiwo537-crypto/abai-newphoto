@@ -40,10 +40,13 @@ installAlphaGuard();
 /* 影片只能導入 10 秒以內：任何來源（相簿、系統選擇器、檔案 App、分享）都在這裡擋 */
 installVideoLengthGuard();
 const root = ReactDOM.createRoot(rootElement);
+/* 開發模式的 StrictMode 會把每個元件掛載兩次，修圖頁的 GPU 因此被當成「已離開」一直走備援路；
+   電腦上空跑手機測項時關掉，才會跟正式版（手機）走同一條路。正式版本來就只掛載一次，沒有差別 */
+const Strict = (window as any).__qaDry ? React.Fragment : React.StrictMode;
 root.render(
-  <React.StrictMode>
+  <Strict>
     <CrashGuard>
       <App />
     </CrashGuard>
-  </React.StrictMode>
+  </Strict>
 );

@@ -19,6 +19,8 @@ final class ABAIFx {
     private var library: MTLLibrary?
     private var vertexFn: MTLFunction?
     private var renderPipes: [String: MTLRenderPipelineState] = [:]
+    /// 拼圖的整張特效、單張特效、修圖預覽、存檔各在自己的佇列用這個引擎：程式表和色階圖要上鎖，不然同時讀寫會閃退
+    private let lock = NSLock()
     private var flipPipe: MTLComputePipelineState?
     private var sampler: MTLSamplerState?
     private(set) var setupError: String?
@@ -47,6 +49,7 @@ final class ABAIFx {
 
     private func pipeline(_ name: String, _ format: MTLPixelFormat) throws -> MTLRenderPipelineState {
         let key = "\(name)|\(format.rawValue)"
+        lock.lock(); defer { lock.unlock() }
         if let p = renderPipes[key] { return p }
         guard let d = device, let lib = library, let fn = lib.makeFunction(name: name) else { throw NSError(domain: "ABAIFx", code: 1, userInfo: [NSLocalizedDescriptionKey: "找不到 \(name)"]) }
         let pd = MTLRenderPipelineDescriptor()
@@ -64,9 +67,13 @@ final class ABAIFx {
 
     /// 柔光ll 的亮部選取（utils/highlightSelection）：來源 RGBA8 → (cutoff, tie)
     static func highlightSelection(_ rgba: [UInt8], coverage: Double) -> (Float, Float) {
+        selectHighlights(highlightBins(rgba), coverage: coverage)
+    }
+    /// 整張來源的亮度分布：只跟照片有關，拖滑桿時算一次就好（幾百萬像素，每格重算要幾十毫秒）
+    static func highlightBins(_ rgba: [UInt8]) -> [Double] {
         var bins = [Double](repeating: 0, count: 256)
         accumulateHighlights(rgba, into: &bins)
-        return selectHighlights(bins, coverage: coverage)
+        return bins
     }
 
     private static func accumulateHighlights(_ rgba: [UInt8], into bins: inout [Double]) {
@@ -96,7 +103,11 @@ final class ABAIFx {
     }
 
     /// 低保真的色階圖（網頁 lowfiLut 修補後的 1024² 圖，第 0 列＝上緣、照原樣上傳；App 裡從 public/native/lowfi-lut.png 載入）
-    var lowfiAtlas: MTLTexture?
+    var lowfiAtlas: MTLTexture? {
+        get { lock.lock(); defer { lock.unlock() }; return atlas }
+        set { lock.lock(); atlas = newValue; lock.unlock() }
+    }
+    private var atlas: MTLTexture?
     func makeAtlas(_ rgba: [UInt8], _ w: Int, _ h: Int) -> MTLTexture? {
         let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
         td.usage = .shaderRead; td.storageMode = .shared
@@ -148,8 +159,8 @@ final class ABAIFx {
                 guard let amount = bounded("fxRgbAmount", 5, 40) else { return nil }
                 radius = amount * w / 1000
             case "fxSharpen":
-                guard let spread = bounded("fxSharpenSpread", 1, 6) else { return nil }
-                radius = spread * w / 1000
+                guard let spread = bounded("fxSharpenSpread", 0, 6) else { return nil }
+                radius = (spread > 0 ? spread : 1.6) * w / 1000   // 0＝新的算法，最遠看 1.6 個基準像素
             case "fxZoom":
                 guard let amount = bounded("fxZoomStrength", 10, 100),
                       bounded("fxZoomCy", 50, 100) != nil else { return nil }
@@ -326,7 +337,8 @@ final class ABAIFx {
 
     /// 跑所有開著的特效：src（一般列序，第 0 列在上）→ 回傳結果貼圖（一般列序；nil＝沒有開著的特效或失敗）。
     /// sourceRGBA：柔光ll 需要整張來源的亮度直方圖；沒開柔光ll 可以不給
-    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, format: MTLPixelFormat = .rgba8Unorm, strip: Strip? = nil) -> MTLTexture? {
+    /// bins：算好的亮度分布（highlightBins），有給就不用 sourceRGBA
+    func apply(_ params: [String: Double], src: MTLTexture, sourceRGBA: [UInt8]? = nil, bins: [Double]? = nil, format: MTLPixelFormat = .rgba8Unorm, strip: Strip? = nil) -> MTLTexture? {
         let act = ABAIFx.active(params)
         guard ready, !act.isEmpty, let q = queue, let cb = q.makeCommandBuffer() else { return nil }
         let w = src.width, h = src.height
@@ -355,7 +367,7 @@ final class ABAIFx {
             setU("uTileHeight", Float(h))
         }
         if act.contains(where: { $0.id == "fxExposureSpill" }) {
-            guard let sel = strip?.highlights ?? sourceRGBA.map({
+            guard let sel = strip?.highlights ?? bins.map({ ABAIFx.selectHighlights($0, coverage: params["fxSpillRange"] ?? 20) }) ?? sourceRGBA.map({
                 ABAIFx.highlightSelection($0, coverage: params["fxSpillRange"] ?? 20)
             }) else { return nil }
             setU("uHighlightReady", 1); setU("uHighlightCut", sel.0); setU("uHighlightTie", sel.1)

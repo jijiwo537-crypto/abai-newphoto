@@ -1,9 +1,9 @@
+import { loadUtility } from './support/load-utility.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const source=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
-const body=source.slice(source.indexOf('export const resolveMaskPhotoTransform'),source.indexOf('export const shapePathBox'));
-const resolve=new Function('t','iw','ih','fw','fh',body.slice(body.indexOf('=> {')+3,body.lastIndexOf(';')));
+const {resolveMaskPhotoTransform:resolve}=await loadUtility('collageGeometry');
 test('custom mask legacy crop and resized layout preserve cover without empty edges',()=>{
   const initial=resolve(null,600,800,300,800);
   assert.deepEqual(initial,{x:-150,y:0,w:600,h:800,frameW:300,frameH:800});

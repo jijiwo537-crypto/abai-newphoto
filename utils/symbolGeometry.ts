@@ -85,7 +85,7 @@ const tintRgb = (color: string): [number, number, number] => {
   let rgb: [number, number, number] = [255, 255, 255];
   try {
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (ctx) {
       ctx.fillStyle = color || '#fff'; ctx.fillRect(0, 0, 1, 1);
       const p = ctx.getImageData(0, 0, 1, 1).data; rgb = [p[0], p[1], p[2]];
@@ -171,7 +171,7 @@ export const measureLongSymbolInk = (text: string, family: string): SymbolInk =>
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.ceil(advance + padX * 2));
     canvas.height = px * 3;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (ctx) {
       ctx.font = `400 ${px}px ${fontStack(family)}`;
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
@@ -245,7 +245,7 @@ export const rasterizeSymbolSticker = (
     const width = Math.max(1, Math.min(MAX_RASTER_SIDE, Math.ceil(logicalW * oversample)));
     const height = Math.max(1, Math.min(MAX_RASTER_SIDE, Math.ceil(logicalH * oversample)));
     const source = document.createElement('canvas'); source.width = width; source.height = height;
-    const ctx = source.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = source.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.setTransform(oversample, 0, 0, oversample, 0, 0);
     ctx.font = `400 ${px}px ${fontStack(family)}`;
@@ -322,7 +322,7 @@ const scanInk = (text: string, family: string, requestedSize: number): SymbolInk
   if (typeof document === 'undefined') return null;
   try {
     const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
 
     const scanSize = Math.max(8, requestedSize);
@@ -519,7 +519,7 @@ const findSafeSymbolSlices = (
   if (typeof document === 'undefined' || spans.length < 1) return fallback();
   try {
     const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return fallback();
     let scanSize = Math.max(16, size * Math.max(1, Math.min(2, window.devicePixelRatio || 1)));
     ctx.font = `400 ${scanSize}px ${fontStack(family)}`;
@@ -619,7 +619,7 @@ const measureStandaloneCompositionCenter = (
     const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     let scanSize = Math.max(16, size * dpr);
     const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.font = `400 ${scanSize}px ${fontStack(family)}`;
     let total = Math.max(scanSize, ctx.measureText(text).width);
@@ -894,7 +894,7 @@ export const rasterizeSymbolAnimationLayers = (
     const width = Math.max(1, Math.min(MAX_RASTER_SIDE, Math.ceil(logicalWidth * oversample)));
     const height = Math.max(1, Math.min(MAX_RASTER_SIDE, Math.ceil(logicalHeight * oversample)));
     const source = document.createElement('canvas'); source.width = width; source.height = height;
-    const g = source.getContext('2d', { willReadFrequently: true } as any);
+    const g = source.getContext('2d', { willReadFrequently: true });
     if (!g) return null;
     const anchorX = (margin - inkLeft) * oversample;
     const anchorY = (margin - inkTop) * oversample;
@@ -1145,8 +1145,8 @@ const pairKeepsNativeShape = (left: string, right: string, family: string, size:
     const height = Math.max(1, Math.min(MAX_SCAN_SIDE, Math.ceil(cssHeight * dpr)));
     canvasA.width = canvasB.width = width;
     canvasA.height = canvasB.height = height;
-    const a = canvasA.getContext('2d', { willReadFrequently: true } as any);
-    const b = canvasB.getContext('2d', { willReadFrequently: true } as any);
+    const a = canvasA.getContext('2d', { willReadFrequently: true });
+    const b = canvasB.getContext('2d', { willReadFrequently: true });
     if (!a || !b) return true;
     for (const ctx of [a, b]) {
       ctx.scale(dpr, dpr);
@@ -1194,8 +1194,8 @@ const compositionKeepsNativeShape = (text: string, units: string[], family: stri
     const unitsCanvas = document.createElement('canvas');
     nativeCanvas.width = unitsCanvas.width = width;
     nativeCanvas.height = unitsCanvas.height = height;
-    const nativeCtx = nativeCanvas.getContext('2d', { willReadFrequently: true } as any);
-    const unitsCtx = unitsCanvas.getContext('2d', { willReadFrequently: true } as any);
+    const nativeCtx = nativeCanvas.getContext('2d', { willReadFrequently: true });
+    const unitsCtx = unitsCanvas.getContext('2d', { willReadFrequently: true });
     if (!nativeCtx || !unitsCtx) return true;
     for (const ctx of [nativeCtx, unitsCtx]) {
       ctx.scale(dpr, dpr);
@@ -1308,7 +1308,7 @@ const measureClusterPartCenters = (
     const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
     let scanSize = Math.max(16, size * dpr);
     const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true } as any);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return parts.map(() => null);
     ctx.font = `400 ${scanSize}px ${fontStack(family)}`;
     let width = Math.max(scanSize, ctx.measureText(cluster).width);

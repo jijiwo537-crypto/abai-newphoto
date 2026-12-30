@@ -38,6 +38,12 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "frameOpen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameAt", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "frameClose", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "firstFrame", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loopFile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundOpen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundSync", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundClose", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "soundState", returnType: CAPPluginReturnPromise),
     ]
 
     private final class Job {
@@ -513,13 +519,30 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
     /* AVAssetReader 照順序解碼，每一格都是精準的那一格（網頁的 seek 慢、也不保證停在同一格）。
        輸出直接要 8 位元 BT.709：HDR（HLG／杜比視界）在解碼時由系統正規地轉成一般亮度（使用者規定不出 HDR）。
        照影片的旋轉方向轉正，長邊不超過 maxSide，存成 JPEG 暫存檔給網頁畫 */
+    /* 有些影片（下載的、剪過的）聲音先開始、畫面晚零點幾秒，時間軸上留了一段空檔。系統在空檔裡交出來的是「一張全黑的畫面」，
+       不是沒有畫面：第一格、循環檔、存檔的開頭都會變黑（12/26 實測）。相簿的做法是停在旁邊那一格真正的畫面，這裡照做：
+       開頭的空檔用第一格，中間、結尾的空檔停在前一格 */
+    private struct Gaps {
+        let empty: [CMTimeRange], first: CMTime
+        init(_ track: AVAssetTrack) {
+            empty = track.segments.filter { $0.isEmpty && $0.timeMapping.target.duration.seconds > 0 }.map { $0.timeMapping.target }
+            first = track.segments.first { !$0.isEmpty }?.timeMapping.target.start ?? .zero
+        }
+        func inside(_ t: CMTime) -> Bool { empty.contains { $0.containsTime(t) } }
+        /// 時間 t 該顯示哪一刻的畫面
+        func held(_ t: CMTime) -> CMTime {
+            if t < first { return first }
+            guard let g = empty.first(where: { $0.containsTime(t) }) else { return t }
+            return CMTimeMaximum(first, CMTimeSubtract(g.start, CMTime(value: 1, timescale: 1000)))
+        }
+    }
     private final class FrameReader {
         let asset: AVURLAsset, track: AVAssetTrack
         var reader: AVAssetReader?, output: AVAssetReaderTrackOutput?
         var last: CMSampleBuffer?, next: CMSampleBuffer?
         var delivered: CMSampleBuffer?
-        let duration: CMTime, maxSide: Int
-        init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
+        let duration: CMTime, maxSide: Int, gaps: Gaps
+        init(asset: AVURLAsset, track: AVAssetTrack, maxSide: Int) { self.gaps = Gaps(track); self.asset = asset; self.track = track; self.duration = asset.duration; self.maxSide = maxSide }
         func restart(at t: CMTime) -> Bool {
             reader?.cancelReading(); reader = nil; output = nil; last = nil; next = nil; delivered = nil
             guard let r = try? AVAssetReader(asset: asset) else { return false }
@@ -541,7 +564,8 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
             return true
         }
         /// 時間 t 正在顯示的那一格（顯示時間 ≤ t 的最後一格）
-        func frame(at t: CMTime) -> CVPixelBuffer? {
+        func frame(at wanted: CMTime) -> CVPixelBuffer? {
+            let t = gaps.held(wanted)
             let curStart = last.map { CMSampleBufferGetPresentationTimeStamp($0) }
             if reader == nil || (curStart != nil && t < curStart!) || (curStart == nil && next == nil) {
                 guard restart(at: t) else { return nil }
@@ -586,18 +610,7 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                     call.resolve(["repeat": true]); return
                 }
                 fr.delivered = nil
-                var img = CIImage(cvPixelBuffer: pb)
-                // 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）
-                let tf = fr.track.preferredTransform
-                let orient: CGImagePropertyOrientation
-                if tf.a == 0 && tf.b == 1 && tf.c == -1 && tf.d == 0 { orient = .right }        // 直拿拍（主鏡頭）
-                else if tf.a == 0 && tf.b == -1 && tf.c == 1 && tf.d == 0 { orient = .left }
-                else if tf.a == -1 && tf.b == 0 && tf.c == 0 && tf.d == -1 { orient = .down }
-                else { orient = .up }
-                img = img.oriented(orient)
-                img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-                let long = max(img.extent.width, img.extent.height)
-                if long > CGFloat(fr.maxSide) { let k = CGFloat(fr.maxSide) / long; img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+                let img = Self.upright(pb, fr)
                 guard let data = ABAIImageCore.context.jpegRepresentation(of: img, colorSpace: ABAIImageCore.sRGB,
                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95]) else { call.reject("轉不出畫面"); return }
                 let out = ABAIImageCore.newFileURL(ext: "jpg")
@@ -609,6 +622,254 @@ public class VideoWriterPlugin: CAPPlugin, CAPBridgedPlugin {
                 catch { call.reject(error.localizedDescription) }
             }
         }
+    }
+
+    /// 轉正（手機直拍的影片畫面本身是橫的，靠 preferredTransform 轉）、長邊不超過 maxSide
+    private static func upright(_ pb: CVPixelBuffer, _ fr: FrameReader) -> CIImage {
+        let tf = fr.track.preferredTransform
+        let orient: CGImagePropertyOrientation
+        if tf.a == 0 && tf.b == 1 && tf.c == -1 && tf.d == 0 { orient = .right }        // 直拿拍（主鏡頭）
+        else if tf.a == 0 && tf.b == -1 && tf.c == 1 && tf.d == 0 { orient = .left }
+        else if tf.a == -1 && tf.b == 0 && tf.c == 0 && tf.d == -1 { orient = .down }
+        else { orient = .up }
+        var img = CIImage(cvPixelBuffer: pb).oriented(orient)
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        let long = max(img.extent.width, img.extent.height)
+        if long > CGFloat(fr.maxSide) { let k = CGFloat(fr.maxSide) / long; img = img.transformed(by: CGAffineTransform(scaleX: k, y: k)) }
+        return img
+    }
+
+    /// 導入影片時馬上要顯示的第一格（也是濾鏡、特效縮圖的來源）。只解一格，不必等播放器建好；一次最多同時解兩支
+    private let firstQueue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .userInitiated; return q }()
+    @objc func firstFrame(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        let maxSide = max(64, min(4096, call.getInt("maxSide") ?? 1440))
+        firstQueue.addOperation {
+            autoreleasepool {
+                let asset = AVURLAsset(url: url)
+                guard let track = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
+                let fr = FrameReader(asset: asset, track: track, maxSide: maxSide)
+                defer { fr.reader?.cancelReading() }
+                /* 有些影片（剪過、開頭有空白）第一筆是沒有畫面的記號：往後找到真的有畫面的那一格（12/26）。
+                   還是沒有就請系統的縮圖產生器給一張 —— 沒有第一格的話，網頁只能等播放器，開頭就會是黑的 */
+                var pb: CVPixelBuffer?
+                if fr.restart(at: fr.gaps.first) {   // 開頭有空檔就從第一格真正的畫面讀，不然拿到的是一張全黑的
+                    var tries = 0
+                    while pb == nil, let s = fr.next, tries < 240 { pb = CMSampleBufferGetImageBuffer(s); if pb == nil { fr.next = fr.output?.copyNextSampleBuffer() }; tries += 1 }
+                }
+                var picture = pb.map { Self.upright($0, fr) }
+                if picture == nil {
+                    let g = AVAssetImageGenerator(asset: asset); g.appliesPreferredTrackTransform = true
+                    g.requestedTimeToleranceBefore = .positiveInfinity; g.requestedTimeToleranceAfter = .positiveInfinity
+                    g.maximumSize = CGSize(width: maxSide, height: maxSide)
+                    picture = (try? g.copyCGImage(at: .zero, actualTime: nil)).map { CIImage(cgImage: $0) }
+                }
+                guard let picture = picture else { call.reject("讀不到第一格"); return }
+                guard let data = ABAIImageCore.context.jpegRepresentation(of: picture, colorSpace: ABAIImageCore.sRGB,
+                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]) else { call.reject("轉不出畫面"); return }
+                let out = ABAIImageCore.newFileURL(ext: "jpg"), size = track.naturalSize.applying(track.preferredTransform)
+                do { try data.write(to: out); call.resolve(["path": out.path, "videoWidth": Int(abs(size.width).rounded()), "videoHeight": Int(abs(size.height).rounded()), "hdr": Self.needsPreviewCopy(track)]) }
+                catch { call.reject(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// 這支影片要不要先轉一份一般亮度的預覽檔：iPhone 預設錄的是 HDR（杜比視界／HLG）。
+    /// 網頁核心自己把 HDR 換成一般亮度的方法跟存檔時系統用的不是同一套（實測平均差 7 階），預覽跟成品就不一樣；
+    /// 而且這種影片每一格都要整張重新換算，好幾支一起播會卡
+    private static func needsPreviewCopy(_ t: AVAssetTrack) -> Bool { t.hasMediaCharacteristic(.containsHDRVideo) }
+
+    /// 轉一份預覽檔：讀法跟存檔、第一格同一套（系統把 HDR 換成 BT.709），長邊最多 1920，時間點照原片一格不動。只給畫面看，存檔照樣讀原檔
+    private static func previewCopy(of asset: AVAsset, track t: AVAssetTrack, to out: URL) throws {
+        let fail = { (why: String) in NSError(domain: "ABAI", code: 1, userInfo: [NSLocalizedDescriptionKey: why]) }
+        let c709: [String: Any] = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
+        let s = t.naturalSize, k = min(1, 1920 / max(s.width, s.height, 1)), w = Int((s.width * k / 2).rounded()) * 2, h = Int((s.height * k / 2).rounded()) * 2
+        let reader = try AVAssetReader(asset: asset)
+        /* 像素格式、尺寸都要跟 FrameReader 一字不差：手機上換一種格式，系統換算 HDR 走的是另一條路，顏色會差 9 階（12/25 實機）。縮小交給寫入器 */
+        let read = AVAssetReaderTrackOutput(track: t, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, AVVideoColorPropertiesKey: c709])
+        read.alwaysCopiesSampleData = false
+        guard reader.canAdd(read) else { throw fail("讀不了這支影片") }
+        reader.add(read)
+        let writer = try AVAssetWriter(outputURL: out, fileType: .mov)
+        let quality: [String: Any] = [AVVideoAverageBitRateKey: 24_000_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel, AVVideoAllowFrameReorderingKey: false, AVVideoMaxKeyFrameIntervalKey: 30]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoColorPropertiesKey: c709, AVVideoCompressionPropertiesKey: quality])
+        input.expectsMediaDataInRealTime = false; input.transform = t.preferredTransform
+        guard writer.canAdd(input) else { throw fail("寫不了預覽檔") }
+        writer.add(input)
+        guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? fail("開不了頭") }
+        writer.startSession(atSourceTime: .zero)
+        let gaps = Gaps(t); var begun = false
+        while writer.status == .writing {
+            let more: Bool = autoreleasepool {
+                guard let b = read.copyNextSampleBuffer() else { return false }
+                let pts = CMSampleBufferGetPresentationTimeStamp(b)
+                if gaps.inside(pts) { return true }                                          // 空檔裡的黑畫面不寫：檔案會停在前一格
+                if !begun { begun = true
+                    if pts > .zero, !gaps.empty.isEmpty {                                    // 開頭的空檔：先放一份第一格頂著
+                        var at = CMSampleTimingInfo(duration: pts, presentationTimeStamp: .zero, decodeTimeStamp: .invalid), copy: CMSampleBuffer?
+                        CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: b, sampleTimingEntryCount: 1, sampleTimingArray: &at, sampleBufferOut: &copy)
+                        while !input.isReadyForMoreMediaData && writer.status == .writing { usleep(500) }
+                        if let copy = copy { guard input.append(copy) else { return false } }
+                    }
+                }
+                while !input.isReadyForMoreMediaData && writer.status == .writing { usleep(500) }
+                return input.append(b)
+            }
+            if !more { break }
+        }
+        input.markAsFinished()
+        guard reader.status == .completed else { reader.cancelReading(); writer.cancelWriting(); throw reader.error ?? writer.error ?? fail("轉到一半停了") }
+        writer.endSession(atSourceTime: t.timeRange.duration)
+        let done = DispatchSemaphore(value: 0); writer.finishWriting { done.signal() }; done.wait()
+        guard writer.status == .completed else { throw writer.error ?? fail("預覽檔沒寫完") }
+    }
+
+    /// 連續循環：把原檔複製一份（系統只記「同一份資料」，瞬間完成、不多佔空間），只改檔頭寫成「同一段畫面接很多次」。
+    /// 畫面資料不重新壓縮。只放畫面軌，聲音另外播（見下面）。太短、太長、格式不支援就回報失敗，網頁改播原檔
+    private let loopQueue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .userInitiated; return q }()
+    @objc func loopFile(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        loopQueue.addOperation {
+            autoreleasepool {
+                let out = ABAIImageCore.newFileURL(ext: "mov"), precise = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+                func give(_ why: String) { try? FileManager.default.removeItem(at: out); call.reject(why) }
+                do {
+                    let original = AVURLAsset(url: url, options: precise), length = original.duration.seconds
+                    if let t = original.tracks(withMediaType: .video).first, Self.needsPreviewCopy(t) { try Self.previewCopy(of: original, track: t, to: out) }
+                    else { try FileManager.default.copyItem(at: url, to: out) }
+                    let asset = AVURLAsset(url: out, options: precise)
+                    guard let v = asset.tracks(withMediaType: .video).first else { give("沒有畫面軌"); return }
+                    let one = v.timeRange.duration, sec = one.seconds
+                    /* 大約 4 分鐘才需要真的轉回開頭一次。每多接一次約 1 毫秒，導入時要等它，所以不接更多
+                       （用「整段再接自己」的倍增法可以只要 3 毫秒，但實測接出來的畫面是錯的，不能用） */
+                    guard one.isNumeric, sec >= 0.3, abs(v.timeRange.start.seconds) < 0.001 else { give("這段影片不適合接成連續"); return }
+                    let times = min(80, Int((240 / sec).rounded(.up)), Int(60_000 / (sec * Double(max(1, v.nominalFrameRate)))))
+                    guard times >= 2 else { give("影片夠長，不用接"); return }
+                    let movie = AVMutableMovie()
+                    movie.defaultMediaDataStorage = AVMediaDataStorage(url: out)
+                    guard let t = movie.addMutableTrack(withMediaType: .video, copySettingsFrom: v) else { give("建不了畫面軌"); return }
+                    t.preferredTransform = v.preferredTransform
+                    if Gaps(v).empty.isEmpty { for i in 0..<times { try t.insertTimeRange(v.timeRange, of: v, at: CMTimeMultiply(one, multiplier: Int32(i)), copySampleData: false) } }
+                    else { for i in 0..<times { try Self.insertFilled(v, into: t, at: CMTimeMultiply(one, multiplier: Int32(i))) } }
+                    try movie.writeHeader(to: out, fileType: .mov, options: .addMovieHeaderToDestination)
+                    /* 重新打開檢查一次：長度、大小、方向都要對，才交給網頁 */
+                    guard let c = AVURLAsset(url: out, options: precise).tracks(withMediaType: .video).first,
+                          abs(c.timeRange.duration.seconds - sec * Double(times)) < 0.05,
+                          c.naturalSize == v.naturalSize, c.preferredTransform == v.preferredTransform else { give("接好的檔案不對"); return }
+                    call.resolve(["path": out.path, "period": sec, "times": times, "length": length > 0 ? length : sec])
+                } catch { give(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// 把一輪畫面接進去，空檔改成停在旁邊那一格（取那一格的一小段拉長）
+    private static func insertFilled(_ v: AVAssetTrack, into t: AVMutableMovieTrack, at base: CMTime) throws {
+        let gaps = Gaps(v), sliver = CMTime(value: 1, timescale: 240)
+        for s in v.segments {
+            let to = s.timeMapping.target; guard to.duration.seconds > 0 else { continue }
+            let at = CMTimeAdd(base, to.start)
+            if !s.isEmpty { try t.insertTimeRange(to, of: v, at: at, copySampleData: false); continue }
+            let from = to.start < gaps.first ? gaps.first : CMTimeSubtract(to.start, sliver)
+            try t.insertTimeRange(CMTimeRange(start: from, duration: sliver), of: v, at: at, copySampleData: false)
+            t.scaleTimeRange(CMTimeRange(start: at, duration: sliver), toDuration: to.duration)
+        }
+    }
+
+    // MARK: 編輯時影片的聲音
+    /* 畫面上的 <video> 一律靜音，聲音由這裡播同一個檔案的聲音軌，跟著網頁回報的時間走（12/25）。
+       ① iPhone 規定有聲音的 <video> 同時只能播一支，其他會被系統按暫停；
+       ② 改用網頁的 <audio> 也不行：它跟畫面在同一個程序裡，開始播、跳回開頭時會把畫面卡住 0.2～0.4 秒（實測）。
+       播放器只碰聲音軌（不解畫面），全部在主執行緒上操作；讀檔、開聲音通道在背景做 */
+    private final class PreviewSound {
+        let player: AVPlayer, length: Double
+        var want = false, time = 0.0, at = 0.0      // 網頁最後回報：要不要播、影片在第幾秒、那時的系統時間
+        var watch: NSKeyValueObservation?
+        init(item: AVPlayerItem, length: Double) {
+            player = AVPlayer(playerItem: item); self.length = length
+            player.automaticallyWaitsToMinimizeStalling = false   // 指定「幾點幾分播到第幾秒」時一定要關掉，不然系統會丟例外
+            player.actionAtItemEnd = .pause
+            player.preventsDisplaySleepDuringVideoPlayback = false
+        }
+        /// 影片現在在第幾秒（從最後一次回報往後推；播到底就停在底）
+        func videoNow() -> Double { min(length, time + (want ? ProcessInfo.processInfo.systemUptime - at : 0)) }
+        func lead() -> Double { player.currentTime().seconds - videoNow() }
+        func follow() {
+            guard want else { if player.rate != 0 { player.pause() }; return }
+            guard let item = player.currentItem, item.status == .readyToPlay else { return }   // 還沒準備好：watch 會再叫一次
+            let now = videoNow()
+            if now + 0.12 >= min(length, item.duration.seconds) { player.pause(); return }        // 快到底了（或聲音比畫面短）：等影片轉回開頭再一起開始
+            if player.rate != 0 && abs(lead()) < 0.07 { return }                               // 已經對齊
+            /* 約好「0.12 秒之後，正好播到那時影片會在的地方」：不受開始播放的延遲影響 */
+            let host = CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(seconds: 0.12, preferredTimescale: 90_000))
+            player.setRate(1, time: CMTime(seconds: now + 0.12, preferredTimescale: 90_000), atHostTime: host)
+        }
+        func close() { watch?.invalidate(); watch = nil; player.pause(); player.replaceCurrentItem(with: nil) }
+    }
+    private var sounds: [Int: PreviewSound] = [:]      // 只在主執行緒碰
+    private var nextSoundId = 1
+    private var soundWatch: Timer?, soundHeard = 0.0, soundBackground: NSObjectProtocol?
+    private let soundQueue = DispatchQueue(label: "abai.video.sound", qos: .userInitiated)
+
+    @objc func soundOpen(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? ""), FileManager.default.fileExists(atPath: url.path) else { call.reject("找不到影片檔"); return }
+        soundQueue.async {
+            let asset = AVURLAsset(url: url), comp = AVMutableComposition()
+            guard let track = asset.tracks(withMediaType: .audio).first, track.timeRange.duration.seconds > 0.05,
+                  let only = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { call.resolve(["id": 0]); return }   // 沒有聲音
+            /* 畫面播的是接了很多次的那一份：聲音也照同一條時間軸接同樣多次，轉回開頭時一樣不會斷 */
+            let period = CMTime(seconds: call.getDouble("period") ?? 0, preferredTimescale: 90_000), times = max(1, min(200, call.getInt("times") ?? 1)), joined = times > 1 && period.seconds > 0.05
+            let range = joined ? CMTimeRangeGetIntersection(track.timeRange, otherRange: CMTimeRange(start: .zero, duration: period)) : track.timeRange
+            do { for i in 0..<(joined ? times : 1) { try only.insertTimeRange(range, of: track, at: CMTimeAdd(range.start, CMTimeMultiply(period, multiplier: Int32(i)))) } }
+            catch { call.resolve(["id": 0]); return }
+            /* 跟使用者正在聽的音樂一起出聲，不打斷它；也不會因此讓系統去中斷網頁裡的影片 */
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback || !session.categoryOptions.contains(.mixWithOthers) { try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
+            try? session.setActive(true)
+            let length = joined ? period.seconds * Double(times) : asset.duration.seconds
+            DispatchQueue.main.async {
+                let s = PreviewSound(item: AVPlayerItem(asset: comp), length: length), id = self.nextSoundId; self.nextSoundId += 1
+                s.watch = s.player.currentItem?.observe(\.status, options: [.new]) { [weak s] _, _ in DispatchQueue.main.async { s?.follow() } }
+                self.sounds[id] = s; self.soundGuard()
+                call.resolve(["id": id])
+            }
+        }
+    }
+
+    /// 網頁每次播、停、跳、轉回開頭，以及播放中每一秒回報一次。ago＝那個時間是幾毫秒前量的
+    @objc func soundSync(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0, time = call.getDouble("time") ?? 0, playing = call.getBool("playing") ?? false
+        let sent = call.getDouble("sent") ?? 0, ago = sent > 0 ? max(0, min(0.5, Date().timeIntervalSince1970 - sent / 1000)) : 0
+        DispatchQueue.main.async {
+            let now = ProcessInfo.processInfo.systemUptime; self.soundHeard = now
+            guard let s = self.sounds[id] else { call.resolve(); return }
+            s.want = playing && UIApplication.shared.applicationState != .background; s.time = max(0, time); s.at = now - ago; s.follow()
+            call.resolve()
+        }
+    }
+
+    @objc func soundClose(_ call: CAPPluginCall) {
+        let id = call.getInt("id") ?? 0
+        DispatchQueue.main.async { self.sounds.removeValue(forKey: id)?.close(); self.soundGuard(); call.resolve() }
+    }
+
+    @objc func soundState(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(["items": self.sounds.sorted { $0.key < $1.key }.map { ["id": $0.key, "playing": $0.value.player.rate != 0, "drift": $0.value.lead()] }]) }
+    }
+
+    /// 網頁超過 2.5 秒沒有回報（重新載入、被系統收掉）、或 App 進了背景：聲音一律停，不會自己一直播
+    private func soundGuard() {
+        if sounds.isEmpty {
+            soundWatch?.invalidate(); soundWatch = nil
+            if let o = soundBackground { NotificationCenter.default.removeObserver(o); soundBackground = nil }
+            return
+        }
+        guard soundWatch == nil else { return }
+        soundHeard = ProcessInfo.processInfo.systemUptime
+        let hush: () -> Void = { [weak self] in self?.sounds.values.forEach { $0.want = false; $0.follow() } }
+        soundWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            if let self, ProcessInfo.processInfo.systemUptime - self.soundHeard > 2.5 { hush() }
+        }
+        soundBackground = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in hush() }
     }
 
     @objc func frameClose(_ call: CAPPluginCall) {

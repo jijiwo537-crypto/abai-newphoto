@@ -11,6 +11,7 @@ import Foundation
 import Capacitor
 import UIKit
 import CoreImage
+import AVFoundation
 import ImageIO
 import os
 import ReplayKit
@@ -26,15 +27,25 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hdrClip", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hdrReads", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "health", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "clearFormats", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "eyeStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "eyeStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "nativeRender", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "keepFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenGrab", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "screenDiff", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "screenSharp", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "overlayWhere", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStart", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recHost", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
@@ -72,6 +83,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
 
     public override func load() {
         let s = Self.scenarioName
+        /* 測試期間（和兩輪測試之間的等待）手機不要自動鎖：鎖了之後沒有人在旁邊就接不下去。只有電腦帶這兩個參數打開時才算，平常開 App 不受影響 */
+        if !s.isEmpty || ProcessInfo.processInfo.arguments.contains("-abaiAwake") { DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true } }
         guard !s.isEmpty else { return }
         Self.write("native loaded scenario=\(s) args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
         /* App 切到背景、收到記憶體警告、網頁的處理程序被系統收掉：都記下來 */
@@ -125,6 +138,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// 這裡列出來（檔名、完整路徑、大小），網頁那邊就能照 App 平常匯入的方式（原生檔案路徑）拿去用
     @objc func assets(_ call: CAPPluginCall) {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-assets", isDirectory: true)
+            .appendingPathComponent(call.getString("folder") == "formats" ? "formats" : "", isDirectory: true)   // formats：各種影片格式，只給 videoFormats 用
         let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])) ?? []
         let list: [[String: Any]] = items.compactMap { u in
             let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -132,6 +146,59 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             return ["name": u.lastPathComponent, "path": u.path, "size": v?.fileSize ?? 0]
         }.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
         call.resolve(["items": list])
+    }
+
+    /* 12/26 使用者：導入影片時連旁邊的色塊遮罩都慢出來。網頁裡讀畫布會逼顯示晶片當場畫完，等於把問題蓋掉 ——
+       所以從原生看「螢幕現在真正顯示的樣子」，網頁那邊一個像素都不碰。每 0.05 秒一張小圖（視窗的 1/4） */
+    private static var eyeTimer: Timer?
+    private static var eyeShots: [(Double, [UInt8])] = []
+    private static var eyeSize = (0, 0)
+    @objc func eyeStart(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            Self.eyeTimer?.invalidate(); Self.eyeShots = []
+            guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); return }
+            let W = Int(win.bounds.width / 4), H = Int(win.bounds.height / 4); Self.eyeSize = (W, H)
+            Self.eyeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+                guard Self.eyeShots.count < 500 else { return }
+                var px = [UInt8](repeating: 0, count: W * H * 4)
+                guard let c = CGContext(data: &px, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                let at = Date().timeIntervalSince1970 * 1000
+                c.translateBy(x: 0, y: CGFloat(H)); c.scaleBy(x: 0.25, y: -0.25)
+                UIGraphicsPushContext(c); win.drawHierarchy(in: win.bounds, afterScreenUpdates: false); UIGraphicsPopContext()
+                Self.eyeShots.append((at, px))
+            }
+            call.resolve()
+        }
+    }
+    /// rects：要看的幾塊（視窗座標，點）。每一張回：時間、每一塊「黑點佔幾 %」、「跟最後一張差多少」
+    @objc func eyeStop(_ call: CAPPluginCall) {
+        let rects = (call.getArray("rects") as? [[Double]]) ?? []
+        DispatchQueue.main.async {
+            Self.eyeTimer?.invalidate(); Self.eyeTimer = nil
+            let shots = Self.eyeShots, (W, H) = Self.eyeSize; Self.eyeShots = []
+            guard let last = shots.last?.1 else { call.resolve(["shots": []]); return }
+            let list: [[Any]] = shots.map { at, px in
+                var row: [Any] = [at]
+                for r in rects where r.count == 4 {
+                    let x0 = max(0, Int(r[0] / 4) + 1), y0 = max(0, Int(r[1] / 4) + 1), x1 = min(W, Int((r[0] + r[2]) / 4) - 1), y1 = min(H, Int((r[1] + r[3]) / 4) - 1)
+                    var dark = 0, n = 0, off = 0
+                    if x1 > x0, y1 > y0 { for y in y0..<y1 { for x in x0..<x1 { let i = (y * W + x) * 4; n += 1
+                        if Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2]) <= 90 { dark += 1 }
+                        off += abs(Int(px[i]) - Int(last[i])) + abs(Int(px[i + 1]) - Int(last[i + 1])) + abs(Int(px[i + 2]) - Int(last[i + 2])) } } }
+                    row.append(n > 0 ? dark * 100 / n : -1); row.append(n > 0 ? off / (n * 3) : -1)
+                }
+                return row
+            }
+            call.resolve(["shots": list])
+        }
+    }
+
+    /// 測完刪掉「各種影片格式」那個子資料夾（只刪這一個，其他測試素材不動）
+    @objc func clearFormats(_ call: CAPPluginCall) {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-assets/formats", isDirectory: true)
+        let had = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).count
+        try? FileManager.default.removeItem(at: dir)
+        call.resolve(["removed": had, "left": FileManager.default.fileExists(atPath: dir.path)])
     }
 
     /// 原生化比對（tests/native-parity）：用原生整條照片處理（ABAIPipeline）算一張圖，結果寫成 PNG。
@@ -248,29 +315,76 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
        不是分開截圖再疊 → 用來驗收捏合時照片跟網頁那層是否同一格。每格縮成寬 216 存到 Documents/qa-film/rec-標籤-序號-毫秒.png */
     private var recFrames: [(Double, CGImage)] = []
     private var recT0: Double = 0
+    /// 第一格真正顯示時的世界時間（毫秒），用來對上網頁記的時段
+    private var recWall: Double = 0
     private let recCtx = CIContext(options: [.useSoftwareRenderer: false])
     private let recLock = NSLock()
+    /// recLive＝系統的錄影開著；recArmed＝現在要記畫格。錄影的項目接連跑時中間不真的停（recStop 帶 keep），整輪只跳一次「允許錄製螢幕」
+    private var recLive = false, recArmed = false
+    /// 12/24：最新一格真正送到螢幕的原尺寸畫面。「按著 vs 放手」「網頁 vs 原生」比清晰度和位置用它裁（見 grabOnce）——
+    /// 系統快照（drawHierarchy）拍網頁那層會變糊、差一個像素，連對齊好的對照線都糊，不能當真的
+    private var recPixels: CVPixelBuffer? = nil
+    /* 12/24（使用者：不要每次都在手機上按「錄製螢幕」、睡覺時也要能測）：手機接著線時由 Mac 用 Xcode 內建的截圖指令一直拍真螢幕（原尺寸，手機不會跳詢問）。
+       iPhone 13 Pro 不支援同一組的錄影指令，所以只判「停著的畫面」：要比清晰度、位置時畫面停 3.4 秒讓 Mac 拍到，並把哪個框、什麼時間寫進 Documents/qa-hostrec.jsonl */
+    private static var hostRec = false
+    private static let hostQueue = DispatchQueue(label: "abai.qa.hostrec")
+    private static var hostFile: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-hostrec.jsonl") }
+    static func hostNote(_ o: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(o), var d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        d.append(10)
+        hostQueue.async {
+            if let h = try? FileHandle(forWritingTo: hostFile) { h.seekToEndOfFile(); h.write(d); try? h.close() } else { try? d.write(to: hostFile) }
+        }
+    }
+    @objc func recHost(_ call: CAPPluginCall) {
+        /* 對時：網頁把整個畫面變成洋紅色的那一刻（Mac 從影片裡找到它，兩邊的時間就對上了） */
+        if let t = call.getDouble("cal") { Self.hostNote(["kind": "cal", "t": t, "to": call.getDouble("to") ?? t]); call.resolve(["ok": true]); return }
+        Self.hostRec = call.getBool("on") ?? false
+        if Self.hostRec { Self.hostQueue.sync { try? FileManager.default.removeItem(at: Self.hostFile) } }
+        call.resolve(["ok": true])
+    }
     @objc func recStart(_ call: CAPPluginCall) {
+        if Self.hostRec { call.resolve(["ok": false, "why": "沒有人在手機旁邊按允許，這輪不錄影"]); return }
         let r = RPScreenRecorder.shared()
-        guard r.isAvailable else { call.resolve(["ok": false, "why": "這台不能錄螢幕"]); return }
-        recLock.lock(); recFrames = []; recT0 = 0; recLock.unlock()
-        /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起） */
+        recLock.lock(); recFrames = []; recT0 = 0; recArmed = call.getBool("quiet") != true; let live = recLive; recLock.unlock()   // quiet：只留最新一格原尺寸，不記整段
+        /* 舊的真螢幕錄影畫格先刪掉（檔名沒有時間標記，不刪會跟上一次混在一起）；同一輪後面的項目帶 keepOld，前面項目的畫格留著 */
         let rd = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
-        for f in (try? FileManager.default.contentsOfDirectory(atPath: rd.path)) ?? [] where f.hasPrefix("rec-") { try? FileManager.default.removeItem(at: rd.appendingPathComponent(f)) }
+        if call.getBool("keepOld") != true { for f in (try? FileManager.default.contentsOfDirectory(atPath: rd.path)) ?? [] where f.hasPrefix("rec-") { try? FileManager.default.removeItem(at: rd.appendingPathComponent(f)) } }
+        if live && r.isRecording { call.resolve(["ok": true, "kept": true]); return }
+        guard r.isAvailable else { call.resolve(["ok": false, "why": "這台不能錄螢幕"]); return }
         r.isMicrophoneEnabled = false
         r.startCapture(handler: { [weak self] sb, type, err in
             guard let self = self, type == .video, err == nil, let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+            self.recLock.lock(); let armed = self.recArmed; self.recPixels = pb; self.recLock.unlock(); guard armed else { return }
             let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds * 1000
             let ci = CIImage(cvPixelBuffer: pb); let sc = 216 / max(1, ci.extent.width)
             guard let cg = self.recCtx.createCGImage(ci.transformed(by: CGAffineTransform(scaleX: sc, y: sc)), from: CGRect(x: 0, y: 0, width: 216, height: (ci.extent.height * sc).rounded()), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { return }
-            self.recLock.lock(); if self.recT0 == 0 { self.recT0 = t }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
-        }, completionHandler: { err in call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
+            self.recLock.lock(); guard self.recArmed else { self.recLock.unlock(); return }; if self.recT0 == 0 { self.recT0 = t; self.recWall = Date().timeIntervalSince1970 * 1000 - (CACurrentMediaTime() * 1000 - t) }; if self.recFrames.count < 900 { self.recFrames.append((t - self.recT0, cg)) }; self.recLock.unlock()
+        }, completionHandler: { [weak self] err in
+            if let s = self { s.recLock.lock(); s.recLive = err == nil; s.recLock.unlock() }
+            call.resolve(["ok": err == nil, "why": err.map { "\($0)" } ?? ""]) })
+    }
+    /* R29 實機測項：模擬「網頁程序被 iOS 關掉」。整個檔案只編進測試用的 Debug 版；用 WebKit 測試用的關閉方法，
+       沒有這個方法就回報 ok:false、什麼都不做（不會閃退）。關掉後由 Capacitor 照平常的方式重新載入一次 */
+    @objc func killWeb(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let wv = self.bridge?.webView else { call.resolve(["ok": false, "why": "沒有網頁"]); return }
+            let sel = NSSelectorFromString("_killWebContentProcess")
+            guard wv.responds(to: sel) else { call.resolve(["ok": false, "why": "這版 WebKit 沒有測試用的關閉方法"]); return }
+            call.resolve(["ok": true])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = wv.perform(sel) }
+        }
     }
     @objc func recStop(_ call: CAPPluginCall) {
         let label = call.getString("label") ?? "rec"
-        RPScreenRecorder.shared().stopCapture { [weak self] _ in
+        /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）：網頁給幾段「畫面應該完全不動」的時間
+           （兩指按著不動 → 放手 → 之後），錄到的每一格跟前一格比，切成小方塊看最大差 → 抓得到只有局部、半透明的一閃 */
+        let still = (call.getArray("still") as? [[String: Any]]) ?? []
+        func num(_ o: [String: Any], _ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
+        recLock.lock(); recArmed = false; let live = recLive; recLock.unlock()
+        let done: (Error?) -> Void = { [weak self] _ in
             guard let self = self else { call.resolve(["n": 0]); return }
-            self.recLock.lock(); let fr = self.recFrames; self.recFrames = []; self.recLock.unlock()
+            self.recLock.lock(); let fr = self.recFrames; let wall = self.recWall; self.recFrames = []; self.recLock.unlock()
             DispatchQueue.global(qos: .utility).async {
                 let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-film", isDirectory: true)
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -284,10 +398,22 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     if let c = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) { c.draw(f.1, in: CGRect(x: 0, y: 0, width: w, height: h)) }
                     return px }
                 func dist(_ a: [UInt8], _ b: [UInt8]) -> Double { var t = 0; var i = 0; while i < a.count { t += abs(Int(a[i]) - Int(b[i])) + abs(Int(a[i+1]) - Int(b[i+1])) + abs(Int(a[i+2]) - Int(b[i+2])); i += 4 }; return Double(t) / Double(a.count) }
+                /* 12/28：單格異常只有平均值，看不出是哪裡 → 9×13 的小地圖（每塊 6×9 點）：越後面的字母差越多（每級 6 階），點是沒變，大寫 A～I 是變亮、小寫 a～i 是變暗 */
+                func diffMap(_ p: [UInt8], _ q: [UInt8]) -> String {
+                    var rows: [String] = []
+                    for by in 0..<13 { var row = ""
+                        for bx in 0..<9 { var t = 0, sg = 0
+                            for y in (by * 9)..<(by * 9 + 9) { for x in (bx * 6)..<(bx * 6 + 6) { let i = (y * 54 + x) * 4; for k in 0..<3 { let d = Int(q[i + k]) - Int(p[i + k]); t += abs(d); sg += d } } }
+                            let lv = min(9, t / 162 / 6)
+                            row += lv == 0 ? "." : String(UnicodeScalar(UInt8((sg >= 0 ? 64 : 96) + lv))) }
+                        rows.append(row) }
+                    return rows.joined(separator: "/")
+                }
                 var spikes: [[String: Any]] = []
                 if small.count > 2 { for i in 1..<(small.count - 1) {
                     let a = dist(small[i-1], small[i]), b = dist(small[i], small[i+1]), c = dist(small[i-1], small[i+1])
-                    if a > 5 && b > 5 && c < 0.5 * min(a, b) { spikes.append(["i": i, "ms": Int(fr[i].0), "a": (a * 10).rounded() / 10, "b": (b * 10).rounded() / 10, "c": (c * 10).rounded() / 10]) }
+                    if a > 5 && b > 5 && c < 0.5 * min(a, b) { spikes.append(["i": i, "ms": Int(fr[i].0), "a": (a * 10).rounded() / 10, "b": (b * 10).rounded() / 10, "c": (c * 10).rounded() / 10,
+                        "map": diffMap(small[i-1], small[i]), "gap": [Int(fr[i].0 - fr[i-1].0), Int(fr[i+1].0 - fr[i].0)]]) }
                 } }
                 /* 12/16：縮放中畫面本來就一直變，單格比對抓不到「突然黑一大塊、下一格又回來」→ 另外看全黑比例：比前一格多 15 點以上、下一格又少 5 點以上 = 閃黑 */
                 func black(_ a: [UInt8]) -> Double { var n = 0; var i = 0; while i < a.count { if a[i] < 20 && a[i+1] < 20 && a[i+2] < 20 { n += 1 }; i += 4 }; return Double(n) * 400 / Double(a.count) }
@@ -295,9 +421,79 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 if bk.count > 2 { for i in 1..<(bk.count - 1) where bk[i] - bk[i-1] > 15 && bk[i] - bk[i+1] > 5 {
                     spikes.append(["i": i, "ms": Int(fr[i].0), "a": (bk[i-1] * 10).rounded() / 10, "b": (bk[i+1] * 10).rounded() / 10, "c": (bk[i] * 10).rounded() / 10, "black": true])
                 } }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes])
+                /* 12/22（使用者：進出動畫頁，上面的東西閃一下）：只有局部、半透明的一閃，整張平均看不出來。
+                   給了預覽框（area，網頁座標）就把框裡縮成 36 格寬的小方塊，找「只有這一格（或連續 2～8 格）不一樣、前後又一樣」的方塊；
+                   同一格有 2 塊以上才算（排除雜訊）。moving＝前後兩格本來就在動（過場中），這時網點、條紋剛好移半格也會像一閃 → 由網頁看佔多少塊再判；
+                   連續幾格的只在畫面本來靜止時算（移動中東西經過一塊再離開，也會連續幾格不同） */
+                var flashes: [[String: Any]] = []
+                if let ar = call.getObject("area"), num(ar, "sw") > 0, num(ar, "w") > 1, num(ar, "h") > 1, fr.count > 3 {
+                    let q = Double(fr[0].1.width) / num(ar, "sw"), box = CGRect(x: num(ar, "x") * q, y: num(ar, "y") * q, width: num(ar, "w") * q, height: num(ar, "h") * q).integral
+                    let gw = 36, gh = max(4, Int((36 * box.height / max(1, box.width)).rounded())), size = gw * gh
+                    let grid: [[UInt8]] = fr.map { f in autoreleasepool { () -> [UInt8] in
+                        var px = [UInt8](repeating: 0, count: size * 4)
+                        if let cut = f.1.cropping(to: box), let g = CGContext(data: &px, width: gw, height: gh, bitsPerComponent: 8, bytesPerRow: gw * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) {
+                            g.interpolationQuality = .high; g.draw(cut, in: CGRect(x: 0, y: 0, width: gw, height: gh))
+                        }
+                        return px
+                    } }
+                    func off(_ a: [UInt8], _ b: [UInt8], _ k: Int) -> Int { let o = k * 4; return abs(Int(a[o]) - Int(b[o])) + abs(Int(a[o + 1]) - Int(b[o + 1])) + abs(Int(a[o + 2]) - Int(b[o + 2])) }
+                    /* 先記每一格跟前一格有沒有哪一塊跳很大；一閃一定是「跳出去、跳回來」兩次 */
+                    var jump = [Bool](repeating: false, count: grid.count)
+                    for i in 1..<grid.count { for k in 0..<size where off(grid[i], grid[i - 1], k) > 24 { jump[i] = true; break } }
+                    var i = 1
+                    while i < grid.count - 1 {
+                        var len = 0
+                        if jump[i] { for m in 1...8 where len == 0 && i + m < grid.count && jump[i + m] {
+                            let p = grid[i - 1], n = grid[i + m]; var hit = 0, worst = 0, wx = 0, wy = 0, drift = 0; var cols = Set<Int>(), rows = Set<Int>()
+                            for k in 0..<size {
+                                let c = off(n, p, k); drift += c; var lo = Int.max
+                                for j in i..<(i + m) { lo = min(lo, off(grid[j], p, k), off(grid[j], n, k)); if lo <= 24 { break } }
+                                if lo > 24 && Double(c) < 0.3 * Double(lo) { hit += 1; cols.insert(k % gw); rows.insert(k / gw); if lo > worst { worst = lo; wx = k % gw; wy = k / gw } }
+                            }
+                            let moving = Double(drift) / Double(size * 3) > 1
+                            if hit >= 2 && (m == 1 || !moving) { len = m
+                                flashes.append(["i": i, "ms": Int(fr[i].0), "len": m, "blocks": hit, "share": Double(hit) / Double(size), "moving": moving, "cols": cols.count, "rows": rows.count, "worst": worst / 3, "x": Double(wx) / Double(gw), "y": Double(wy) / Double(gh)]) }
+                        } }
+                        i += max(1, len)
+                    }
+                }
+                /* 12/26 第六十四輪：編輯裡的拼圖捏合量到 1 格異常，但畫面被後面的測項清掉、沒辦法親眼看。
+                   異常那格前後共 5 格另存成 hit-標籤-序號（不會被下一項清掉，只有同一個標籤重錄才換新的） */
+                for f in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where f.hasPrefix("hit-\(label)-") { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
+                for s in spikes.prefix(8) { if let i = s["i"] as? Int { for j in max(0, i - 2)...min(fr.count - 1, i + 2) {
+                    let from = dir.appendingPathComponent(String(format: "rec-%@-%03d-%04dms.png", label, j, Int(fr[j].0)))
+                    try? FileManager.default.copyItem(at: from, to: dir.appendingPathComponent(String(format: "hit-%@-%03d-%04dms.png", label, j, Int(fr[j].0))))
+                } } }
+                var stills: [[String: Any]] = []
+                for o in still {
+                    let from = num(o, "from") - wall, to = num(o, "to") - wall, sw = num(o, "sw"); guard sw > 0 else { continue }
+                    let idx = fr.indices.filter { fr[$0].0 >= from && fr[$0].0 <= to }
+                    var changed = 0, worst = 0.0, at = 0; var prev: [UInt8]? = nil; var bw = 0, bh = 0
+                    for i in idx {
+                        autoreleasepool {
+                            let cg = fr[i].1, q = Double(cg.width) / sw
+                            let box = CGRect(x: num(o, "x") * q, y: num(o, "y") * q, width: num(o, "w") * q, height: num(o, "h") * q).integral
+                            guard let c = cg.cropping(to: box) else { return }
+                            bw = c.width; bh = c.height; var px = [UInt8](repeating: 0, count: bw * bh * 4)
+                            if let g = CGContext(data: &px, width: bw, height: bh, bitsPerComponent: 8, bytesPerRow: bw * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) { g.draw(c, in: CGRect(x: 0, y: 0, width: bw, height: bh)) }
+                            if let p = prev, p.count == px.count {
+                                var m = 0.0; let T = 6
+                                var ty = 0; while ty + T <= bh { var tx = 0; while tx + T <= bw {
+                                    var s = 0; for y in ty..<(ty + T) { for x in tx..<(tx + T) { let k = (y * bw + x) * 4; s += abs(Int(px[k]) - Int(p[k])) + abs(Int(px[k + 1]) - Int(p[k + 1])) + abs(Int(px[k + 2]) - Int(p[k + 2])) } }
+                                    m = max(m, Double(s) / Double(T * T * 3)); tx += T }; ty += T }
+                                if m > 2.5 { changed += 1; if m > worst { worst = m; at = Int(fr[i].0 - from) } } else { worst = max(worst, m) }
+                            }
+                            prev = px
+                        }
+                    }
+                    stills.append(["name": (o["name"] as? String) ?? "", "frames": idx.count, "changed": changed, "worst": (worst * 10).rounded() / 10, "at": at])
+                }
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes, "flashes": flashes, "still": stills])
             }
         }
+        if live && call.getBool("keep") == true && RPScreenRecorder.shared().isRecording { done(nil); return }
+        recLock.lock(); recLive = false; recPixels = nil; recLock.unlock()
+        RPScreenRecorder.shared().stopCapture(handler: done)
     }
     /// 12/16：找原生拼圖圖層（逐格錄影要照它現在的合成器變形畫）
     private func compositorView() -> ABAICollageLayerView? {
@@ -323,6 +519,13 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 錄影除錯：最後一次用的原生整張小圖＋裁切數字（存到 qa-film 對照）
     private var filmNatDebug: (CGImage, String)? = nil
+    /// 原生顯示的那張上層圖（圖案、文字、遮罩）照它在原生畫面裡的位置畫上去
+    private static func drawOverlay(_ lv: ABAICollageLayerView, _ V: CGRect, _ g: CGContext) {
+        guard !lv.overlayLayer.isHidden, lv.overlayLayer.superlayer != nil, let c = lv.overlayLayer.contents, CFGetTypeID(c as CFTypeRef) == CGImage.typeID else { return }
+        let f = lv.overlayLayer.frame
+        g.saveGState(); g.translateBy(x: V.minX + f.minX, y: V.minY + f.maxY); g.scaleBy(x: 1, y: -1)
+        g.draw(c as! CGImage, in: CGRect(x: 0, y: 0, width: f.width, height: f.height)); g.restoreGState()
+    }
     @objc private func filmTick() {
         guard film.count < 900, let win = bridge?.webView?.window, filmRect.width >= 4, filmRect.height >= 4 else { return }
         let c0 = CACurrentMediaTime(); defer { filmCost.append((CACurrentMediaTime() - c0) * 1000) }
@@ -334,7 +537,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
         /* 12/10：原生拼圖層開著時不靠系統截圖抓 Metal（會抓到整片黑的假閃格）：
            底下畫「原生最後真正上屏的那一張」，上面疊網頁那層（網頁透明的地方就看到原生） */
-        ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil; ABAICollageLayerView.timingLock.unlock()
+        ABAICollageLayerView.timingLock.lock(); let nat = ABAICollageLayerView.presentLogOn ? ABAICollageLayerView.filmFrame : nil
+        let fc = ABAICollageLayerView.filmCanvas
+        ABAICollageLayerView.timingLock.unlock()
         var natCG: CGImage? = nil
         /* 原生這格一張照片都沒拿到（網頁自己在畫照片）：實際螢幕網頁在上面，不能把原生底色疊上去蓋掉 */
         if let nf = nat, nf.cells > 0, bridge?.webView?.superview != nil {
@@ -353,17 +558,29 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 /* 12/16：原生圖層正套著合成器變形（捏合中跟手）：照螢幕上真正的樣子畫 —— 整張原生畫面套同一個變形、裁在 viewClip */
                 let g = rc.cgContext, V = nf.viewFrame, c = CGPoint(x: V.midX, y: V.midY)
                 /* 錄影這張自己的畫布框 → 網頁現在的畫布框（螢幕上合成器對任何一張都是這樣對）；不用圖層當下的變形（那是對上屏那張的，不一定是這張） */
-                ABAICollageLayerView.timingLock.lock(); let fc = ABAICollageLayerView.filmCanvas; ABAICollageLayerView.timingLock.unlock()
+                /* 12/21 第十八輪：一張圖模式（camT）整張套鏡頭；停著和縮放時上層圖都由原生那張顯示，要一起畫進來 */
+                let cam = lv.camT
+                let target = cam != nil && fc != nil ? fc!.applying(cam!) : lv.sceneRect ?? lv.canvasRect
                 var A = (lv.layer.presentation() ?? lv.layer).affineTransform()
-                if let f = fc, let t = lv.sceneRect ?? lv.canvasRect, f.width > 0 { let s = t.width / f.width; A = CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: t.minX - s * f.minX - (1 - s) * (V.width / 2), ty: t.minY - s * f.minY - (1 - s) * (V.height / 2)) }
+                if let f = fc, let t = target, f.width > 0, t.width > 0 {
+                    A = lv.presentationTransform(from: f, to: t)
+                }
                 g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
-                if let vc = lv.viewClip { g.clip(to: vc.offsetBy(dx: V.minX, dy: V.minY)) }
+                if let vc = cam != nil ? (lv.screenClip ?? lv.viewClip) : lv.viewClip {
+                    let visible = cam != nil ? vc.intersection((lv.viewClip ?? vc).applying(cam!)) : lv.constrainsPresentation ? vc.intersection(target ?? vc) : vc
+                    g.clip(to: visible.offsetBy(dx: V.minX, dy: V.minY))
+                }
                 g.translateBy(x: c.x, y: c.y); g.concatenate(A); g.translateBy(x: -c.x, y: -c.y)
-                g.translateBy(x: V.minX, y: V.maxY); g.scaleBy(x: 1, y: -1)
+                g.saveGState(); g.translateBy(x: V.minX, y: V.maxY); g.scaleBy(x: 1, y: -1)
                 g.draw(nf.image, in: CGRect(x: 0, y: 0, width: V.width, height: V.height)); g.restoreGState()
+                Self.drawOverlay(lv, V, g); g.restoreGState()
             } else if let nc = natCG {
                 rc.cgContext.saveGState(); rc.cgContext.translateBy(x: 0, y: CGFloat(BH)); rc.cgContext.scaleBy(x: 1, y: -1)
                 rc.cgContext.draw(nc, in: CGRect(x: 0, y: 0, width: BW, height: BH)); rc.cgContext.restoreGState()
+                if let lv = compositorView(), let nf = nat {
+                    let g = rc.cgContext; g.saveGState(); g.scaleBy(x: scale, y: scale); g.translateBy(x: -r.minX, y: -r.minY)
+                    Self.drawOverlay(lv, nf.viewFrame, g); g.restoreGState()
+                }
             }
         }
         guard let cg = img.cgImage else { return }
@@ -394,16 +611,29 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let f0 = frames.first else { call.resolve(["n": 0]); return }
             let w = f0.w, h = f0.h, gx = 6, gy = max(2, h * 6 / w)
             var lum: [[Double]] = [], dark: [Double] = [], diff: [Double] = [], t: [Double] = []
-            var prev: [UInt8]? = nil
+            var prev: [UInt8]? = nil, boxes: [(x: Int, y: Int, w: Int, h: Int)?] = []
             for f in frames {
                 guard f.w == w, f.h == h else { continue }
                 var cells = [Double](repeating: 0, count: gx * gy), cnt = [Double](repeating: 0, count: gx * gy)
                 var dk = 0, d = 0
+                /* 12/21 258ae9f4 實機：「突然黑一塊」兩次都是拼圖外框那一條 1 像素的純黑細線（擷取看不到 Metal 那一條），
+                   縮小成判定用的小圖時剛好落在同一列就被算成一塊。全黑要「連著一片」（自己跟上下左右都黑）才算，
+                   細線不算；真的少一張照片、整塊變黑照樣抓得到 */
+                var isDark = [Bool](repeating: false, count: w * h)
                 for y in 0..<h { for x in 0..<w {
                     let i = (y * w + x) * 4; let l = (Int(f.px[i]) * 3 + Int(f.px[i + 1]) * 6 + Int(f.px[i + 2])) / 10
-                    if l < 10 { dk += 1 }
+                    if l < 10 { isDark[y * w + x] = true }
                     let c = min(gy - 1, y * gy / h) * gx + min(gx - 1, x * gx / w); cells[c] += Double(l); cnt[c] += 1
                     if let p = prev { d += abs(Int(f.px[i]) - Int(p[i])) + abs(Int(f.px[i + 1]) - Int(p[i + 1])) + abs(Int(f.px[i + 2]) - Int(p[i + 2])) }
+                } }
+                /* 這一格的內容佔哪個框（比預覽區的深色底亮）：一整欄、一整列有兩成以上才算，角落的小按鈕不算 */
+                var cols = [Int](repeating: 0, count: w), rows = [Int](repeating: 0, count: h)
+                for y in 0..<h { for x in 0..<w { let i = (y * w + x) * 4; if (Int(f.px[i]) * 3 + Int(f.px[i + 1]) * 6 + Int(f.px[i + 2])) / 10 >= 24 { cols[x] += 1; rows[y] += 1 } } }
+                if let x0 = cols.firstIndex(where: { $0 * 5 > h }), let x1 = cols.lastIndex(where: { $0 * 5 > h }), let y0 = rows.firstIndex(where: { $0 * 5 > w }), let y1 = rows.lastIndex(where: { $0 * 5 > w }) { boxes.append((x0, y0, x1 - x0 + 1, y1 - y0 + 1)) } else { boxes.append(nil) }
+                for y in 0..<h { for x in 0..<w where isDark[y * w + x] {
+                    let up = y == 0 || isDark[(y - 1) * w + x], dn = y == h - 1 || isDark[(y + 1) * w + x]
+                    let lf = x == 0 || isDark[y * w + x - 1], rt = x == w - 1 || isDark[y * w + x + 1]
+                    if up && dn && lf && rt { dk += 1 }
                 } }
                 lum.append(zip(cells, cnt).map { $0 / max(1, $1) }); dark.append(Double(dk) / Double(w * h))
                 diff.append(prev == nil ? 0 : Double(d) / Double(w * h * 3)); t.append(f.t - f0.t); prev = f.px
@@ -412,11 +642,25 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             var spike = [Int](repeating: 0, count: lum.count)
             /* 12/10：原生層有在畫時，原生交出第一張之前的格子只能靠系統截圖（抓不準 Metal 剛開始畫的那一格）→ 不判閃 */
             let firstNat = nats.firstIndex { $0 != nil } ?? -1
-            if lum.count >= 4 { for i in 1..<(lum.count - 2) { for c in 0..<(gx * gy) {
-                let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
+            /* 12/21 a35f1d09 實機：快速縮回（3 步從 2.1 倍到 1 倍）每格整張都換，前後兩格只有零星幾小塊剛好相像，
+               中間那格（正確的 1.25 倍）被當成「閃一下」。親眼逐格看過是對的中間畫面。
+               「閃一下」的前提是前後兩格整體很像（畫面本來就停著／慢慢動）：前後兩格相像的小塊不到六成時不判這一格
+               （整個畫面每格大變的快速捏合，另外有畫框單格跳、網頁蓋滿、真螢幕錄影在判） */
+            func alike(_ p: [Double], _ q: [Double]) -> Double { var k = 0; for c in 0..<min(p.count, q.count) where abs(p[c] - q[c]) < 12 { k += 1 }; return Double(k) / Double(max(1, p.count)) }
+            /* 12/26 第六十輪：縮過頭彈回來時整張先小一點再變大，邊上那一小塊「亮→暗→亮」被當成閃一下（逐格看過每一格內容都對）。
+               內容的框跟前後兩格比是等比例縮放（寬、高差同樣倍數）＝在動，不是閃；真的少一塊、整塊變黑、只有一邊縮進去照樣算 */
+            func scaled(_ i: Int, _ j: Int) -> Bool {
+                guard let a = boxes[i], let b = boxes[j], a.w >= 12, a.h >= 12, b.w >= 12, b.h >= 12 else { return false }
+                let kx = Double(a.w) / Double(b.w), ky = Double(a.h) / Double(b.h)
+                return abs(kx - 1) > 0.015 && abs(ky - 1) > 0.015 && abs(kx - ky) < 0.045 && kx > 0.8 && kx < 1.25
+            }
+            if lum.count >= 4 { for i in 1..<(lum.count - 2) {
                 if i <= firstNat { continue }
-                if abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
-                else if abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
+                let one = alike(lum[i - 1], lum[i + 1]) >= 0.6 && !(scaled(i, i - 1) && scaled(i, i + 1)), two = alike(lum[i - 1], lum[i + 2]) >= 0.6 && !(scaled(i, i - 1) && scaled(i + 1, i + 2))
+                for c in 0..<(gx * gy) {
+                let a = lum[i - 1][c], b = lum[i][c], n1 = lum[i + 1][c], n2 = lum[i + 2][c]
+                if one && abs(b - a) > 30 && abs(b - n1) > 30 && abs(n1 - a) < 12 { spike[i] += 1 }
+                else if two && abs(b - a) > 30 && abs(n1 - a) > 30 && abs(n2 - a) < 12 && abs(b - n1) < 20 { spike[i] += 1 }
             } } }
             /* 12/9：閃的那幾格前後各兩格存成圖（Documents/qa-film/第幾次-格.png），測試完拉回 Mac 親眼看是真閃還是錄影誤判 */
             Self.filmSeq += 1
@@ -522,11 +766,12 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         func out(_ waited: Int) -> [String: Any] {
             var o: [String: Any] = ["w": Self.grabs[key]?.w ?? 0, "h": Self.grabs[key]?.h ?? 0, "waited": waited]
             if wantPx, let g = Self.grabs[key] { o["px"] = Data(g.px).base64EncodedString() }
+            o["real"] = realGrab
             return o
         }
-        let started = Date()
+        let started = Date(); var realGrab = false
         func attempt(_ prev: [UInt8]?) {
-            grabOnce(call, key) { px in
+            grabOnce(call, key, { realGrab = $0 }) { px in
                 guard let px = px else { return }   // 已經 reject
                 guard stable else { call.resolve(out(0)); return }
                 var same = false
@@ -542,7 +787,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         attempt(nil)
     }
 
-    private func grabOnce(_ call: CAPPluginCall, _ key: String, _ done: @escaping ([UInt8]?) -> Void) {
+    private func grabOnce(_ call: CAPPluginCall, _ key: String, _ real: @escaping (Bool) -> Void = { _ in }, _ done: @escaping ([UInt8]?) -> Void) {
         DispatchQueue.main.async {
             guard let win = self.bridge?.webView?.window else { call.reject("沒有視窗"); done(nil); return }
             let full = win.bounds
@@ -551,8 +796,19 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             if let wv = self.bridge?.webView { r = wv.convert(r, to: win) }
             r = r.intersection(full)
             guard r.width >= 4, r.height >= 4 else { call.reject("範圍太小"); done(nil); return }
-            let scale = min(1, 360 / max(r.width, r.height)) * 1.0
+            let scale = call.getBool("hd") == true ? win.screen.scale : min(1, 360 / max(r.width, r.height)) * 1.0   // hd：螢幕原本的像素（比清晰度用，只截小塊）
             let w = max(4, Int((r.width * scale).rounded())), h = max(4, Int((r.height * scale).rounded()))
+            /* 真螢幕：從系統錄到的最新一格裁（1 比 1，不經過系統快照）。錄影沒開、還沒有畫面就照舊用快照 */
+            self.recLock.lock(); let shown = call.getBool("real") == true && self.recLive ? self.recPixels : nil; self.recLock.unlock()
+            if let pb = shown {
+                let ci = CIImage(cvPixelBuffer: pb), e = ci.extent, q = e.width / full.width, s = CGFloat(w) / (r.width * q)
+                let cut = ci.cropped(to: CGRect(x: e.minX + (r.minX * q).rounded(), y: e.maxY - (r.maxY * q).rounded(), width: (r.width * q).rounded(), height: (r.height * q).rounded()))
+                let moved = cut.transformed(by: CGAffineTransform(translationX: -cut.extent.minX, y: -cut.extent.minY)), sized = abs(s - 1) < 0.002 ? moved : moved.transformed(by: CGAffineTransform(scaleX: s, y: s), highQualityDownsample: true)
+                var px = [UInt8](repeating: 0, count: w * h * 4)
+                px.withUnsafeMutableBytes { buf in self.recCtx.render(sized, toBitmap: buf.baseAddress!, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) }
+                Self.grabs[key] = (w, h, px); real(true); done(px); return
+            }
+            real(false)
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = true; fmt.preferredRange = .standard
             let img = UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: fmt).image { _ in
                 let s = CGFloat(w) / r.width
@@ -567,7 +823,89 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             guard ok else { call.reject("轉換失敗"); done(nil); return }
             Self.grabs[key] = (w, h, px)
-            done(px)
+            /* 停 3.4 秒：Mac 一張約 1.4 秒，一定有一張從頭到尾落在這段裡。「剛停手那一刻」不能停（停了就變清楚），不交給 Mac */
+            if Self.hostRec, call.getBool("hd") == true, key.hasSuffix("~hd"), !key.contains("-stop-") {
+                let t = Date().timeIntervalSince1970 * 1000
+                Self.hostNote(["kind": "grab", "key": key, "t": t, "to": t + 3400, "sw": Double(full.width), "x": Double(r.minX), "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height)])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.4) { done(px) }
+            } else { done(px) }
+        }
+    }
+
+    /// 第十六輪：兩張原尺寸截圖比清晰度。每 48×48 像素一塊算細節量（拉普拉斯平均），只看有紋理的塊，回傳 a÷b 的中位數（1＝一樣清楚、<1＝a 比較糊）。
+    /// 用中位數：選取框、把手那幾塊不會影響結果。
+    /// 12/22：另外量「整張錯開幾個像素」（dx、dy；−3～3）：把 b 挪一挪，挪到哪裡跟 a 最像。要比不挪明顯更像（差少三成以上）才算真的錯開，沒紋理的畫面不會誤報
+    @objc func screenSharp(_ call: CAPPluginCall) {
+        guard let a = call.getString("a"), let b = call.getString("b") else { call.reject("缺 a／b"); return }
+        DispatchQueue.main.async {
+            guard let A = Self.grabs[a], let B = Self.grabs[b] else { call.reject("找不到截圖"); return }
+            Self.grabs[a] = nil; Self.grabs[b] = nil
+            guard A.w == B.w, A.h == B.h else { call.reject("尺寸不同"); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let w = A.w, h = A.h, T = 48
+                func detail(_ g: [UInt8]) -> [Double] {
+                    func lum(_ x: Int, _ y: Int) -> Int { let i = (y * w + x) * 4; return (Int(g[i]) * 54 + Int(g[i + 1]) * 183 + Int(g[i + 2]) * 19) >> 8 }
+                    var out: [Double] = []
+                    for ty in stride(from: 1, to: h - 1 - T, by: T) { for tx in stride(from: 1, to: w - 1 - T, by: T) {
+                        var s = 0
+                        for y in ty..<(ty + T) { for x in tx..<(tx + T) { s += abs(4 * lum(x, y) - lum(x - 1, y) - lum(x + 1, y) - lum(x, y - 1) - lum(x, y + 1)) } }
+                        out.append(Double(s) / Double(T * T))
+                    } }
+                    return out
+                }
+                let da = detail(A.px), db = detail(B.px)
+                let r = zip(da, db).filter { max($0, $1) > 1.2 }.map { $0 / max(0.01, $1) }.sorted()
+                let sh = Self.wholeShift(A.px, B.px, w, h)
+                if sh.dx != 0 || sh.dy != 0 {
+                    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-held", isDirectory: true)
+                    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    for (n, g) in [(a, A.px), (b, B.px)] {
+                        if let pr = CGDataProvider(data: Data(g) as CFData),
+                           let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: pr, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+                           let png = UIImage(cgImage: cg).pngData() { try? png.write(to: dir.appendingPathComponent(n.replacingOccurrences(of: "~", with: "-") + ".png")) }
+                    }
+                }
+                call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
+            }
+        }
+    }
+
+    /// 兩張同尺寸截圖整張錯開幾個像素。回傳 b 相對 a 的位移、挪過去後差少了幾成、不挪的平均差（亮度 0～255）
+    static func wholeShift(_ a: [UInt8], _ b: [UInt8], _ w: Int, _ h: Int, reach R: Int = 3) -> (dx: Int, dy: Int, gain: Double, mean: Double) {
+        guard w > 4 * R + 8, h > 4 * R + 8 else { return (0, 0, 0, 0) }
+        func lum(_ g: [UInt8]) -> [Int32] { var o = [Int32](repeating: 0, count: w * h); g.withUnsafeBufferPointer { p in for i in 0..<(w * h) { o[i] = (Int32(p[i * 4]) * 54 + Int32(p[i * 4 + 1]) * 183 + Int32(p[i * 4 + 2]) * 19) >> 8 } }; return o }
+        let la = lum(a), lb = lum(b)
+        func diff(_ dx: Int, _ dy: Int) -> Double {
+            la.withUnsafeBufferPointer { p in lb.withUnsafeBufferPointer { q in
+                var s: Int64 = 0, n: Int64 = 0
+                for y in stride(from: R, to: h - R, by: 2) { for x in stride(from: R, to: w - R, by: 2) { s += Int64(abs(p[y * w + x] - q[(y + dy) * w + x + dx])); n += 1 } }
+                return Double(s) / Double(max(1, n))
+            } }
+        }
+        let zero = diff(0, 0); var best = (dx: 0, dy: 0, v: zero)
+        for dy in -R...R { for dx in -R...R where dx != 0 || dy != 0 { let v = diff(dx, dy); if v < best.v { best = (dx, dy, v) } } }
+        let gain = zero > 0.4 ? 1 - best.v / zero : 0
+        return gain >= 0.3 ? (best.dx, best.dy, gain, zero) : (0, 0, gain, zero)
+    }
+
+    /// 12/24：很多物件時「按著 vs 放手」上層整個差 1 像素 → 記下當下上層圖（原生顯示的貼圖、文字）擺在螢幕第幾像素、網頁捲了多少（只讀不改）
+    @objc func overlayWhere(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let s = UIScreen.main.scale
+            func p(_ r: CGRect) -> String { String(format: "%.2f,%.2f %.2f×%.2f", r.minX * s, r.minY * s, r.width * s, r.height * s) }
+            var o: [String: Any] = [:]
+            if let w = self.bridge?.webView { let c = w.scrollView.contentOffset; o["web"] = p(w.convert(w.bounds, to: nil)); o["scroll"] = String(format: "%.2f,%.2f", c.x * s, c.y * s) }
+            if let v = self.compositorView() {
+                o["native"] = p(v.convert(v.bounds, to: nil)); o["overlay"] = p(v.overlayLayer.frame); o["home"] = p(v.overlayHome); o["shown"] = v.shownCanvas.map(p) ?? "-"
+                /* 手指縮放中整層由系統變形：把變形算進去＝螢幕上現在真正的框 */
+                if let f = v.shownCanvas { let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY), a = (v.layer.presentation() ?? v.layer).affineTransform()
+                    o["live"] = p(CGRect(x: c.x + (f.minX - c.x) * a.a + a.tx, y: c.y + (f.minY - c.y) * a.d + a.ty, width: f.width * a.a, height: f.height * a.d)) }
+                o["hidden"] = v.overlayLayer.isHidden; o["moved"] = v.compositorOn
+                if let c = v.overlayLayer.contents { let g = c as! CGImage; o["image"] = "\(g.width)×\(g.height)" }
+            }
+            self.recLock.lock(); let pb = self.recPixels; self.recLock.unlock()
+            if let pb = pb { o["rec"] = "\(CVPixelBufferGetWidth(pb))×\(CVPixelBufferGetHeight(pb))" }
+            call.resolve(o)
         }
     }
 
@@ -614,9 +952,30 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                 return cells.joined(separator: " ")
             }
             let gridA = grid((A.w, A.h, A.px)), gridB = grid((B.w, B.h, B.px))
+            /* 12/21 第七輪：邊緣一圈（外圍兩格區塊）跟裡面分開算最大：分得出「螢幕邊、照片邊一條線」還是「整張內容不一樣」 */
+            var edgeMax = 0.0, innerMax = 0.0
+            for by in 0..<bh { for bx in 0..<bw {
+                let v = blocks[by * bw + bx] / Double(max(1, counts[by * bw + bx]))
+                if bx < 2 || by < 2 || bx >= bw - 2 || by >= bh - 2 { edgeMax = max(edgeMax, v) } else { innerMax = max(innerMax, v) }
+            } }
             var bm = zip(blocks, counts).map { $0 / Double(max(1, $1)) }; bm.sort()
             let mean = total / Double(w * h)
             let p99 = bm[min(bm.count - 1, Int(Double(bm.count) * 0.99))], bmax = bm.last ?? 0
+            /* 12/21 第七輪：兩張錯開幾個像素最像（±2，只看裡面；區塊最大超過 6 才算）：最像的不是 (0,0) 而且差明顯變小＝位置對不齊，不是顏色或清晰度 */
+            var bestDx = 0, bestDy = 0, best = Double.infinity, zero = 0.0
+            let m = 4
+            if bmax > 6, w > 2 * m + 4, h > 2 * m + 4 {   // 只有差得多時才找（每張約 25 倍的比對量）
+                for dy in -2...2 { for dx in -2...2 {
+                    var t = 0.0
+                    for y in stride(from: m, to: h - m, by: 2) { for x in stride(from: m, to: w - m, by: 2) {
+                        let i = (y * w + x) * 4, j = ((y + dy) * w + x + dx) * 4
+                        t += Double(abs(Int(A.px[i]) - Int(B.px[j])) + abs(Int(A.px[i+1]) - Int(B.px[j+1])) + abs(Int(A.px[i+2]) - Int(B.px[j+2])))
+                    } }
+                    if dx == 0, dy == 0 { zero = t }
+                    if t < best { best = t; bestDx = dx; bestDy = dy }
+                } }
+            }
+            let shiftGain = zero > 0 ? 1 - best / zero : 0
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("qa-held", isDirectory: true)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             for (tag, g) in [("held", A), ("settled", B)] {
@@ -628,7 +987,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     try? png.write(to: dir.appendingPathComponent("\(name)-\(tag).png"))
                 }
             }
-            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h, "gridA": gridA, "gridB": gridB])
+            call.resolve(["mean": mean, "p99": p99, "blockMax": bmax, "pxMax": maxPx, "w": w, "h": h, "gridA": gridA, "gridB": gridB,
+                          "edgeMax": edgeMax, "innerMax": innerMax, "shiftDx": bestDx, "shiftDy": bestDy, "shiftGain": shiftGain])
         }
         }
     }
@@ -684,11 +1044,11 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["scenario": s])
     }
 
-    /// makePhoto({ w, h, i, png }) → { path }：測試用的大照片直接在原生做（跟從相簿選的照片一樣是原生檔），
+    /// makePhoto({ w, h, i, png, heic, detail }) → { path }：heic＝存成 HEIC（iPhone 相機的格式）、detail＝加很多細線和小點（比清晰度、量位移要有紋理）。測試用的大照片直接在原生做（跟從相簿選的照片一樣是原生檔），
     /// 不在網頁開一張幾千萬像素的畫布（那樣網頁程序自己就會被 iOS 關掉，測到的是測試本身的問題）
     @objc func makePhoto(_ call: CAPPluginCall) {
         let w = max(16, call.getInt("w") ?? 1600), h = max(16, call.getInt("h") ?? 1200), i = call.getInt("i") ?? 0
-        let png = call.getBool("png") ?? false
+        let png = call.getBool("png") ?? false, heic = call.getBool("heic") ?? false, detail = call.getBool("detail") ?? false
         DispatchQueue.global(qos: .userInitiated).async {
             autoreleasepool {
                 let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1; fmt.opaque = !png
@@ -704,11 +1064,97 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                         UIColor(hue: CGFloat((i * 70 + k * 17) % 360) / 360, saturation: 0.6, brightness: CGFloat(30 + k % 50) / 100, alpha: 0.35).setFill()
                         cg.fill(CGRect(x: (k * 397) % w, y: (k * 613) % h, width: w / 25, height: h / 25))
                     }
+                    if detail {
+                        var seed: UInt64 = 20261222 &+ UInt64(i); func rnd() -> CGFloat { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return CGFloat((seed >> 33) & 0xffff) / 65535 }
+                        for k in 0..<9000 {
+                            let x = rnd() * CGFloat(w), y = rnd() * CGFloat(h), t = rnd() * 6.283, l = 12 + rnd() * 110
+                            cg.setStrokeColor(UIColor(hue: rnd(), saturation: 0.15 + rnd() * 0.5, brightness: k % 2 == 0 ? 0.08 + rnd() * 0.25 : 0.7 + rnd() * 0.3, alpha: 0.75).cgColor)
+                            cg.setLineWidth(1.5 + rnd() * 5); cg.move(to: CGPoint(x: x, y: y)); cg.addLine(to: CGPoint(x: x + cos(t) * l, y: y + sin(t) * l)); cg.strokePath()
+                        }
+                    }
+                }
+                if heic {
+                    let url = ABAIImageCore.newFileURL(ext: "heic")
+                    guard let cg = img.cgImage, let d = CGImageDestinationCreateWithURL(url as CFURL, "public.heic" as CFString, 1, nil) else { call.reject("做不出 HEIC"); return }
+                    CGImageDestinationAddImage(d, cg, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+                    if CGImageDestinationFinalize(d) { call.resolve(["path": url.path]) } else { call.reject("HEIC 寫檔失敗") }
+                    return
                 }
                 guard let data = png ? img.pngData() : img.jpegData(compressionQuality: 0.9) else { call.reject("做不出測試照片"); return }
                 let url = ABAIImageCore.newFileURL(ext: png ? "png" : "jpg")
                 do { try data.write(to: url); call.resolve(["path": url.path]) } catch { call.reject(error.localizedDescription) }
             }
+        }
+    }
+
+    /// 做一支 HDR 測試影片（10 位元 HLG、直拍轉 90 度，跟 iPhone 預設錄的同一種），放在暫存資料夾
+    @objc func hdrClip(_ call: CAPPluginCall) {
+        let secs = max(1, min(10, call.getDouble("seconds") ?? 5)), shift = call.getInt("shift") ?? 0, W = 1920, H = 1080
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = ABAIImageCore.newFileURL(ext: "mp4")
+            guard let w = try? AVAssetWriter(outputURL: out, fileType: .mp4) else { call.reject("開不了檔"); return }
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: W, AVVideoHeightKey: H,
+                AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020],
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 12_000_000, AVVideoProfileLevelKey: "HEVC_Main10_AutoLevel"]])
+            v.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 1080, ty: 0)
+            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()])
+            w.add(v)
+            guard w.startWriting() else { call.reject("寫不了：\(w.error?.localizedDescription ?? "")"); return }
+            w.startSession(atSourceTime: .zero)
+            /* 底是亮度漸層（一列做好、每列照抄），上面一塊亮的往前走；顏色每 60 列換一段 */
+            let row: [UInt16] = (0..<W).map { (q: Int) -> UInt16 in UInt16(200 + q * 450 / W) << 6 }, white = [UInt16](repeating: 900 << 6, count: 240)
+            var tint: [[UInt16]] = []
+            for k in 0..<9 {
+                var line = [UInt16](repeating: 0, count: W)
+                for q in 0..<W / 2 { let cb = 420 + k * 22 + shift, cr = 620 - q * 200 / W - shift; line[q * 2] = UInt16(cb) << 6; line[q * 2 + 1] = UInt16(cr) << 6 }
+                tint.append(line)
+            }
+            for i in 0..<Int(secs * 30) {
+                while !v.isReadyForMoreMediaData && w.status == .writing { usleep(500) }
+                var pb: CVPixelBuffer?
+                guard let pool = ad.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let b = pb else { break }
+                CVPixelBufferLockBaseAddress(b, [])
+                if let y = CVPixelBufferGetBaseAddressOfPlane(b, 0), let c = CVPixelBufferGetBaseAddressOfPlane(b, 1) {
+                    let ys = CVPixelBufferGetBytesPerRowOfPlane(b, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(b, 1), x = (200 + i * 9) % (W - 240)
+                    for r in 0..<H { memcpy(y + r * ys, row, W * 2); if abs(r - 540) < 120 { memcpy(y + r * ys + x * 2, white, 480) } }
+                    for r in 0..<H / 2 { memcpy(c + r * cs, tint[min(8, r / 60)], W * 2) }
+                }
+                CVPixelBufferUnlockBaseAddress(b, [])
+                if !ad.append(b, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)) { break }
+            }
+            v.markAsFinished()
+            w.finishWriting { if w.status == .completed { call.resolve(["path": out.path]) } else { call.reject("HDR 測試影片沒做好：\(w.error?.localizedDescription ?? "")") } }
+        }
+    }
+
+    /// 手機現在熱不熱、有沒有開省電：畫面變慢時用來分辨是 App 還是系統降速
+    @objc func health(_ call: CAPPluginCall) {
+        call.resolve(["thermal": ProcessInfo.processInfo.thermalState.rawValue, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+    }
+
+    /// 同一支 HDR 影片的第一格，用幾種讀法各讀一次，回報 6×10 格的平均顏色：找出預覽檔跟存檔的顏色差是哪一種讀法造成的
+    @objc func hdrReads(_ call: CAPPluginCall) {
+        guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let asset = AVURLAsset(url: url); var out: [[String: Any]] = []
+            guard let t = asset.tracks(withMediaType: .video).first else { call.reject("沒有畫面軌"); return }
+            let kinds: [(String, OSType, Bool)] = [("存檔用", kCVPixelFormatType_32BGRA, false), ("舊預覽", kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, true), ("YUV 不指定尺寸", kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, false), ("存檔用＋指定尺寸", kCVPixelFormatType_32BGRA, true)]
+            for (name, kind, sized) in kinds {
+                autoreleasepool {
+                    var set: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kind, AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]]
+                    if sized { set[kCVPixelBufferWidthKey as String] = Int(t.naturalSize.width); set[kCVPixelBufferHeightKey as String] = Int(t.naturalSize.height) }
+                    let o = AVAssetReaderTrackOutput(track: t, outputSettings: set)
+                    guard let r = try? AVAssetReader(asset: asset), r.canAdd(o) else { return }
+                    r.add(o); guard r.startReading(), let b = o.copyNextSampleBuffer(), let pb = CMSampleBufferGetImageBuffer(b) else { return }
+                    let im = CIImage(cvPixelBuffer: pb), W = 10, H = 6; var px = [UInt8](repeating: 0, count: W * H * 4)
+                    let small = im.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(H) / im.extent.height, kCIInputAspectRatioKey: (CGFloat(W) / im.extent.width) / (CGFloat(H) / im.extent.height)])
+                    ABAIImageCore.context.render(small, toBitmap: &px, rowBytes: W * 4, bounds: CGRect(x: 0, y: 0, width: W, height: H), format: .RGBA8, colorSpace: ABAIImageCore.sRGB)
+                    let tag = (CVBufferCopyAttachment(pb, kCVImageBufferTransferFunctionKey, nil) as? String) ?? "沒標"
+                    out.append(["name": name, "tag": tag, "px": px.enumerated().filter { $0.offset % 4 != 3 }.map { Int($0.element) }]); r.cancelReading()
+                }
+            }
+            call.resolve(["reads": out])
         }
     }
 

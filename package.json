@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs"
+    "test": "node --import ./tests/support/collage-source.mjs --test tests/*.test.mjs",
+    "test:golden": "CHANNEL=chrome node tests/native-parity/scene/run.cjs && CHANNEL=chrome node tests/native-parity/scene/layout-golden.cjs"
   },
   "dependencies": {
     "@capacitor/app": "^7.1.2",
@@ -34,10 +35,13 @@
   "devDependencies": {
     "@capacitor/cli": "7.6.10",
     "@capacitor/ios": "7.6.10",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/container-queries": "^0.1.1",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",
     "@types/node": "^22.14.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/three": "^0.185.1",
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.5.4",

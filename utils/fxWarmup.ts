@@ -1,4 +1,4 @@
-import {FX_DEFS,warmFx} from './glEffects';
+import {FX_DEFS,startFx,warmFx} from './glEffects';
 import {awaitPhotoIdle,deferHeavyWork} from './photoInteractionIdle';
 import {warmBackdropMasks} from './backdropMasks';
 
@@ -15,7 +15,7 @@ export function warmPhotoEffectsWhenIdle(){
     // 遮罩的顯示卡環境最先暖好（建立 WebGL＋編譯著色器要幾百毫秒），
     // 不然等到點「新增圖形」才做，面板剛滑出來就會整個卡住一下。
     await warmMasksWhenIdle();
-    for(const d of FX_DEFS){await awaitPhotoIdle();warmFx(d.id);}
+    for(const d of FX_DEFS){await awaitPhotoIdle();await startFx(d.id,undefined,()=>false).catch(()=>{});await awaitPhotoIdle();warmFx(d.id);}
   })();
 }
 

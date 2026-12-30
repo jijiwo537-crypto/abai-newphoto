@@ -75,6 +75,15 @@ export const nativePathOf = (src: string | Blob | null | undefined): string | un
   return fileInfo.get(src)?.path;
 };
 
+/** 同上，但也認得已經換成原生檔案網址的（capacitor://…/_capacitor_file_/…，影片播放用的就是這種） */
+export function nativeFileOf(src: string): string | undefined {
+  const known = nativePathOf(src);
+  if (known) return known;
+  const prefix = '/_capacitor_file_', start = src.indexOf(prefix);
+  if (start >= 0) { try { return decodeURIComponent(src.slice(start + prefix.length)); } catch { return undefined; } }
+  return src.startsWith('file://') ? src : undefined;
+}
+
 /** 這個檔案在相簿裡的 id（從系統選擇器選的照片才有） */
 export const nativeAssetIdOf = (src: string | Blob | null | undefined): string | undefined => {
   if (!src) return undefined;

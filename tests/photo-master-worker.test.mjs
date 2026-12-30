@@ -15,11 +15,11 @@ test('resident film strength matches every original full precision master withou
   assert.ok(worst<2e-7,`strength ${strength}: error ${worst}`);
  }
 });
-test('worker extraction preserves the original pixel function byte for byte',()=>{
+test('worker and editor share a single pixel implementation',()=>{
  // 原本釘死原始碼雜湊，之後每次正常修調色（保色相、白／黑色階…）都會誤報。
  // 真正要保證的是：只有一份像素函式，編輯器與 worker 都從 photoPixelCore 拿，沒有複製一份。
  const editor=fs.readFileSync('components/ImageEditor.tsx','utf8');
- assert.match(editor,/import \{ generateBaseCorrectionLut, processPixels \} from '\.\.\/utils\/photoPixelCore'/);
+ assert.match(editor,/import \{ generateBaseCorrectionLut, processPixels(?:, \w+)* \} from '\.\.\/utils\/photoPixelCore'/);
  assert.doesNotMatch(editor,/const processPixels\s*=/);
  for(const w of ['utils/photoLut.worker.ts','utils/lutDecode.worker.ts'])assert.match(fs.readFileSync(w,'utf8'),/from '\.\/photoPixelCore'/);
  assert.equal((source.match(/export const processPixels =/g)||[]).length,1);

@@ -20,13 +20,14 @@ import UIKit
 import StoreKit
 
 @objc(NativePhotosPlugin)
-public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     public let identifier = "NativePhotosPlugin"
     public let jsName = "NativePhotos"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pick", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickLutFiles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickMediaDocuments", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readAdjustment", returnType: CAPPluginReturnPromise),
@@ -34,7 +35,9 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     ]
 
     private var pickCall: CAPPluginCall?
+    private weak var activePhotoPicker: PHPickerViewController?
     private var lutPickCall: CAPPluginCall?
+    private var mediaDocumentCall: CAPPluginCall?
 
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
 
@@ -56,7 +59,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// LUT 一律用「檔案」選擇器，避免照片／拍照選單攔住 .cube 檔。
     @objc func pickLutFiles(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard self.lutPickCall == nil else { call.reject("檔案選擇器已開啟"); return }
+            guard self.lutPickCall == nil, self.mediaDocumentCall == nil else { call.reject("檔案選擇器已開啟"); return }
             // 只列出編輯器真正能讀的 LUT；.data 會讓整個檔案庫都被搜尋，
             // 在大量 iCloud 檔案的裝置上，輸入搜尋字時會卡住。
             let cube = UTType(filenameExtension: "cube") ?? .data
@@ -71,7 +74,53 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
         }
     }
 
+    /// Real iOS Files browser. Only user-selected, supported media is copied into the sandbox.
+    @objc func pickMediaDocuments(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.lutPickCall == nil, self.mediaDocumentCall == nil,
+                  let host = self.bridge?.viewController, host.presentedViewController == nil else {
+                call.reject("檔案選擇器目前無法開啟"); return
+            }
+            let exts = call.getArray("extensions", String.self) ?? []
+            let types = Array(Set([UTType.image, .movie] + exts.compactMap { UTType(filenameExtension: $0) }))
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+            picker.allowsMultipleSelection = true
+            picker.delegate = self
+            picker.modalPresentationStyle = .fullScreen
+            self.mediaDocumentCall = call
+            host.present(picker, animated: true)
+        }
+    }
+
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if let call = mediaDocumentCall {
+            mediaDocumentCall = nil
+            if urls.isEmpty { call.resolve(["cancelled": true]); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                var items: [[String: Any]] = []
+                var copied: [URL] = []
+                do {
+                    for source in urls {
+                        let scoped = source.startAccessingSecurityScopedResource()
+                        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+                        let ext = source.pathExtension.lowercased()
+                        let type = UTType(filenameExtension: ext)
+                        let dest = ABAIImageCore.newFileURL(ext: ext.isEmpty ? "bin" : ext)
+                        try FileManager.default.copyItem(at: source, to: dest)
+                        copied.append(dest)
+                        let size = (try FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0
+                        items.append(["path": dest.path, "name": source.lastPathComponent, "size": size, "type": type?.preferredMIMEType ?? "application/octet-stream"])
+                    }
+                    let result = items
+                    DispatchQueue.main.async { call.resolve(["items": result]) }
+                } catch {
+                    copied.forEach { try? FileManager.default.removeItem(at: $0) }
+                    let message = "無法讀取檔案：" + error.localizedDescription
+                    DispatchQueue.main.async { call.reject(message) }
+                }
+            }
+            return
+        }
         guard let call = lutPickCall else { return }
         lutPickCall = nil
         guard !urls.isEmpty else { call.resolve(["cancelled": true]); return }
@@ -103,6 +152,8 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     }
 
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        mediaDocumentCall?.resolve(["cancelled": true])
+        mediaDocumentCall = nil
         lutPickCall?.resolve(["cancelled": true])
         lutPickCall = nil
     }
@@ -110,6 +161,11 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// 參數：limit（0＝不限）、filter（images／videos／any）
     @objc func pick(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            guard self.pickCall == nil, let host = self.bridge?.viewController,
+                  host.viewIfLoaded?.window != nil, host.presentedViewController == nil else {
+                call.reject("相簿目前無法開啟")
+                return
+            }
             var config = PHPickerConfiguration(photoLibrary: .shared())
             config.selectionLimit = call.getInt("limit") ?? 1
             config.preferredAssetRepresentationMode = .current   // 原檔原格式，不讓系統轉成 JPEG
@@ -122,18 +178,26 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
             let picker = PHPickerViewController(configuration: config)
             picker.delegate = self
             self.pickCall = call
-            self.bridge?.viewController?.present(picker, animated: true)
+            self.activePhotoPicker = picker
+            picker.presentationController?.delegate = self
+            host.present(picker, animated: true)
+            picker.presentationController?.delegate = self
         }
     }
 
     public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
-        guard let call = pickCall else { return }
-        pickCall = nil
-        if results.isEmpty { call.resolve(["items": []]); return }
+        guard activePhotoPicker === picker, let call = pickCall else { return }
+        self.pickCall = nil
+        activePhotoPicker = nil
+        if results.isEmpty {
+            picker.dismiss(animated: true) { call.resolve(["items": []]) }
+            return
+        }
         var items = [[String: Any]?](repeating: nil, count: results.count)
         let lock = NSLock()
         let group = DispatchGroup()
+        group.enter()
+        picker.dismiss(animated: true) { group.leave() }
         for (i, r) in results.enumerated() {
             let provider = r.itemProvider
             let isMovie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
@@ -164,6 +228,15 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
             }
         }
         group.notify(queue: .main) { call.resolve(["items": items.compactMap { $0 }]) }
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        // An interactive dismissal is only final after UIKit fully dismisses it.
+        guard let picker = activePhotoPicker, presentationController.presentedViewController === picker,
+              let call = pickCall else { return }
+        activePhotoPicker = nil
+        pickCall = nil
+        call.resolve(["items": []])
     }
 
     // MARK: 權限

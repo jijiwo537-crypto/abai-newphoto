@@ -13,6 +13,7 @@
  *        直接從特效畫布自己的 GPU 讀那一塊（readGpuWindow），不把整張特效畫布畫進 2D 畫布 ——
  *        那樣 iPhone 每格都要整張讀回（約 20MB），以前實機放大後因此閃退
  * 像素直接以位元組上傳（色域跟畫面一樣，不經過瀏覽器的色彩轉換），輸出畫布的色域跟畫面一樣。 */
+import { retireGl } from './glRetire';
 import { configureWebglWide } from './colorSpace';
 
 const VS = `#version 300 es
@@ -337,7 +338,7 @@ export class GuidedWindowGpu {
       const gl = this.gl;
       [this.O, this.D, this.P, this.R, ...this.S, ...this.T].forEach(t => this.drop(t));
       for (const f of [this.fbR, this.fbS, this.fbT]) if (f) gl.deleteFramebuffer(f);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      retireGl(gl);
     } catch { /* 已經沒了 */ }
     this.O = this.D = this.P = this.R = null; this.S = []; this.T = [];
     this.canvas.width = this.canvas.height = 1; this.lost = true;

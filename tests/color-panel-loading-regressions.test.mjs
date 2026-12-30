@@ -5,14 +5,14 @@ import fs from 'node:fs';
 const grid = fs.readFileSync('components/GridLayoutTool.tsx', 'utf8');
 const match = fs.readFileSync('components/ColorMatchStudio.tsx', 'utf8');
 
-test('background color controller keeps the shared preview height', () => {
-  assert.match(grid, /data-classic-controller\s+style=\{\{ height: 'max\(calc\(36dvh - 6px\), 304px\)'/);
+test('background color controller uses the shared crosspage panel height', () => {
+  assert.match(grid, /data-classic-controller data-cross-panel[^\n]+\n\s+style=\{\{ height:crossHeight,minHeight:crossHeight,maxHeight:crossHeight/);
   assert.doesNotMatch(grid, /activeTab === 'color' \? 'max\(45dvh/);
 });
 
-test('only active background texture allows color panel scrolling', () => {
+test('color panel always has a real scroll area (V18 panels are only as tall as needed)', () => {
   assert.match(grid, /data-texture-active=\{patternType !== 'none'\}/);
-  assert.match(grid, /patternType !== 'none' \? '[^']*overflow-y-auto overflow-x-hidden overscroll-contain' : '[^']*overflow-hidden'/);
+  assert.match(grid, /data-classic-background-panel[^\n]*edge-scroll overflow-y-auto overflow-x-hidden overscroll-contain/);
   assert.match(grid, /flex-1 min-h-0 no-scrollbar/);
 });
 

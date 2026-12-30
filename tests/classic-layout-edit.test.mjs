@@ -39,16 +39,23 @@ test('layout edit is fixed and top-aligned while the creation picker remains scr
   assert.doesNotMatch(edit,/pb-24|pt-2\.5/);
   assert.match(edit,/w-full min-w-0 space-y-4/);
   const ratio=source.slice(source.indexOf('data-page-ratio-panel'),source.indexOf("{activeTab === 'color'"));
-  assert.match(ratio,/space-y-1\.5/);assert.match(ratio,/p-1 py-3 rounded-xl border/);
-  assert.match(ratio,/grid grid-cols-2 gap-1\.5/);assert.match(ratio,/py-2\.5 rounded-xl border/);
+  // 12/28：使用者要比例那一排往上移，兩排拉開
+  assert.match(ratio,/space-y-\[23px\]/);assert.match(ratio,/p-1 py-3 rounded-xl border/);
+  // The user replaced the old orientation grid with a draggable native segment.
+  // Verify the two original orientation actions survive and the native anchor
+  // reflects the selected state rather than asserting obsolete grid styling.
+  assert.match(ratio,/data-cross-segment="ratio"/);
+  assert.match(ratio,/data-cross-segment="orientation"/);
+  assert.match(ratio,/data-cross-segment-id="orientation:portrait" aria-pressed=\{!isLandscape\} onClick=\{\(\) => changePageShape\(selectedRatio, false\)\}/);
+  assert.match(ratio,/data-cross-segment-id="orientation:landscape" aria-pressed=\{isLandscape\} onClick=\{\(\) => changePageShape\(selectedRatio, true\)\}/);
 });
 
 test('overall page changes freeze legacy layout aspect but preserve explicitly edited shapes',()=>{
   const body=source.match(/const changePageShape = \(ratio = selectedRatio, landscape = isLandscape\) => \{([\s\S]*?)\n  \};/)[1];
   let pages=[{id:'p',layouts:[{id:'old',t:{x:2,y:3,scale:.9}},{id:'edited',ratio:'2:3',landscape:true,t:{x:4,y:5,scale:1.1}}]}];
   const original=structuredClone(pages), changes=[];
-  new Function('selectedRatio','isLandscape','setPages','setSelectedRatio','setIsLandscape','ratio','landscape',body)(
-    '3:4',false,fn=>{pages=fn(pages);},v=>changes.push(v),v=>changes.push(v),'9:16',true);
+  new Function('selectedRatio','isLandscape','setPages','setSelectedRatio','setIsLandscape','ratio','landscape','keepLayoutLook',body)(
+    '3:4',false,fn=>{pages=fn(pages);},v=>changes.push(v),v=>changes.push(v),'9:16',true,()=>{});
   assert.equal(pages[0].layouts[0].ratio,'3:4');assert.equal(pages[0].layouts[0].landscape,false);
   assert.deepEqual(pages[0].layouts[0].t,original[0].layouts[0].t);
   assert.deepEqual(pages[0].layouts[1],original[0].layouts[1]);assert.deepEqual(changes,['9:16',true]);

@@ -149,9 +149,11 @@ const bitsToText = (b: Bits): { text: string; x0: number; y0: number; cols: numb
   }
   return { text: rows.join('\n'), x0, y0, cols: x1 - x0 + 1, rows: y1 - y0 + 1 };
 };
+/** 一個點多大：永遠跟著字寬。以前預覽最小畫 0.6，很長的直圖（字寬不到 3）點會比存出來的粗好幾倍（12/25） */
+const dotSize = (cw: number) => cw * DOT;
 /** 把點陣畫上去（ox, oy 是畫布上原點的位置、cw/ch 是一個字的寬高） */
 const drawDots = (g: CanvasRenderingContext2D, b: Bits, L: Layout, cw: number, ch: number, ox: number, oy: number, x0 = 0, y0 = 0, x1 = b.W, y1 = b.H) => {
-  const sz = Math.max(0.6, cw * DOT), h = sz / 2, px = L.x.pos, py = L.y.pos;
+  const sz = dotSize(cw), h = sz / 2, px = L.x.pos, py = L.y.pos;
   for (let y = y0; y < y1; y++) {
     const row = y * b.W, cy = oy + py[y] * ch - h;
     for (let x = x0; x < x1; x++) if (b.d[row + x]) g.rect(ox + px[x] * cw - h, cy, sz, sz);
@@ -333,22 +335,28 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const redoStack = useRef<HistStep[]>([]);
   const [histTick, setHistTick] = useState(0);
 
-  const busy = useRef(false), shown = useRef('');
+  const openId = useRef(0);
+  const busy = useRef<DotArtSession | null>(null), shown = useRef('');
   const open = useCallback(async (file: File) => {
+    // 換圖即讓舊解碼、模型及背景預算失效，不讓前一張覆蓋新選擇。
+    const id = ++openId.current;
+    session.current?.dispose();
+    session.current = null;
     setStatus('loading'); setFrame(null); setModelReady(false); setRendered(false);
     edits.current.clear(); undoStack.current = []; redoStack.current = []; if (setTx.current) { clearTimeout(setTx.current.timer); setTx.current = null; } setHistTick(t => t + 1);
     curves.current.clear(); thrPos.current = null;
     try {
       const c = await prepareDotArtImage(file);
+      if (id !== openId.current) { c.width = c.height = 0; return; }
       setPhoto(c.toDataURL('image/jpeg', 0.8));
       const s = new DotArtSession(c);
       s.onCurve = (key, curve) => { if (session.current === s) { curves.current.set(key, curve); setCurveTick(t => t + 1); } };
       session.current = s; shown.current = '';
-      setStatus('ready');   // 先出「不疊線」的版本，線稿模型在背景跑
+      setStatus('ready');
       // 線稿模型跑完才開始出點陣（不先出暫時的版本）；模型失敗就直接出「不疊線」的版本，不會一直轉圈
       s.prepare().then(() => { if (session.current === s) { shown.current = ''; setModelReady(true); } })
         .catch(e => { console.error('dot art model', e); if (session.current === s) setModelReady(true); });
-    } catch (e) { console.error('dot art', e); setStatus('error'); }
+    } catch (e) { if (id !== openId.current) return; console.error('dot art', e); setStatus('error'); }
   }, []);
   useEffect(() => { warmLineArtModel(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   /* 原檔到了才開始做（直接進來的時候會晚一點到；平常一進來就有） */
@@ -357,6 +365,8 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   /* 離開時把大塊記憶體馬上還回去：線稿模型的背景執行緒、光暈的暫存陣列、畫面上的畫布點陣。
      不這樣做的話它們會一直留到系統回收，接著打開藝術效果時 iPhone 可能因為記憶體不夠直接把 App 收掉重開。 */
   useEffect(() => () => {
+    ++openId.current; openedFile.current = null;
+    session.current?.dispose(); session.current = null;
     releaseDotArtWorkers();
     glowMem = null;
     for (const c of [cvs.current, glowCvs.current]) if (c) { c.width = 0; c.height = 0; }
@@ -383,10 +393,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const thrPos = useRef<{ key: string; t: number; p: number } | null>(null);
   const pump = useCallback(async () => {
     const s = session.current;
-    if (!s || busy.current) return;
-    busy.current = true;
+    if (!s || busy.current === s) return;
+    busy.current = s;
     try {
-      while (shown.current !== wantRef.current.key) {
+      while (session.current === s && shown.current !== wantRef.current.key) {
         const job = wantRef.current;
         const r = await s.renderWithCurve(job.kind, job.settings);
         if (session.current !== s) return;
@@ -394,15 +404,19 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
         setFrame(r.frame); setEditKey(`${job.kind}|${job.settings.width}`); setRendered(true);
         await new Promise(r => requestAnimationFrame(() => r(null)));
       }
-    } finally { busy.current = false; }
+    } catch (e) {
+      if (session.current === s) { console.error('dot art render', e); setStatus('error'); }
+      return;
+    } finally { if (busy.current === s) busy.current = null; }
+    if (session.current !== s) return;
     /* 停下來 0.4 秒後，先把另一種（線稿／陰影）照它目前的設定算好：切過去時直接拿現成的 */
     clearTimeout(prewarmTimer.current);
     prewarmTimer.current = window.setTimeout(async () => {
       const s2 = session.current, j = wantRef.current;
-      if (!s2 || s2 !== s || busy.current || shown.current !== j.key) return;
-      busy.current = true;
+      if (!s2 || s2 !== s || busy.current === s2 || shown.current !== j.key) return;
+      busy.current = s2;
       try { await s2.renderWithCurve(j.otherKind, j.otherSettings, true); } catch { /* 只是預先算，失敗就等真的切過去再算 */ }
-      finally { busy.current = false; }
+      finally { if (busy.current === s2) busy.current = null; }
       if (session.current === s2 && shown.current !== wantRef.current.key) pumpRef.current();
     }, 400);
   }, []);
@@ -487,7 +501,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     s.raf = 0;
     const { cw, ch, dpr } = geom.current;
     /* 只擦、只畫改到的點：擦的範圍比點大一點（含反鋸齒的邊），但碰不到隔壁的點 */
-    const sz = Math.max(0.6, cw * DOT), room = Math.min(L.x.minStep * cw, L.y.minStep * ch) - sz;
+    const sz = dotSize(cw), room = Math.min(L.x.minStep * cw, L.y.minStep * ch) - sz;
     const h = sz / 2 + Math.max(0, Math.min(1.5 / dpr + 0.5, room * 0.45));
     const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#fff'; g.beginPath();
     s.dirty.forEach(i => {
@@ -600,7 +614,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const travel = (from: typeof undoStack, to: typeof undoStack, redo: boolean) => {
     commitSet();
     const step = from.current.pop(); if (!step) return;
-    if (step.set) applySnap(redo ? step.after : step.before);
+    if (!('key' in step)) applySnap(redo ? step.after : step.before);
     else {
       const m = edits.current.get(step.key);
       if (m) step.idx.forEach((i, j) => { m[i] = redo ? step.after[j] : step.before[j]; });
@@ -614,7 +628,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     try { await navigator.clipboard.writeText(finalText); }
     catch {
       const t = document.createElement('textarea'); t.value = finalText; t.style.position = 'fixed'; t.style.top = '0';
-      document.body.appendChild(t); t.focus(); t.select(); try { document.execCommand('copy'); } catch { /* 無法複製 */ } t.remove();
+      document.body.appendChild(t); let copied = false;
+      try { t.focus(); t.select(); copied = document.execCommand('copy'); }
+      catch { /* 下方統一提示 */ } finally { t.remove(); }
+      if (!copied) { setCopied(false); alert('無法複製，請重試。'); return; }
     }
     setCopied(true); setTimeout(() => setCopied(false), 1500);
   };
@@ -654,8 +671,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       g.drawImage(dots, 0, 0); dots.width = dots.height = 0;
       const blob = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
       c.width = c.height = 0;
-      if (blob) setExportUrl(URL.createObjectURL(blob));
-    } finally { setSaving(false); }
+      if (!blob) throw new Error('PNG');
+      setExportUrl(URL.createObjectURL(blob));
+    } catch { alert('無法產生 PNG，請重試。'); }
+    finally { setSaving(false); }
   };
 
   const cur = TOOLS.find(t => t.id === tool) || TOOLS[0];

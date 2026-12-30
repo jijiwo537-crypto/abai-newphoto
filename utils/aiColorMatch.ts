@@ -6,6 +6,7 @@
        全解析度也是 GPU 一次畫完，而且強度、膚色保護都能沿用同一條管線
    AI 會連明暗一起換（氣氛：黃昏、夜景、暗調），所以這個模式不鎖亮度。 */
 import { rgbToLab, labToRgbSoft, type Lut3D } from './colorTransfer';
+import { cancelNativeColorMatch, hasNativeColorMatch, nativeColorMatch, type Pixels } from './nativeColorMatch';
 
 /** AI 寫實（CAP-VSTNet，見 capvst.worker） */
 export type AiEngine = 'cap';
@@ -18,7 +19,8 @@ const NET: Record<AiEngine, { long: number; mult: number; files: string[] }> = {
    多算幾次之後 iPhone 就會把整個網頁關掉重開（＝崩潰）。
    所以每次都開一個新的背景執行緒，算完（不管成功失敗）立刻關掉，記憶體整塊還給系統；
    同一時間只會有一個在跑（新的一來，舊的直接關掉）。 */
-let current: { w: Worker | null; rej: (e: any) => void } | null = null;
+interface Job { w: Worker | null; gpu: boolean; rej: (e: any) => void }
+let current: Job | null = null;
 const spawn = (_e: AiEngine) => new Worker(new URL('./capvst.worker.ts', import.meta.url), { type: 'module' });
 const base = () => new URL((import.meta as any).env?.BASE_URL || '/', location.href).href;
 /* 上一個執行緒關掉之後，它的記憶體要過一下子才真的還給系統。馬上又開一個的話，兩份會同時佔著 ——
@@ -27,33 +29,56 @@ const base = () => new URL((import.meta as any).env?.BASE_URL || '/', location.h
 const COOLDOWN = 600;
 let lastEnd = 0;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-function runOnce(engine: AiEngine, msg: any, transfer: Transferable[]) {
-  if (current) { current.w.terminate(); current.rej(new Error('cancelled')); current = null; lastEnd = performance.now(); }
-  return new Promise<any>((res, rej) => {
-    const me: { w: Worker | null; rej: (e: any) => void } = { w: null, rej };
-    current = me as any;
-    const wait = COOLDOWN - (performance.now() - lastEnd);
-    (wait > 0 ? sleep(wait) : Promise.resolve()).then(() => {
-      if (current !== (me as any)) return;   // 等的這段時間又被取消了：根本不開
-      const w = spawn(engine); me.w = w;
-      const done = () => { w.terminate(); lastEnd = performance.now(); if (current === (me as any)) current = null; };
-      w.onmessage = e => { done(); e.data.ok ? res(e.data) : rej(new Error(e.data.error)); };
-      w.onerror = e => { done(); rej(e); };
-      w.postMessage({ ...msg, id: 1, base: base() }, transfer);
-    });
+interface Result { data: Float32Array; ms: number }
+/** 網頁的背景執行緒（CPU）算一次 */
+const onWorker = (engine: AiEngine, c: Pixels, s: Pixels, me: { w: Worker | null }) => new Promise<Result>((res, rej) => {
+  const w = spawn(engine); me.w = w;
+  const done = () => { w.terminate(); me.w = null; lastEnd = performance.now(); };
+  w.onmessage = e => { done(); e.data.ok ? res({ data: e.data.out, ms: e.data.ms }) : rej(new Error(e.data.error)); };
+  w.onerror = e => { done(); rej(e); };
+  const content = { data: planar(c), w: c.w, h: c.h }, style = { data: planar(s), w: s.w, h: s.h };
+  w.postMessage({ type: 'run', content, style, id: 1, base: base() }, [content.data.buffer, style.data.buffer]);
+});
+/** 兩種算法各自單獨叫得到（實機測試拿來逐點比對） */
+export const colorMatchEngines = { native: (c: Pixels, s: Pixels) => nativeColorMatch(c, s, () => false), web: (c: Pixels, s: Pixels) => onWorker('cap', c, s, { w: null }) };
+/* 手機上先交給顯示卡算（1 秒左右，見 nativeColorMatch）；不是 App、或算失敗才開背景執行緒 */
+function runOnce(engine: AiEngine, c: Pixels, s: Pixels) {
+  cancelAiColorMatch();
+  return new Promise<Result>((res, rej) => {
+    const me: Job = { w: null, gpu: true, rej }, gone = () => current !== me; current = me;
+    void (async () => {
+      const r = await nativeColorMatch(c, s, gone); if (gone()) return;   // 等的這段時間又被取消了
+      me.gpu = false;
+      const wait = r ? 0 : COOLDOWN - (performance.now() - lastEnd);
+      if (wait > 0) await sleep(wait);
+      if (gone()) return;   // 根本不開
+      const out = r ?? await onWorker(engine, c, s, me);
+      if (!gone()) { current = null; res(out); }
+    })().catch(e => { if (!gone()) { current = null; rej(e); } });
   });
 }
 /** 不要了（換了別的做法、離開仿色）：正在算的直接關掉 */
-export function cancelAiColorMatch() { if (current) { current.w?.terminate(); current.rej(new Error('cancelled')); current = null; lastEnd = performance.now(); } }
-/** 選了 AI 模式先把模型下載進快取（不載進記憶體） */
+export function cancelAiColorMatch() {
+  const c = current; if (!c) return;
+  current = null; c.rej(new Error('cancelled'));
+  if (c.w) { c.w.terminate(); lastEnd = performance.now(); }
+  if (c.gpu) cancelNativeColorMatch();
+}
+/** 選了 AI 模式先把模型下載進快取（不載進記憶體）。手機用顯示卡算、直接讀 App 裡的檔，不用先載 */
 const warmed = new Set<AiEngine>();
 export const warmAiColorMatch = (e: AiEngine = 'cap') => {
   if (warmed.has(e)) return; warmed.add(e);
-  for (const f of NET[e].files) fetch(base() + f).then(r => r.arrayBuffer()).catch(() => warmed.delete(e));
+  void hasNativeColorMatch().then(gpu => { if (!gpu) for (const f of NET[e].files) fetch(base() + f).then(r => r.arrayBuffer()).catch(() => warmed.delete(e)); });
 };
 
-/** 縮成網路要的尺寸，回傳 RGB 0～1 的平面陣列（CHW）與同一張的 RGBA 像素 */
-function prep(src: CanvasImageSource, W: number, H: number, long: number, m: number) {
+/** RGBA 像素 → 網路吃的 0～1（先整張紅、再綠、再藍） */
+function planar({ px, w, h }: Pixels) {
+  const n = w * h, data = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) { data[i] = px[i * 4] / 255; data[n + i] = px[i * 4 + 1] / 255; data[2 * n + i] = px[i * 4 + 2] / 255; }
+  return data;
+}
+/** 縮成網路要的尺寸，回傳 RGBA 像素 */
+function prep(src: CanvasImageSource, W: number, H: number, long: number, m: number): Pixels {
   const k = long / Math.max(W, H);
   const w = Math.max(m, Math.round(W * k / m) * m), h = Math.max(m, Math.round(H * k / m) * m);
   const c = document.createElement('canvas');
@@ -61,11 +86,22 @@ function prep(src: CanvasImageSource, W: number, H: number, long: number, m: num
   const g = c.getContext('2d', { willReadFrequently: true })!;
   g.imageSmoothingQuality = 'high';
   g.drawImage(src, 0, 0, w, h);
-  const px = g.getImageData(0, 0, w, h).data, n = w * h, data = new Float32Array(3 * n);
-  for (let i = 0; i < n; i++) { data[i] = px[i * 4] / 255; data[n + i] = px[i * 4 + 1] / 255; data[2 * n + i] = px[i * 4 + 2] / 255; }
+  const px = g.getImageData(0, 0, w, h).data;
   c.width = c.height = 0;
-  return { data, w, h, px };
+  return { px, w, h };
 }
+
+/** 每個格點的 6 個鄰居（×3 的位置；到邊界就是自己）。順序固定：左右、上下、前後 */
+const near = (N: number) => {
+  const M = N - 1, t = new Int32Array(N * N * N * 6);
+  for (let z = 0, i = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const at = (a: number, b: number, c: number) => ((c * N + b) * N + a) * 3;
+    t[i++] = at(Math.max(0, x - 1), y, z); t[i++] = at(Math.min(M, x + 1), y, z);
+    t[i++] = at(x, Math.max(0, y - 1), z); t[i++] = at(x, Math.min(M, y + 1), z);
+    t[i++] = at(x, y, Math.max(0, z - 1)); t[i++] = at(x, y, Math.min(M, z + 1));
+  }
+  return t;
+};
 
 /**
  * 從成對的顏色（原圖 → AI 結果）學一顆 N³ 的 LUT。
@@ -98,39 +134,27 @@ export function distillLut(src: Uint8ClampedArray, dst: Float32Array, n: number,
     if (wsum[c] > 1e-9) { disp[c * 3] = acc[c * 3] / wsum[c]; disp[c * 3 + 1] = acc[c * 3 + 1] / wsum[c]; disp[c * 3 + 2] = acc[c * 3 + 2] / wsum[c]; }
     conf[c] = Math.min(1, wsum[c] / 4);
   }
-  let D = new Float64Array(cells * 3), Cc = new Float64Array(cells);
+  /* 12/26：以前每一格都用函式去問鄰居、每一輪都開新的陣列，手機上會讓畫面停半秒。改成鄰居先列成表、兩塊記憶體輪流用；
+     加的順序沒變，算出來每一個位元都跟以前一樣（tests/ai-lut.test.mjs） */
+  const nb = near(N);
+  let D = new Float64Array(cells * 3), Cc = new Float64Array(cells), D2 = new Float64Array(cells * 3), C2 = new Float64Array(cells);
   for (let c = 0; c < cells; c++) { D[c * 3] = disp[c * 3] * conf[c]; D[c * 3 + 1] = disp[c * 3 + 1] * conf[c]; D[c * 3 + 2] = disp[c * 3 + 2] * conf[c]; Cc[c] = conf[c]; }
-  const nb = (x: number, y: number, z: number, f: (c: number) => void) => {
-    if (x > 0) f((z * N + y) * N + x - 1); else f((z * N + y) * N + x);
-    if (x < M) f((z * N + y) * N + x + 1); else f((z * N + y) * N + x);
-    if (y > 0) f((z * N + y - 1) * N + x); else f((z * N + y) * N + x);
-    if (y < M) f((z * N + y + 1) * N + x); else f((z * N + y) * N + x);
-    if (z > 0) f(((z - 1) * N + y) * N + x); else f((z * N + y) * N + x);
-    if (z < M) f(((z + 1) * N + y) * N + x); else f((z * N + y) * N + x);
-  };
   for (let it = 0; it < 80; it++) {
-    const D2 = new Float64Array(cells * 3), C2 = new Float64Array(cells);
-    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const c = (z * N + y) * N + x;
-      let a = 0, b = 0, d = 0, w = 0;
-      nb(x, y, z, k => { a += D[k * 3]; b += D[k * 3 + 1]; d += D[k * 3 + 2]; w += Cc[k]; });
-      const q = conf[c], p = 1 - q;
-      D2[c * 3] = q * disp[c * 3] * q + p * a / 6; D2[c * 3 + 1] = q * disp[c * 3 + 1] * q + p * b / 6; D2[c * 3 + 2] = q * disp[c * 3 + 2] * q + p * d / 6;
-      C2[c] = q + p * w / 6;
+    for (let c = 0, i = 0, j = 0; c < cells; c++, i += 6, j += 3) {
+      const q = conf[c], p = 1 - q, a = nb[i], b = nb[i + 1], d = nb[i + 2], e = nb[i + 3], f = nb[i + 4], g = nb[i + 5];
+      D2[j] = q * disp[j] * q + p * (D[a] + D[b] + D[d] + D[e] + D[f] + D[g]) / 6;
+      D2[j + 1] = q * disp[j + 1] * q + p * (D[a + 1] + D[b + 1] + D[d + 1] + D[e + 1] + D[f + 1] + D[g + 1]) / 6;
+      D2[j + 2] = q * disp[j + 2] * q + p * (D[a + 2] + D[b + 2] + D[d + 2] + D[e + 2] + D[f + 2] + D[g + 2]) / 6;
+      C2[c] = q + p * (Cc[a / 3] + Cc[b / 3] + Cc[d / 3] + Cc[e / 3] + Cc[f / 3] + Cc[g / 3]) / 6;
     }
-    D = D2; Cc = C2;
+    [D, D2] = [D2, D]; [Cc, C2] = [C2, Cc];
   }
-  let F = new Float64Array(cells * 3);
+  let F = new Float64Array(cells * 3), G = D2;
   for (let c = 0; c < cells; c++) { const k = Math.max(1e-9, Cc[c]); F[c * 3] = D[c * 3] / k; F[c * 3 + 1] = D[c * 3 + 1] / k; F[c * 3 + 2] = D[c * 3 + 2] / k; }
   for (let it = 0; it < 2; it++) {
-    const G = new Float64Array(cells * 3);
-    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const c = (z * N + y) * N + x;
-      let a = 2 * F[c * 3], b = 2 * F[c * 3 + 1], d = 2 * F[c * 3 + 2];
-      nb(x, y, z, k => { a += F[k * 3]; b += F[k * 3 + 1]; d += F[k * 3 + 2]; });
-      G[c * 3] = a / 8; G[c * 3 + 1] = b / 8; G[c * 3 + 2] = d / 8;
-    }
-    F = G;
+    for (let j = 0, i = 0; j < cells * 3; j += 3, i += 6) for (let k = 0; k < 3; k++)
+      G[j + k] = (2 * F[j + k] + F[nb[i] + k] + F[nb[i + 1] + k] + F[nb[i + 2] + k] + F[nb[i + 3] + k] + F[nb[i + 4] + k] + F[nb[i + 5] + k]) / 8;
+    [F, G] = [G, F];
   }
   const data = new Float32Array(cells * 3);
   for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -185,13 +209,13 @@ export async function aiColorMatchLut(
 ): Promise<Lut3D> {
   const { long, mult } = NET[engine];
   const c = prep(src, sw, sh, long, mult), s = prep(ref, rw, rh, long, mult);
-  const r = await runOnce(engine, { type: 'run', content: { data: c.data, w: c.w, h: c.h }, style: { data: s.data, w: s.w, h: s.h } }, [c.data.buffer, s.data.buffer]);
+  const r = await runOnce(engine, c, s);
   try { (globalThis as any).__aiColorMs = Math.round(r.ms); } catch { /* noop */ }
   const n = c.w * c.h;
   let skipped = 0;
   const skip = skin ? (i: number) => { const x = i % c.w, y = (i - x) / c.w; const v = skin((x + 0.5) / c.w, (y + 0.5) / c.h) > 0.35; if (v) skipped++; return v; } : undefined;
-  let lut = distillLut(c.px, r.out as Float32Array, n, 33, skip);
+  let lut = distillLut(c.px, r.data, n, 33, skip);
   // 皮膚佔了大半張（大頭照）：拿掉之後樣本太少，就整張一起學
-  if (skin && skipped > n * 0.75) lut = distillLut(c.px, r.out as Float32Array, n, 33);
+  if (skin && skipped > n * 0.75) lut = distillLut(c.px, r.data, n, 33);
   return limitLightness(lut);
 }

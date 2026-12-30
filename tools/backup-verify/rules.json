@@ -1,0 +1,27 @@
+{
+  "說明": "預設全部保留。只有下面『可排除』裡逐字列出的資料夾（完全相同的前綴，不用萬用字元）才可能被列為可排除；而且裡面任何一個檔被草稿／作品引用、或內容是資料庫／WAL，就整個改回保留。每一條都要寫依據。",
+  "rules_version": 1,
+  "excludable_prefixes": [
+    { "prefix": "Library/Caches/abai-thumbs/", "依據": "PhotoLibraryPlugin.swift 產生的縮圖快取，App 會自己重建" },
+    { "prefix": "Library/Caches/abai-raw-linear/", "依據": "RawDecodePlugin.swift 的 RAW 解碼快取，App 會自己重建" },
+    { "prefix": "Documents/qa-film/", "依據": "QAPlugin.swift filmStart/filmStop 測試逐格錄影" },
+    { "prefix": "Documents/switch-film/", "依據": "QAPlugin 測試逐格錄影（名稱來自 nativeQA.ts 測項）" },
+    { "prefix": "Documents/batch-film/", "依據": "同上" },
+    { "prefix": "Documents/baseline46a-film/", "依據": "同上" },
+    { "prefix": "Documents/edge-film/", "依據": "同上" },
+    { "prefix": "Documents/fix46a-film/", "依據": "同上" },
+    { "prefix": "Documents/frames-film/", "依據": "同上" },
+    { "prefix": "Documents/handoff-film/", "依據": "同上" },
+    { "prefix": "Documents/rim-film/", "依據": "同上" },
+    { "prefix": "Documents/stage-film/", "依據": "同上" },
+    { "prefix": "Documents/boundary01-film/", "依據": "同上" },
+    { "prefix": "Documents/recheck-film/", "依據": "同上" },
+    { "prefix": "Documents/focus-film/", "依據": "同上" }
+  ],
+  "待查證_一律保留": [
+    "tmp/abai/（原生處理暫存，可能被編輯中的作品使用）",
+    "Documents/rbench-proof/、Documents/rbench-film/、Documents/focus-proof/（目前程式沒有引用，來源不明）",
+    "Library/WebKit/（草稿、作品紀錄、設定的資料庫，含 WAL/SHM）",
+    "App Group 容器（這次備份的是 App 自己的資料容器，App Group 不在範圍內，屬於未涵蓋）"
+  ]
+}

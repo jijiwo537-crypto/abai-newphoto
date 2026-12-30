@@ -36,7 +36,7 @@ void(async()=>{
    const i=photoTemplates(n as number).findIndex(t=>t.name===name),b=choices.find(b=>b.dataset.layoutCount===String(n)&&b.dataset.layoutIndex===String(i))!;
    scroller.scrollTop=b.offsetTop;await wait();const top=scroller.scrollTop;b.click();await wait(8);
    check('selection stays in picker '+name,picker.isConnected&&b.getAttribute('aria-pressed')==='true'&&Math.abs(scroller.scrollTop-top)<1,{scroll:scroller.scrollTop,top});
-   const scene=JSON.parse(stage!.dataset.sceneGeometry!),r=regionRects({photos:Array.from({length:n as number},()=>({src:'',width:900,height:600})),arrangement:'grid',templateIndex:i},scene.iw,scene.ih);
+   const scene=JSON.parse(stage!.dataset.sceneGeometry!),r=regionRects({photos:Array.from({length:n as number},()=>({src:'',width:900,height:600})),arrangement:'grid',landscape:scene.iw>scene.ih,templateIndex:i},scene.iw,scene.ih);
    check('landscape inset enlarged '+name,r.slice(2).every(r=>Math.abs(r.w*scene.iw/Math.min(scene.iw,scene.ih)-.39936)<1e-8));
   }
   document.querySelector<HTMLButtonElement>('[aria-label="返回圖片排版"]')!.click();await wait();

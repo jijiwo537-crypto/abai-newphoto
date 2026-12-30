@@ -212,9 +212,10 @@ export function SymbolOrderLab({ onToast }: { onToast: (s: string) => void }) {
   ].join('\n');
   const copy = async () => {
     const t = copyText();
+    let done = true;
     try { await navigator.clipboard.writeText(t); }
-    catch { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch { /* ignore */ } ta.remove(); }
-    onToast('已複製符號清單');
+    catch { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try { done = document.execCommand('copy'); } catch { done = false; } ta.remove(); }
+    onToast(done ? '已複製符號清單' : '複製失敗，請長按選取文字自行複製');   // R25：沒複製成功不能說已複製
   };
 
   return (

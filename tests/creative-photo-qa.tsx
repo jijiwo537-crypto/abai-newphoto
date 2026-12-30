@@ -74,7 +74,6 @@ createRoot(document.getElementById('root')!).render(shapeKinds.length
  : <CollageTool onHome={()=>{}} onImportNew={()=>{}} initialFile={files[0]} initialExtras={files.slice(1)} initialState={params.has('direction')?{layout:'image-full',canvasRatio:'3:2',holeCount:4,holeSize:15,maskColor:'#FFFFFF',holes:[{id:'right',x:700,y:100,side:'image'},{id:'left',x:100,y:200,side:'image'},{id:'middle',x:400,y:500,side:'image'},{id:'absent',x:-200,y:200,side:'mask'}]}:params.has('audit')||params.has('four')?{holeCount:0,layout:params.has('sideLayout')?'mask-right':'image-full',canvasRatio:'3:2',objects:floating}:{holeCount:0}}/>);
 if(params.has('selectionAudit'))void import('./creative-selection-latency-audit');
 else if(params.has('occupancyLiveAudit'))void import('./creative-occupancy-live-audit');
-else if(params.has('snapshotAudit'))void import('./creative-snapshot-audit');
 else if(params.has('glowAudit'))void import('./creative-grid-glow-audit');
 else if(params.has('textWarpAudit')&&!params.has('noAudit'))void import('./creative-text-warp-audit');
 else if(params.has('edgeAudit'))void import('./creative-photo-edge-audit');

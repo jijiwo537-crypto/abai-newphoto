@@ -14,7 +14,7 @@ import { crossedZero } from './hapticDetents';
 import { isNative } from './native';
 import { nativePlugin } from './nativeBridge';
 
-type Kind = 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'success' | 'error';
+type Kind = 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'pagePickup' | 'pageZoomRebound' | 'success' | 'error';
 let api: any = null;
 let loading = false;
 
@@ -42,11 +42,15 @@ export function haptic(kind: Kind) {
   const now = performance.now();
   if (now - (last[kind] ?? -1e9) < (GAP[kind] ?? 40)) return;
   last[kind] = now;
+  /* 給專業測試看：最近送出的觸感（只記種類與時間，最多 40 筆） */
+  { const g = globalThis as { __abaiHapticLog?: { kind: string; t: number }[] }; const l = (g.__abaiHapticLog ||= []); l.push({ kind, t: Math.round(now) }); if (l.length > 40) l.splice(0, l.length - 40); }
   try {
     switch (kind) {
       case 'tick': api.selection(); break;
       case 'detent': api.impact({ style: 'light', intensity: 0.42 }); break;
       case 'detentMajor': api.impact({ style: 'rigid', intensity: 0.62 }); break;
+      case 'pagePickup': api.impact({ style: 'medium', intensity: 1.0 }); break;
+      case 'pageZoomRebound': api.impact({ style: 'medium', intensity: 0.88 }); break;
       case 'press': api.impact({ style: 'soft', intensity: 0.55 }); break;
       case 'shutter': api.shutter(); break;
       case 'snap': api.impact({ style: 'light', intensity: 0.7 }); break;

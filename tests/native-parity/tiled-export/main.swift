@@ -87,6 +87,7 @@ private func verifySpecialEffects() throws {
         ("動態模糊", ["fxMotion": 100, "fxMotionAngle": 90, "fxMotionLength": 80]),
         ("色散", ["fxRgbShift": 100, "fxRgbAngle": 60, "fxRgbAmount": 40]),
         ("銳化", ["fxSharpen": 87, "fxSharpenSpread": 4]),
+        ("銳化（新算法）", ["fxSharpen": 87, "fxSharpenSpread": 0]),
         ("掃描切片", ["fxSlice": 100, "fxSliceAmount": 23]),
         ("VHS（含雜訊）", ["fxVhs": 100, "fxVhsNoise": 100, "fxVhsChroma": 10, "fxVhsScan": 40]),
         ("螢幕", ["fxCrt": 100, "fxCrtMask": 45]),

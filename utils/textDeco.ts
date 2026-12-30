@@ -1,4 +1,5 @@
 import { textReady } from './stableText';
+import { onFontForgotten } from './fontForget';
 /* 文字的陰影與背景（創意拼圖、跨頁拼圖的預覽與匯出共用同一支）。
    數值都跟字級等比：字放大縮小，陰影、背景跟著一起縮放。
    陰影：強度 0～100（0＝沒有陰影）、模糊 0～100、距離 0～100、角度 0～360°（0°＝往右，順時針）。
@@ -133,6 +134,7 @@ export const paintTextShadow = (ctx: CanvasRenderingContext2D, o: TextDeco, size
 type Ink4 = [number, number, number, number];   // 左、右、上、下（相對於繪製原點）
 const inkXCache = new Map<string, Ink4 | null>();
 const INK_REF = 128;
+onFontForgotten(mine => { for (const k of [...inkXCache.keys()]) if (mine(k)) inkXCache.delete(k); });
 export const inkExtent = (ctx: CanvasRenderingContext2D, text: string): Ink4 | null => {
   if (!text || typeof document === 'undefined') return null;
   const fm = /(\d+(?:\.\d+)?)px/.exec(ctx.font);

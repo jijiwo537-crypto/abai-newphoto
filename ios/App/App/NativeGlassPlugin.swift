@@ -1,3 +1,5 @@
+import WebKit
+
 //
 //  NativeGlassPlugin.swift
 //  ABAI — 原生的液態玻璃按鈕（iOS 26 起系統的 Liquid Glass；更早的系統用毛玻璃）
@@ -18,9 +20,89 @@
 import Foundation
 import Capacitor
 import UIKit
+import SwiftUI
+import CoreHaptics
 
 /// 玻璃材質：iOS 26 起是系統的液態玻璃（會折射、會跟著手指亮起來），更早的系統用深色毛玻璃＋一圈細邊
 enum ABAIGlass {
+    static func homeHousePath() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 4.05, y: 10.05))
+        p.addLine(to: CGPoint(x: 12.4, y: 3.4))
+        p.addQuadCurve(to: CGPoint(x: 14.6, y: 3.4), control: CGPoint(x: 13.5, y: 2.4))
+        p.addLine(to: CGPoint(x: 22.95, y: 10.05))
+        p.addQuadCurve(to: CGPoint(x: 23.5, y: 11.25), control: CGPoint(x: 23.5, y: 10.5))
+        p.addLine(to: CGPoint(x: 23.5, y: 21.8))
+        p.addQuadCurve(to: CGPoint(x: 21.8, y: 23.5), control: CGPoint(x: 23.5, y: 23.5))
+        p.addLine(to: CGPoint(x: 17.35, y: 23.5))
+        p.addQuadCurve(to: CGPoint(x: 16.6, y: 22.75), control: CGPoint(x: 16.6, y: 23.5))
+        p.addLine(to: CGPoint(x: 16.6, y: 17.3))
+        p.addQuadCurve(to: CGPoint(x: 15.4, y: 16.1), control: CGPoint(x: 16.6, y: 16.1))
+        p.addLine(to: CGPoint(x: 11.6, y: 16.1))
+        p.addQuadCurve(to: CGPoint(x: 10.4, y: 17.3), control: CGPoint(x: 10.4, y: 16.1))
+        p.addLine(to: CGPoint(x: 10.4, y: 22.75))
+        p.addQuadCurve(to: CGPoint(x: 9.65, y: 23.5), control: CGPoint(x: 10.4, y: 23.5))
+        p.addLine(to: CGPoint(x: 5.2, y: 23.5))
+        p.addQuadCurve(to: CGPoint(x: 3.5, y: 21.8), control: CGPoint(x: 3.5, y: 23.5))
+        p.addLine(to: CGPoint(x: 3.5, y: 11.25))
+        p.addQuadCurve(to: CGPoint(x: 4.05, y: 10.05), control: CGPoint(x: 3.5, y: 10.5))
+        p.closeSubpath()
+        return p
+    }
+
+    static func projectFolderPath() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 4.05, y: 20))
+        p.addLine(to: CGPoint(x: 3, y: 7))
+        p.addQuadCurve(to: CGPoint(x: 5, y: 5), control: CGPoint(x: 2.85, y: 5))
+        p.addLine(to: CGPoint(x: 10.4, y: 5))
+        p.addQuadCurve(to: CGPoint(x: 12, y: 5.7), control: CGPoint(x: 11.5, y: 5))
+        p.addLine(to: CGPoint(x: 14.3, y: 8))
+        p.addLine(to: CGPoint(x: 22, y: 8))
+        p.addQuadCurve(to: CGPoint(x: 24, y: 10), control: CGPoint(x: 24.2, y: 8))
+        p.addLine(to: CGPoint(x: 23.05, y: 20))
+        p.addQuadCurve(to: CGPoint(x: 21.05, y: 22), control: CGPoint(x: 22.85, y: 22))
+        p.addLine(to: CGPoint(x: 6.05, y: 22))
+        p.addQuadCurve(to: CGPoint(x: 4.05, y: 20), control: CGPoint(x: 4.2, y: 22))
+        p.closeSubpath()
+        return p
+    }
+
+    static func spacedDockOutline(_ id: String) -> CGPath {
+        let p = CGMutablePath()
+        if id == "lib" {
+            // Keep the icon's outer size; add negative space between the squares.
+            for y in [4.0, 14.7] {
+                for x in [4.5, 15.2] {
+                    p.addRoundedRect(in: CGRect(x: x, y: y, width: 7.3, height: 7.3), cornerWidth: 1.5, cornerHeight: 1.5)
+                }
+            }
+        } else {
+            p.addEllipse(in: CGRect(x: 9.375, y: 3.3, width: 8.25, height: 8.25))
+            p.move(to: CGPoint(x: 5, y: 21.1))
+            p.addCurve(to: CGPoint(x: 13.5, y: 14.6), control1: CGPoint(x: 5, y: 17.0), control2: CGPoint(x: 8.7, y: 14.6))
+            p.addCurve(to: CGPoint(x: 22, y: 21.1), control1: CGPoint(x: 18.3, y: 14.6), control2: CGPoint(x: 22, y: 17.0))
+            p.addQuadCurve(to: CGPoint(x: 20.5, y: 22.7), control: CGPoint(x: 22, y: 22.7))
+            p.addLine(to: CGPoint(x: 6.5, y: 22.7))
+            p.addQuadCurve(to: CGPoint(x: 5, y: 21.1), control: CGPoint(x: 5, y: 22.7))
+            p.closeSubpath()
+        }
+        return p
+    }
+
+    static func compactDockImage(_ path: CGPath, selected: Bool) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 23, height: 21)).image { output in
+            let c = output.cgContext
+            c.scaleBy(x: 23.0 / 27.0, y: 21.0 / 26.0)
+            c.setStrokeColor(UIColor.white.cgColor)
+            c.setFillColor(UIColor.white.cgColor)
+            c.setLineWidth(1.8)
+            c.setLineJoin(.round)
+            c.addPath(path)
+            c.drawPath(using: selected ? .fill : .stroke)
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
     static var isLiquid: Bool {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) { return true }
@@ -103,8 +185,59 @@ enum ABAIGlass {
     }
 
     static func image(_ symbol: String, pointSize: CGFloat = 19, weight: UIImage.SymbolWeight = .regular) -> UIImage? {
+        // Exact ABAI Lucide glyphs, exported from the existing components.
+        if symbol.hasPrefix("abai.dock.") {
+            return UIImage(named: "CrosspageDock-" + String(symbol.dropFirst("abai.dock.".count)))?.withRenderingMode(.alwaysTemplate)
+        }
+        // Outlined peeled sticker, with a consistent visual size across iOS locales.
+        if symbol == "abai.cross.sticker" {
+            let d = pointSize + 3
+            return UIGraphicsImageRenderer(size: CGSize(width:d,height:d)).image { ctx in
+                let c = ctx.cgContext
+                c.scaleBy(x:d/24,y:d/24)
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.setLineWidth(1.7); c.setLineCap(.round); c.setLineJoin(.round)
+                c.move(to:CGPoint(x:21,y:12))
+                c.addCurve(to:CGPoint(x:12,y:3),control1:CGPoint(x:21,y:7),control2:CGPoint(x:17,y:3))
+                c.addCurve(to:CGPoint(x:3,y:12),control1:CGPoint(x:7,y:3),control2:CGPoint(x:3,y:7))
+                c.addCurve(to:CGPoint(x:12,y:21),control1:CGPoint(x:3,y:17),control2:CGPoint(x:7,y:21))
+                c.addLine(to:CGPoint(x:21,y:12))
+                c.move(to:CGPoint(x:12,y:21))
+                c.addQuadCurve(to:CGPoint(x:21,y:12),control:CGPoint(x:12,y:12))
+                c.strokePath()
+            }.withRenderingMode(.alwaysTemplate)
+        }
+        // Literal T, independent of SF Symbols localization.
+        if symbol == "abai.cross.text" {
+            let d = pointSize + 4
+            return UIGraphicsImageRenderer(size: CGSize(width: d,height: d)).image { ctx in
+                let c = ctx.cgContext
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.setLineWidth(d * 0.083)
+                c.setLineCap(.round)
+                c.move(to: CGPoint(x:d*0.18,y:d*0.18)); c.addLine(to: CGPoint(x:d*0.82,y:d*0.18))
+                c.move(to: CGPoint(x:d*0.50,y:d*0.18)); c.addLine(to: CGPoint(x:d*0.50,y:d*0.82))
+                c.move(to: CGPoint(x:d*0.38,y:d*0.82)); c.addLine(to: CGPoint(x:d*0.62,y:d*0.82))
+                c.strokePath()
+            }.withRenderingMode(.alwaysTemplate)
+        }
         /* 水平線：一把簡單的尺（系統的 ruler 刻度太密），線條粗細跟其他圖示一樣 */
         if symbol == "abai.level" { return rulerIcon(size: pointSize + 3) }
+        if symbol == "abai.pagegrip" {
+            // Two horizontal, rounded lines only: do not use a generic reorder SF symbol.
+            let side = pointSize
+            return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
+                let c = ctx.cgContext
+                c.setStrokeColor(UIColor.white.cgColor)
+                c.setLineWidth(1.7)
+                c.setLineCap(.round)
+                for y in [side * 0.36, side * 0.64] {
+                    c.move(to: CGPoint(x: side * 0.15, y: y))
+                    c.addLine(to: CGPoint(x: side * 0.85, y: y))
+                }
+                c.strokePath()
+            }.withRenderingMode(.alwaysTemplate)
+        }
         if symbol == "abai.film" {
             /* 一格底片（直的）：左右兩條齒孔帶、每邊三個齒孔，中間是畫面。
                比 SF Symbol 大一點、線條留空隙，跟旁邊的編輯、愛心看起來一樣重 */
@@ -166,11 +299,406 @@ enum ABAIGlass {
     }
 }
 
+private final class ABAIPageGripHold: UILongPressGestureRecognizer {
+    var pageControlID = ""
+    var groupID = ""
+}
 /// 只有點在按鈕（子視圖）上才接，其他地方的點擊照樣交給底下的網頁
 final class ABAIPassthroughView: UIView {
+    private var viewportClip: CGRect?
+    private let viewportMask = CAShapeLayer()
+    func setViewportClip(_ clip: CGRect) {
+        guard viewportClip != clip else { return }
+        viewportClip=clip
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        viewportMask.frame=bounds
+        viewportMask.path=UIBezierPath(rect:clip).cgPath
+        layer.mask=viewportMask
+        CATransaction.commit()
+    }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let v = super.hitTest(point, with: event)
-        return v === self ? nil : v
+        if let clip=viewportClip,!clip.contains(point) { return nil }
+        if let v = super.hitTest(point, with: event), v !== self { return v }
+        /* 按鈕看起來小、但手指按得到的範圍至少 44pt：沒直接按中時，給最近、範圍有蓋到的那一顆 */
+        guard minimumHitSize>0,isUserInteractionEnabled else { return nil }
+        var best:(UIButton,CGFloat)?
+        for case let button as UIButton in subviews where !button.isHidden && button.isUserInteractionEnabled && button.transform == .identity {
+            let grow=max(0,(minimumHitSize-min(button.bounds.width,button.bounds.height))/2)
+            guard button.frame.insetBy(dx:-grow,dy:-grow).contains(point) else { continue }
+            let d=hypot(point.x-button.center.x,point.y-button.center.y)
+            if best==nil || d<best!.1 { best=(button,d) }
+        }
+        return best?.0
+    }
+    var minimumHitSize: CGFloat = 0
+}
+
+/// The dock is the only native surface over the web content. Let everything
+/// outside its floating capsule and plus button pass through.
+@available(iOS 26.0, *)
+private final class ABAIHomeTabOverlay: UIView {
+    weak var dock: UIView?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let safe = max(safeAreaInsets.bottom, superview?.safeAreaInsets.bottom ?? 0)
+        let inset: CGFloat = 16
+        dock?.frame = CGRect(x: inset, y: bounds.height - safe - 74, width: max(1, bounds.width - inset * 2), height: 71)
+    }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, let dock, dock.frame.contains(point) else { return nil }
+        return dock.hitTest(convert(point, to: dock), with: event)
+    }
+}
+
+// The 27+ system floating bar owns the selection lens, its optical
+// material and tap/drag geometry.
+@available(iOS 27.0, *)
+private final class ABAISystemHomeOverlay: UIView {
+    weak var bar: UITabBar?
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isUserInteractionEnabled, let bar, !bar.isHidden, bar.alpha > 0.01 else { return nil }
+        let local = convert(point, to: bar)
+        return bar.hitTest(local, with: event)
+    }
+}
+
+@available(iOS 27.0, *)
+private final class ABAISystemHomeTabs: UITabBarController, UITabBarControllerDelegate {
+    private let route: (String) -> Void
+    private let titlesOnly: Bool
+    static let planScaleX: CGFloat = 0.76
+    static let planScaleY: CGFloat = 0.595
+
+    init(items: [ABAIHomeDockModel.Item], selected: String, titlesOnly: Bool = false, route: @escaping (String) -> Void) {
+        self.route = route
+        self.titlesOnly = titlesOnly
+        super.init(nibName: nil, bundle: nil)
+        overrideUserInterfaceStyle = .dark
+        mode = .tabBar
+        tabBarMinimizeBehavior = .never
+        delegate = self
+        let regular = items.map { item in
+            let tab = UITab(title: item.label, image: titlesOnly ? nil : Self.dockGlyph(item.id, selected: false), identifier: item.id) { _ in
+                Self.transparentPage()
+            }
+            if !titlesOnly { tab.selectedImage = Self.dockGlyph(item.id, selected: true) }
+            return tab
+        }
+        tabs = regular
+        selectFromWeb(selected)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private static func dockGlyph(_ id: String, selected: Bool) -> UIImage {
+        let size = CGSize(width: 27, height: 26)
+        return UIGraphicsImageRenderer(size: size).image { output in
+            let c = output.cgContext
+            c.setStrokeColor(UIColor.white.cgColor)
+            c.setFillColor(UIColor.white.cgColor)
+            c.setLineWidth(1.8)
+            c.setLineJoin(.round)
+            c.setLineCap(.round)
+            let p = CGMutablePath()
+            switch id {
+            case "home":
+                p.addPath(ABAIGlass.homeHousePath())
+            case "lib":
+                if !selected {
+                    p.addPath(ABAIGlass.spacedDockOutline(id))
+                    break
+                }
+                for y in [4.0, 14.0] {
+                    for x in [4.5, 14.5] {
+                        p.addRoundedRect(in: CGRect(x: x, y: y, width: 8, height: 8),
+                                         cornerWidth: 1.6, cornerHeight: 1.6)
+                    }
+                }
+            case "projects":
+                p.addPath(ABAIGlass.projectFolderPath())
+            default:
+                if !selected {
+                    p.addPath(ABAIGlass.spacedDockOutline(id))
+                    break
+                }
+                p.addEllipse(in: CGRect(x: 9.2, y: 3.3, width: 8.6, height: 8.6))
+                p.move(to: CGPoint(x: 5, y: 21.1))
+                p.addCurve(to: CGPoint(x: 13.5, y: 14.5), control1: CGPoint(x: 5, y: 16.4), control2: CGPoint(x: 8.7, y: 14.5))
+                p.addCurve(to: CGPoint(x: 22, y: 21.1), control1: CGPoint(x: 18.3, y: 14.5), control2: CGPoint(x: 22, y: 16.4))
+                p.addQuadCurve(to: CGPoint(x: 20.5, y: 22.7), control: CGPoint(x: 22, y: 22.7))
+                p.addLine(to: CGPoint(x: 6.5, y: 22.7))
+                p.addQuadCurve(to: CGPoint(x: 5, y: 21.1), control: CGPoint(x: 5, y: 22.7))
+                p.closeSubpath()
+            }
+            c.addPath(p)
+            c.drawPath(using: selected ? .fill : .stroke)
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
+    private static func transparentPage() -> UIViewController {
+        let vc = UIViewController()
+        vc.view.backgroundColor = .clear
+        vc.view.isOpaque = false
+        return vc
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        tabBar.tintColor = .white
+        if titlesOnly {
+            let size = 15.5 / Self.planScaleY
+            let descriptor = UIFont.systemFont(ofSize: size, weight: .semibold).fontDescriptor
+                .withMatrix(CGAffineTransform(scaleX: Self.planScaleY / Self.planScaleX, y: 1))
+            let font = UIFont(descriptor: descriptor, size: size)
+            let muted = UIColor(white: 0.65, alpha: 1)
+            tabBar.unselectedItemTintColor = muted
+            // Keep the system's glass and interaction; style only the title states.
+            func withPlanFont(_ appearance: UITabBarAppearance) -> UITabBarAppearance {
+                let updated = (appearance.copy() as? UITabBarAppearance) ?? appearance
+                for layout in [updated.stackedLayoutAppearance, updated.inlineLayoutAppearance, updated.compactInlineLayoutAppearance] {
+                    var normal = layout.normal.titleTextAttributes
+                    var selected = layout.selected.titleTextAttributes
+                    normal[.font] = font
+                    selected[.font] = font
+                    normal[.foregroundColor] = muted
+                    selected[.foregroundColor] = UIColor.white
+                    layout.normal.titleTextAttributes = normal
+                    layout.selected.titleTextAttributes = selected
+                    // The icon-free titles start on UIKit’s icon+text baseline.
+                    for state in [layout.normal, layout.selected, layout.disabled, layout.focused] {
+                        state.titlePositionAdjustment = UIOffset(horizontal: 0, vertical: -5)
+                    }
+                }
+                return updated
+            }
+            tabBar.standardAppearance = withPlanFont(tabBar.standardAppearance)
+            if let edge = tabBar.scrollEdgeAppearance { tabBar.scrollEdgeAppearance = withPlanFont(edge) }
+        }
+    }
+
+    func selectFromWeb(_ id: String) {
+        guard selectedTab?.identifier != id, let next = tab(forIdentifier: id) else { return }
+        selectedTab = next
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelectTab selectedTab: UITab, previousTab: UITab?) {
+        route(selectedTab.identifier)
+    }
+
+    func animateColdEntrance() {
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        tabBar.alpha = 0
+        tabBar.transform = CGAffineTransform(translationX: 0, y: 9)
+        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.tabBar.alpha = 1
+            self.tabBar.transform = .identity
+        }
+    }
+}
+
+@available(iOS 26.0, *)
+private final class ABAIHomeDockModel: ObservableObject {
+    struct Item: Identifiable {
+        let id: String
+        let label: String
+        let symbol: String
+        let selectedSymbol: String
+    }
+    let items: [Item]
+    let tap: (String) -> Void
+    @Published var active: Int
+    init(items: [Item], selected: Int, tap: @escaping (String) -> Void) {
+        self.items = items
+        self.active = selected
+        self.tap = tap
+    }
+    func choose(_ index: Int) {
+        guard items.indices.contains(index) else { return }
+        active = index
+        tap(items[index].id)
+    }
+}
+
+@available(iOS 26.0, *)
+private struct ABAIHomeGlassDock: View {
+    @ObservedObject var model: ABAIHomeDockModel
+    let cold: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scene
+    @GestureState private var touching = false
+    @State private var contact: Contact?
+    @State private var hold: Task<Void, Never>?
+    @State private var x: CGFloat?
+    @State private var lifted = false
+    @State private var entered = false
+
+    private struct Contact { let start: CGFloat; let origin: CGFloat; let beganOnSelected: Bool }
+    private var snap: Animation? { reduced ? nil : .snappy(duration: 0.28, extraBounce: 0.035) }
+    var titlesOnly = false
+    private var height: CGFloat { titlesOnly ? 36 : 56 }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            GeometryReader { geo in
+                let count = model.items.count
+                let width = max(1, geo.size.width - 4)
+                let segment = width / CGFloat(count)
+                let center = x ?? (CGFloat(model.active) + 0.5) * segment
+                let highlight = min(count - 1, max(0, Int(center / segment)))
+                ZStack(alignment: .leading) {
+                    // Same two clear materials as the dock in FrameEcho:
+                    // a clear track, plus a separate interactive clear lens.
+                    Color.clear.glassEffect(.clear, in: .capsule)
+                        .overlay { Capsule().strokeBorder(.white.opacity(0.09), lineWidth: 0.5) }
+                    // Refract the photo, not the labels. Keep the lens clear
+                    // in both states and add a narrow optical rim only on lift.
+                    Color.clear.glassEffect(.clear.interactive(), in: .capsule)
+                        .frame(width: max(1, segment - 2), height: height - 5)
+                        .overlay {
+                            if lifted { heldLensRim.transition(.opacity) }
+                        }
+                        .scaleEffect(x: lifted && !reduced ? 1.34 : 1, y: lifted && !reduced ? 1.33 : 1)
+                        .offset(x: center - segment / 2 + 3, y: lifted && !reduced ? -2 : 0)
+                        .animation(x == nil ? snap : nil, value: model.active)
+                        .allowsHitTesting(false)
+                    HStack(spacing: 0) {
+                        ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                            Group {
+                            if titlesOnly {
+                                Text(item.label).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                            } else {
+                            VStack(spacing: 2) {
+                                Group {
+                                    if item.id == "projects" {
+                                        Image(uiImage: ABAIGlass.compactDockImage(ABAIGlass.projectFolderPath(), selected: index == highlight))
+                                    } else if item.id == "home" {
+                                        Image(uiImage: ABAIGlass.compactDockImage(ABAIGlass.homeHousePath(), selected: index == highlight))
+                                    } else if index != highlight && (item.id == "lib" || item.id == "me") {
+                                        Image(uiImage: ABAIGlass.compactDockImage(ABAIGlass.spacedDockOutline(item.id), selected: false))
+                                    } else {
+                                        Image(systemName: index == highlight ? item.selectedSymbol : item.symbol)
+                                            .font(.system(size: 18, weight: .semibold))
+                                    }
+                                }.frame(height: 21)
+                                Text(item.label).font(.system(size: 10, weight: .semibold)).lineLimit(1)
+                            }
+                            }
+                            }.foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }.padding(.horizontal, 2).zIndex(1).allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(track(width: width, segment: segment))
+                .accessibilityRepresentation {
+                    HStack {
+                        ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                            Button(item.label) { withAnimation(snap) { model.choose(index) } }
+                                .accessibilityAddTraits(model.active == index ? .isSelected : [])
+                        }
+                    }
+                }
+            }.frame(height: height)
+        }
+        .opacity(!cold || entered || reduced ? 1 : 0)
+        .offset(y: !cold || entered || reduced ? 0 : 9)
+        .allowsHitTesting(!cold || entered || reduced)
+        .accessibilityHidden(cold && !entered && !reduced)
+        .task {
+            guard cold, !entered else { return }
+            if reduced { entered = true; return }
+            // Let the transparent first frame commit before animating.
+            do { try await Task.sleep(for: .milliseconds(24)) } catch { return }
+            withAnimation(.timingCurve(0.18, 0.72, 0.22, 1, duration: 0.24)) {
+                entered = true
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .preferredColorScheme(.dark)
+        .onChange(of: touching) { _, value in
+            if !value {
+                // A normal onEnded has already committed by the next main-loop turn.
+                Task { @MainActor in
+                    await Task.yield()
+                    if !touching { finish() }
+                }
+            }
+        }
+        .onChange(of: scene) { _, phase in if phase != .active { finish() } }
+        .onDisappear { finish() }
+    }
+
+    private var heldLensRim: some View {
+        let blue = Color(red: 0.38, green: 0.86, blue: 1)
+        let violet = Color(red: 0.74, green: 0.62, blue: 1)
+        let gold = Color(red: 1, green: 0.90, blue: 0.59)
+        return Capsule()
+            .strokeBorder(.black.opacity(0.27), lineWidth: 0.65)
+            .overlay {
+                Capsule().inset(by: 0.65).strokeBorder(
+                    AngularGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .white.opacity(0.28), location: 0.14),
+                        .init(color: gold.opacity(0.54), location: 0.22),
+                        .init(color: blue.opacity(0.68), location: 0.27),
+                        .init(color: violet.opacity(0.38), location: 0.32),
+                        .init(color: .clear, location: 0.47),
+                        .init(color: .clear, location: 0.56),
+                        .init(color: blue.opacity(0.50), location: 0.70),
+                        .init(color: .white.opacity(0.65), location: 0.75),
+                        .init(color: violet.opacity(0.52), location: 0.81),
+                        .init(color: .clear, location: 0.94)
+                    ], center: .center),
+                    lineWidth: 1.35
+                )
+            }
+            .allowsHitTesting(false)
+    }
+
+    private func index(_ raw: CGFloat, segment: CGFloat) -> Int {
+        min(model.items.count - 1, max(0, Int(max(0, raw - 2) / segment)))
+    }
+    private func track(width: CGFloat, segment: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .updating($touching) { _, current, _ in current = true }
+            .onChanged { value in
+                if contact == nil {
+                    let start = value.startLocation.x
+                    let selected = index(start, segment: segment) == model.active
+                    contact = Contact(start: start, origin: (CGFloat(model.active) + 0.5) * segment, beganOnSelected: selected)
+                    if selected {
+                        hold = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 145_000_000)
+                            guard !Task.isCancelled, contact != nil, x == nil else { return }
+                            withAnimation(reduced ? nil : .easeOut(duration: 0.14)) { lifted = true }
+                        }
+                    }
+                }
+                guard let contact else { return }
+                let dx = value.translation.width, dy = value.translation.height
+                guard x != nil || (abs(dx) >= 5 && abs(dx) >= abs(dy)) else { return }
+                hold?.cancel()
+                let origin = contact.beganOnSelected ? contact.origin : contact.start - 2
+                let pos = min(width - segment / 2, max(segment / 2, origin + dx))
+                withTransaction(Transaction(animation: nil)) { x = pos }
+                if !lifted { withAnimation(reduced ? nil : .easeOut(duration: 0.13)) { lifted = true } }
+            }
+            .onEnded { value in
+                guard contact != nil else { return }
+                if let x {
+                    let index = min(model.items.count - 1, max(0, Int(x / segment)))
+                    withAnimation(snap) { model.choose(index) }
+                } else if abs(value.translation.width) < 9 && abs(value.translation.height) < 13 {
+                    withAnimation(snap) { model.choose(index(value.location.x, segment: segment)) }
+                }
+                finish()
+            }
+    }
+    private func finish() {
+        hold?.cancel(); hold = nil; contact = nil
+        if lifted || x != nil { withAnimation(snap) { lifted = false; x = nil } }
     }
 }
 
@@ -180,6 +708,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "NativeGlass"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "showPlanCTA", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lifetimeMembership", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hidePlanCTA", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "homeTabs", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "hideHomeTabs", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
@@ -188,13 +721,548 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "dialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reposition", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "crosspagePanel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeCrosspagePanel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheet", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeSheet", returnType: CAPPluginReturnPromise),
     ]
 
+    private static let lifetimeMembershipKey = "abai.membership.lifetime"
+    private var planCTAToken: String?
+    private var planSubscribeButton: UIButton?
+    private var planClaimedTitle = "已解鎖終身會員"
+    private var planLoadingTitle = "解鎖中"
+    private var planClaimWork: DispatchWorkItem?
+    private var planClaimSpinner: UIView?
+    private static let planSpinDuration: Double = 0.56
+    private var planRefraction: UIViewController?
+    private var planWaveWork: DispatchWorkItem?
+    private var planImpact: ABAIPlanImpact?
+    private var planWarmup: DispatchWorkItem?
+    private var planCaptureID = UUID()
+    private var planSnapshot: UIImage?
+    private var planSnapshotRect: CGRect = .zero
+    private var planDisclosure: CGRect = .zero
+
+    private func invalidatePlanWarmup() {
+        planCaptureID = UUID()
+        planWarmup?.cancel()
+        planWarmup = nil
+        planSnapshot = nil
+        planSnapshotRect = .zero
+    }
+
+    private func finishPlanWave() {
+        planWaveWork?.cancel()
+        planWaveWork = nil
+        if let wave = planRefraction {
+            wave.willMove(toParent: nil)
+            wave.view.removeFromSuperview()
+            wave.removeFromParent()
+        }
+        planRefraction = nil
+        planImpact?.stop()
+        planImpact = nil
+    }
+
+    private func preparePlanWave(token: String, web: WKWebView, parent: UIView, delay: Double, capture: Bool) {
+        // Do not let the claimed-state bridge layout cancel a wave already waiting to start.
+        guard !UserDefaults.standard.bool(forKey: Self.lifetimeMembershipKey) else { return }
+        invalidatePlanWarmup()
+        let version = planCaptureID
+        let work = DispatchWorkItem { [weak self, weak web, weak parent] in
+            guard let self, let web, let parent, self.planCTAToken == token,
+                  self.planCaptureID == version, parent.window != nil,
+                  UIApplication.shared.applicationState == .active else { return }
+            self.planWarmup = nil
+            if self.planImpact == nil { self.planImpact = ABAIPlanImpact() }
+            guard capture, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning else { return }
+            let rect = web.convert(web.bounds, to: parent)
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = web.bounds
+            configuration.afterScreenUpdates = true
+            web.takeSnapshot(with: configuration) { [weak self, weak web, weak parent] image, _ in
+                guard let self, let web, let parent, let image, image.size.width > 0,
+                      self.planCaptureID == version, self.planCTAToken == token,
+                      rect == web.convert(web.bounds, to: parent) else { return }
+                self.planSnapshot = image
+                self.planSnapshotRect = rect
+            }
+        }
+        planWarmup = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func startPlanWave() {
+        guard #available(iOS 17.0, *), let host = bridge?.viewController,
+              let parent = host.viewIfLoaded, let web = bridge?.webView,
+              parent.window != nil, UIApplication.shared.applicationState == .active else { return }
+        let rect = web.convert(web.bounds, to: parent)
+        let prepared = planSnapshotRect == rect ? planSnapshot : nil
+        let oldDisclosure = planDisclosure
+        invalidatePlanWarmup()
+        let version = planCaptureID
+
+        func playImpact() {
+            if planImpact?.start() != true {
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.39)
+            }
+        }
+        func finishLater() {
+            let finish = DispatchWorkItem { [weak self] in self?.finishPlanWave() }
+            planWaveWork = finish
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.76, execute: finish)
+        }
+
+        guard !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.isVoiceOverRunning,
+              rect.width > 0, rect.height > 0, parent.bounds.width > 0, parent.bounds.height > 0 else {
+            playImpact()
+            finishLater()
+            return
+        }
+        let show: (UIImage?) -> Void = { [weak self, weak host, weak parent] bitmap in
+            guard let self, let host, let parent, parent.window != nil,
+                  self.planCaptureID == version, self.planCTAToken != nil,
+                  UIApplication.shared.applicationState == .active else { return }
+            guard let bitmap, bitmap.size.width > 0, bitmap.size.height > 0 else {
+                playImpact()
+                finishLater()
+                return
+            }
+            let bounds = parent.bounds
+            let surface = UIGraphicsImageRenderer(size: bounds.size).image { context in
+                let c = context.cgContext
+                let bg = UIColor(white: 0.039, alpha: 1).cgColor
+                c.translateBy(x: -bounds.minX, y: -bounds.minY)
+                c.setFillColor(bg)
+                c.fill(bounds)
+                bitmap.draw(in: rect)
+                // The warm frame predates the claim. Match the live footer rather than
+                // briefly bringing back the disclosure that has just disappeared.
+                if prepared != nil, !oldDisclosure.isEmpty { c.fill(oldDisclosure) }
+                if let button = self.planSubscribeButton, !button.isHidden {
+                    // Draw the already-updated title with the same native metrics, without a stale layer snapshot.
+                    let frame = button.convert(button.bounds, to: parent)
+                    c.setFillColor(bg)
+                    c.fill(frame.insetBy(dx: -1, dy: -1))
+                    UIColor.white.setFill()
+                    UIBezierPath(roundedRect: frame, cornerRadius: frame.height / 2).fill()
+                    let title = NSAttributedString(string: self.planClaimedTitle, attributes: [
+                        .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+                        .foregroundColor: UIColor(white: 0.031, alpha: 1)
+                    ])
+                    let size = title.size()
+                    title.draw(at: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
+                }
+            }
+            let wave = UIHostingController(rootView: ABAIPlanOriginalRefraction(snapshot: surface, started: .now))
+            guard let view = wave.view else {
+                playImpact()
+                finishLater()
+                return
+            }
+            wave.safeAreaRegions = []
+            view.frame = bounds
+            view.backgroundColor = .clear
+            view.isOpaque = false
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            // The original shader covers the whole scheme, including the live CTA's fresh state.
+            host.addChild(wave)
+            parent.addSubview(view)
+            wave.didMove(toParent: host)
+            self.planRefraction = wave
+            playImpact()
+            finishLater()
+        }
+        if let prepared {
+            show(prepared)
+        } else {
+            // A very early tap still plays the original shader, never a different-looking fallback.
+            let configuration = WKSnapshotConfiguration()
+            configuration.rect = web.bounds
+            configuration.afterScreenUpdates = true
+            web.takeSnapshot(with: configuration) { image, _ in show(image) }
+        }
+    }
+
+    private func removePlanCTA() {
+        stopPlanClaimSpinner()
+        invalidatePlanWarmup()
+        finishPlanWave()
+        planSubscribeButton?.removeFromSuperview()
+        planSubscribeButton = nil
+        planCTAToken = nil
+        planDisclosure = .zero
+    }
+
+    @objc func showPlanCTA(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController, let web = self.bridge?.webView,
+                  let parent = host.viewIfLoaded, let token = call.getString("token") else {
+                call.resolve(["shown": false]); return
+            }
+            let reuse = self.planCTAToken == token
+            if !reuse { self.removePlanCTA() }
+            self.planCTAToken = token
+            let shown = self.placePlanSubscribe(call, web: web, parent: parent, reuse: reuse)
+            if let note = call.getObject("waveNote"),
+               let nx = note["x"] as? CGFloat, let ny = note["y"] as? CGFloat,
+               let nw = note["width"] as? CGFloat, let nh = note["height"] as? CGFloat,
+               nw > 0, nh > 0 {
+                self.planDisclosure = web.convert(CGRect(x: nx, y: ny, width: nw, height: nh), to: parent)
+                    .insetBy(dx: -4, dy: -3)
+            }
+            if shown {
+                self.preparePlanWave(token: token, web: web, parent: parent,
+                    delay: 0.045, capture: call.getBool("priceReady") == true)
+            } else { self.invalidatePlanWarmup() }
+            call.resolve(["shown": shown])
+        }
+    }
+
+    @objc func lifetimeMembership(_ call: CAPPluginCall) {
+        let key = Self.lifetimeMembershipKey
+        let store = UserDefaults.standard
+        if call.getBool("reset") == true {
+            #if DEBUG
+            guard Bundle.main.bundleIdentifier == "com.abai.photo.quality" else {
+                call.reject("QA reset unavailable")
+                return
+            }
+            store.removeObject(forKey: key)
+            #else
+            call.reject("QA reset unavailable")
+            return
+            #endif
+        } else if call.getBool("claim") == true, !store.bool(forKey: key) {
+            store.set(true, forKey: key)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.planCTAToken != nil else { return }
+                self.startPlanWave()
+            }
+        }
+        call.resolve(["active": store.bool(forKey: key)])
+    }
+
+    private func stopPlanClaimSpinner() {
+        planClaimWork?.cancel()
+        planClaimWork = nil
+        planClaimSpinner?.removeFromSuperview()
+        planClaimSpinner = nil
+    }
+
+    @objc private func claimPlan(_ sender: UIButton) {
+        guard sender === planSubscribeButton, let token = planCTAToken, planClaimWork == nil,
+              !UserDefaults.standard.bool(forKey: Self.lifetimeMembershipKey) else { return }
+        sender.isEnabled = false
+        sender.setAttributedTitle(nil, for: .normal)
+        sender.setAttributedTitle(nil, for: .disabled)
+        sender.setTitle(nil, for: .normal)
+        sender.setTitle(nil, for: .disabled)
+        sender.accessibilityLabel = planLoadingTitle
+        let spinner = UIView(frame: CGRect(x: sender.bounds.midX - 9, y: sender.bounds.midY - 9, width: 18, height: 18))
+        spinner.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        spinner.isUserInteractionEnabled = false
+        spinner.accessibilityElementsHidden = true
+        let ring = UIBezierPath(ovalIn: spinner.bounds.insetBy(dx: 1, dy: 1)).cgPath
+        let track = CAShapeLayer()
+        track.path = ring
+        track.fillColor = UIColor.clear.cgColor
+        track.strokeColor = UIColor(white: 0.03, alpha: 0.17).cgColor
+        track.lineWidth = 2
+        spinner.layer.addSublayer(track)
+        let arc = CAShapeLayer()
+        arc.path = ring
+        arc.fillColor = UIColor.clear.cgColor
+        arc.strokeColor = UIColor(white: 0.03, alpha: 1).cgColor
+        arc.lineWidth = 2
+        arc.lineCap = .round
+        arc.strokeStart = 0.03
+        arc.strokeEnd = 0.31
+        spinner.layer.addSublayer(arc)
+        sender.addSubview(spinner)
+        planClaimSpinner = spinner
+        if !UIAccessibility.isReduceMotionEnabled {
+            let rotate = CABasicAnimation(keyPath: "transform.rotation.z")
+            rotate.fromValue = 0
+            rotate.toValue = 2 * Double.pi
+            rotate.timingFunction = CAMediaTimingFunction(name: .linear)
+            rotate.duration = Self.planSpinDuration
+            spinner.layer.add(rotate, forKey: "membership.claim.spin")
+        }
+
+        let work = DispatchWorkItem { [weak self, weak sender] in
+            guard let self, let sender, self.planSubscribeButton === sender,
+                  self.planCTAToken == token else { return }
+            self.stopPlanClaimSpinner()
+            UserDefaults.standard.set(true, forKey: Self.lifetimeMembershipKey)
+            self.stylePlanSubscribe(sender, title: self.planClaimedTitle, enabled: false)
+            sender.accessibilityHint = nil
+            self.notifyListeners("planClaim", data: ["token": token])
+            self.startPlanWave()
+        }
+        planClaimWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.planSpinDuration, execute: work)
+    }
+
+    private func placePlanSubscribe(_ call: CAPPluginCall, web: UIView, parent: UIView, reuse: Bool) -> Bool {
+        guard let model = call.getObject("subscribe"),
+              let x = model["x"] as? CGFloat, let y = model["y"] as? CGFloat,
+              let width = model["width"] as? CGFloat, let height = model["height"] as? CGFloat,
+              width > 0, height > 0, let title = model["title"] as? String else {
+            stopPlanClaimSpinner()
+            planSubscribeButton?.removeFromSuperview()
+            planSubscribeButton = nil
+            return false
+        }
+        let frame = web.convert(CGRect(x: x, y: y, width: width, height: height), to: parent)
+        let button = (reuse ? planSubscribeButton : nil) ?? UIButton(type: .custom)
+        button.frame = frame
+        planClaimedTitle = model["claimedTitle"] as? String ?? planClaimedTitle
+        planLoadingTitle = model["loadingTitle"] as? String ?? planLoadingTitle
+        if planClaimWork != nil && button === planSubscribeButton { return true }
+        let claimed = UserDefaults.standard.bool(forKey: Self.lifetimeMembershipKey) || model["claimed"] as? Bool == true
+        let displayedTitle = claimed ? planClaimedTitle : title
+        stylePlanSubscribe(button, title: displayedTitle, enabled: !claimed && model["enabled"] as? Bool == true)
+        if button.superview == nil { button.addTarget(self, action: #selector(claimPlan(_:)), for: .touchUpInside) }
+        button.adjustsImageWhenDisabled = false
+        button.accessibilityLabel = displayedTitle
+        button.accessibilityHint = claimed ? nil : model["hint"] as? String
+        if button.superview == nil { parent.addSubview(button) }
+        planSubscribeButton = button
+        return true
+    }
+
+    private func stylePlanSubscribe(_ button: UIButton, title: String, enabled: Bool) {
+        button.accessibilityLabel = title
+        button.backgroundColor = .white
+        button.layer.cornerRadius = button.bounds.height / 2
+        button.layer.cornerCurve = .circular
+        let label = NSAttributedString(string: title, attributes: [
+            .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+            .foregroundColor: UIColor(white: 0.031, alpha: 1)
+        ])
+        button.setAttributedTitle(label, for: .normal)
+        button.setAttributedTitle(label, for: .disabled)
+        button.isEnabled = enabled
+    }
+
+    @objc func hidePlanCTA(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if call.getString("token") == self.planCTAToken { self.removePlanCTA() }
+            call.resolve()
+        }
+    }
+
     private var groups: [String: ABAIPassthroughView] = [:]
+    private var crosspageMenuView: ABAICrosspageMenu?
     private var buttons: [String: [String: UIButton]] = [:]
     private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
+
+    private var homeTabController: UIViewController?
+    private var homeTabOverlay: UIView?
+    private var homeTabModel: AnyObject?
+    private var homeTabHasAppeared = false
+    private var homeTabEpoch = 0
+    private var homeTabExiting = false
+
+    private let dockEntranceAnimationKey = "abai.home-dock.entrance"
+
+    /// Explicit initial and final frames guarantee the warm entrance plays
+    /// even when the overlay was attached in the same run-loop turn.
+    private func playHomeDockEntrance(_ overlay: UIView, reversing: Bool = false) {
+        let visible = reversing ? overlay.layer.presentation() : nil
+        let opacity = visible?.opacity ?? (reversing ? Float(overlay.alpha) : 0)
+        let offset = visible?.transform.m42 ?? (reversing ? overlay.transform.ty : 9)
+        overlay.layer.removeAllAnimations()
+        UIView.performWithoutAnimation {
+            overlay.alpha = 1
+            overlay.transform = .identity
+        }
+        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = opacity
+        fade.toValue = 1
+        fade.duration = 0.28
+        let slide = CABasicAnimation(keyPath: "transform.translation.y")
+        slide.fromValue = offset
+        slide.toValue = 0
+        slide.duration = fade.duration
+        let entrance = CAAnimationGroup()
+        entrance.animations = [fade, slide]
+        entrance.duration = fade.duration
+        entrance.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.72, 0.22, 1)
+        overlay.layer.add(entrance, forKey: dockEntranceAnimationKey)
+    }
+
+    private func showHomeTabsIfExiting() {
+        guard homeTabExiting, let overlay = homeTabOverlay else { return }
+        homeTabEpoch += 1
+        homeTabExiting = false
+        overlay.isUserInteractionEnabled = true
+        playHomeDockEntrance(overlay, reversing: true)
+    }
+
+    @objc func homeTabs(_ call: CAPPluginCall) {
+        let items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }
+        let active = call.getString("selected") ?? "home"
+        let interactive = call.getBool("interactive") ?? true
+        DispatchQueue.main.async {
+            guard #available(iOS 26.0, *), items.count == 4,
+                let bridge = self.bridge, let web = bridge.webView,
+                let host = bridge.viewController, let hostView = host.viewIfLoaded,
+                hostView === web || web.isDescendant(of: hostView)
+            else { call.resolve(["shown": false]); return }
+            let specs: [ABAIHomeDockModel.Item] = items.compactMap {
+                guard let id = $0["id"] as? String, let label = $0["label"] as? String,
+                      let symbol = $0["symbol"] as? String else { return nil }
+                return .init(id: id, label: label, symbol: symbol, selectedSymbol: $0["selectedSymbol"] as? String ?? symbol)
+            }
+            guard specs.count == 4 else { call.resolve(["shown": false]); return }
+            let index = specs.firstIndex { $0.id == active } ?? 0
+            let cold = !self.homeTabHasAppeared
+            self.homeTabHasAppeared = true
+            if #available(iOS 27.0, *) {
+                if let controller = self.homeTabController as? ABAISystemHomeTabs {
+                    self.showHomeTabsIfExiting()
+                    controller.selectFromWeb(active)
+                } else {
+                    let controller = ABAISystemHomeTabs(items: specs, selected: active) { [weak self] id in
+                        self?.notifyListeners("tap", data: ["group": "home-tabs", "id": id])
+                    }
+                    let overlay = ABAISystemHomeOverlay(frame: web.convert(web.bounds, to: hostView))
+                    overlay.backgroundColor = .clear
+                    overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    host.addChild(controller)
+                    hostView.addSubview(overlay)
+                    controller.view.frame = overlay.bounds
+                    controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    overlay.addSubview(controller.view)
+                    overlay.bar = controller.tabBar
+                    controller.didMove(toParent: host)
+                    overlay.layoutIfNeeded()
+                    if cold { controller.animateColdEntrance() }
+                    else { self.playHomeDockEntrance(overlay) }
+                    self.homeTabOverlay = overlay
+                    self.homeTabController = controller
+                    if Bundle.main.bundleIdentifier == "com.abai.photo.quality" {
+                        DispatchQueue.main.async { [weak overlay, weak controller] in
+                            guard let overlay, let controller, controller.view.window != nil else { return }
+                            let bar = overlay.convert(controller.tabBar.bounds, from: controller.tabBar)
+                            let proof: [String: Any] = [
+                                "implementation": "system-uitabbarcontroller",
+                                "tabs": controller.tabs.map(\.identifier),
+                                "prominent": controller.prominentTabIdentifier ?? "",
+                                "symbolsPaired": controller.tabs.allSatisfy { $0.image != nil && $0.selectedImage != nil },
+                                "glyphDesign": "matched-outline-fill",
+                                "pickerTransition": "animated-after-dismissal",
+                                "coldEntrance": cold,
+                                "barX": bar.minX, "barY": bar.minY, "barWidth": bar.width, "barHeight": bar.height,
+                                "viewportHeight": overlay.bounds.height,
+                                "at": Date().timeIntervalSince1970
+                            ]
+                            if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+                               let data = try? JSONSerialization.data(withJSONObject: proof) {
+                                try? data.write(to: dir.appendingPathComponent("abai-home-dock-check.json"), options: .atomic)
+                            }
+                        }
+                    }
+                }
+                self.homeTabOverlay?.isUserInteractionEnabled = interactive
+                self.homeTabOverlay?.accessibilityElementsHidden = !interactive
+                call.resolve(["shown": true])
+                return
+            }
+            if let model = self.homeTabModel as? ABAIHomeDockModel, self.homeTabController != nil {
+                self.showHomeTabsIfExiting()
+                if model.active != index { model.active = index }
+            } else {
+                let model = ABAIHomeDockModel(items: specs, selected: index) { [weak self] id in
+                    self?.notifyListeners("tap", data: ["group": "home-tabs", "id": id])
+                }
+                let controller = UIHostingController(rootView: ABAIHomeGlassDock(model: model, cold: cold))
+                controller.safeAreaRegions = []
+                controller.overrideUserInterfaceStyle = .dark
+                controller.view.backgroundColor = .clear
+                controller.view.isOpaque = false
+                // Capacitor can use WKWebView itself as the controller's root.
+                // A child view may not be a sibling of its parent's root view.
+                let overlay = ABAIHomeTabOverlay(frame: web.convert(web.bounds, to: hostView))
+                overlay.backgroundColor = .clear
+                overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                host.addChild(controller)
+                hostView.addSubview(overlay)
+                overlay.addSubview(controller.view)
+                overlay.dock = controller.view
+                controller.didMove(toParent: host)
+                overlay.setNeedsLayout()
+                overlay.layoutIfNeeded()
+                if !cold { self.playHomeDockEntrance(overlay) }
+                self.homeTabOverlay = overlay
+                self.homeTabController = controller
+                self.homeTabModel = model
+                if Bundle.main.bundleIdentifier == "com.abai.photo.quality" {
+                    DispatchQueue.main.async { [weak overlay, weak controller] in
+                        guard let overlay, let view = controller?.view, view.window != nil,
+                              overlay.bounds.width > 0, view.bounds.height > 0 else { return }
+                        let proof: [String: Any] = ["implementation": "swiftui-clear-track-and-lens", "tabs": specs.map { $0.id },
+                            "width": view.bounds.width, "height": view.bounds.height, "at": Date().timeIntervalSince1970,
+                            "heldMaterial": "native-clear-prismatic-rim",
+                            "thermalState": ProcessInfo.processInfo.thermalState.rawValue,
+                            "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled]
+                        if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+                           let data = try? JSONSerialization.data(withJSONObject: proof) {
+                            try? data.write(to: dir.appendingPathComponent("abai-home-dock-check.json"), options: .atomic)
+                        }
+                    }
+                }
+            }
+            self.homeTabOverlay?.isUserInteractionEnabled = interactive
+            self.homeTabOverlay?.accessibilityElementsHidden = !interactive
+            call.resolve(["shown": true])
+        }
+    }
+
+    @objc func hideHomeTabs(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let controller = self.homeTabController, !self.homeTabExiting else { call.resolve(); return }
+            self.homeTabEpoch += 1
+            let epoch = self.homeTabEpoch
+            self.homeTabExiting = true
+            self.homeTabOverlay?.isUserInteractionEnabled = false
+            let removeIfStillHidden: () -> Void = { [weak self, weak controller] in
+                guard let self, let controller, self.homeTabEpoch == epoch,
+                      self.homeTabController === controller else { return }
+                controller.willMove(toParent: nil)
+                controller.view.removeFromSuperview()
+                controller.removeFromParent()
+                self.homeTabOverlay?.removeFromSuperview()
+                self.homeTabController = nil
+                self.homeTabOverlay = nil
+                self.homeTabModel = nil
+                self.homeTabExiting = false
+            }
+            if UIAccessibility.isReduceMotionEnabled {
+                removeIfStillHidden()
+            } else {
+                guard let overlay = self.homeTabOverlay else { removeIfStillHidden(); call.resolve(); return }
+                let opacity = overlay.layer.presentation()?.opacity ?? Float(overlay.alpha)
+                let dy = overlay.layer.presentation()?.transform.m42 ?? overlay.transform.ty
+                overlay.layer.removeAnimation(forKey: self.dockEntranceAnimationKey)
+                UIView.performWithoutAnimation {
+                    overlay.alpha = CGFloat(opacity)
+                    overlay.transform = CGAffineTransform(translationX: 0, y: dy)
+                }
+                UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+                    overlay.alpha = 0
+                    overlay.transform = CGAffineTransform(translationX: 0, y: 9)
+                } completion: { _ in removeIfStillHidden() }
+            }
+            call.resolve()
+        }
+    }
 
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true, "liquid": ABAIGlass.isLiquid]) }
 
@@ -202,21 +1270,32 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let group = call.getString("group") ?? "default"
         let items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }
         let animate = call.getBool("animate") ?? true
+        let clip = call.getObject("clip")
+        let enter = call.getObject("enter")
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有畫面"); return }
             let old = self.groups[group]
             let box = ABAIPassthroughView(frame: web.frame)
             box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            if let clip,group.hasPrefix("crosspage-page-chrome-v4") {
+                box.setViewportClip(Self.crosspageClipRect(clip))
+                box.minimumHitSize = 44
+            }
             parent.insertSubview(box, aboveSubview: web)
             var map: [String: UIButton] = [:]
             for item in items {
                 let v = (item["kind"] as? String) == "tile" ? self.makeTile(item, group: group, into: &map) : self.makeItem(item, group: group, into: &map)
+                v.isHidden = (item["hidden"] as? Bool) ?? false
+                if group.hasPrefix("crosspage-page-chrome-v4") { Self.setPageControlShown(v, ((item["opacity"] as? NSNumber)?.doubleValue ?? 1) > 0.5, animated: false) }
                 box.addSubview(v)
             }
             self.groups[group] = box
             self.buttons[group] = map
             if let o = old { o.removeFromSuperview() }
-            if animate && old == nil {
+            if old == nil, let enter {
+                /* 只用位移進場：玻璃一旦半透明，系統會先畫成另一種材質，變回不透明那一刻就看得到「換材質」 */
+                Self.slide(box, enter, hiding: false)
+            } else if animate && old == nil {
                 box.alpha = 0
                 box.transform = CGAffineTransform(translationX: 0, y: 10)
                 UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
@@ -246,7 +1325,42 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     /// items 跟相機設定面板一樣（choice：分段按鈕，options 可帶 enabled:false）。事件 menu { id, value }、menuClosed。
     /// 面板開著時再呼叫一次＝收起來
     private var menuPanel: ABAISettingsPanel?
+    private var projectMenuToken: String?
+
+    private func presentProjectGlass(_ call: CAPPluginCall, items: [[String: Any]], anchor: CGRect, web: WKWebView, container: UIView) {
+        guard let token = call.getString("projectToken"), items.count == 2 else {
+            call.reject("Invalid project menu")
+            return
+        }
+        removeProjectPanel()
+        let p = ABAISettingsPanel(frame: web.convert(web.bounds, to: container), items: items, anchor: anchor, bounds: web.bounds, dark: true, width: 250, projectStyle: true)
+        p.onChange = { [weak self, weak p] id, value in
+            guard let self, self.menuPanel === p, self.projectMenuToken == token else { return }
+            self.notifyListeners("menu", data: ["id": id, "value": value, "projectToken": token])
+        }
+        p.onClose = { [weak self, weak p] in
+            guard let self, self.menuPanel === p, self.projectMenuToken == token else { return }
+            self.menuPanel = nil
+            self.projectMenuToken = nil
+            self.notifyListeners("menuClosed", data: ["projectToken": token])
+        }
+        container.addSubview(p)
+        menuPanel = p
+        projectMenuToken = token
+        p.present()
+        call.resolve(["opened": true])
+    }
+
+    private func removeProjectPanel() {
+        guard let panel = menuPanel, panel.projectStyle, let token = projectMenuToken else { return }
+        panel.removeFromSuperview()
+        menuPanel = nil
+        projectMenuToken = nil
+        notifyListeners("menuClosed", data: ["projectToken": token])
+    }
+
     @objc func menu(_ call: CAPPluginCall) {
+        let subtle = call.getBool("subtle") ?? false
         let items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }
         let o = call.getObject("anchor")
         let anchor = CGRect(x: (o?["x"] as? NSNumber)?.doubleValue ?? 0, y: (o?["y"] as? NSNumber)?.doubleValue ?? 0,
@@ -257,14 +1371,20 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                                                width: ($0["w"] as? NSNumber)?.doubleValue ?? 264, height: 1) }
         DispatchQueue.main.async {
             guard let web = self.bridge?.webView, let parent = web.superview else { call.reject("沒有畫面"); return }
+            if call.getBool("projectMenu") == true {
+                let root = self.bridge?.viewController?.viewIfLoaded ?? parent
+                self.presentProjectGlass(call, items: items, anchor: anchor, web: web, container: root)
+                return
+            }
+            let container = subtle ? (self.bridge?.viewController?.viewIfLoaded ?? parent) : parent
             if let open = self.menuPanel { open.dismiss(); call.resolve(["opened": false]); return }
-            let p = ABAISettingsPanel(frame: web.frame, items: items, anchor: anchor, bounds: web.bounds, dark: true, width: width, place: place)
+            let p = ABAISettingsPanel(frame: subtle ? web.convert(web.bounds, to: container) : web.frame, items: items, anchor: anchor, bounds: web.bounds, dark: true, width: width, place: place, subtle: subtle)
             p.onChange = { [weak self] id, value in self?.notifyListeners("menu", data: ["id": id, "value": value]) }
             p.onClose = { [weak self, weak p] in
                 if self?.menuPanel === p { self?.menuPanel = nil }
                 self?.notifyListeners("menuClosed", data: [:])
             }
-            parent.addSubview(p)
+            container.addSubview(p)
             self.menuPanel = p
             p.present()
             call.resolve(["opened": true])
@@ -297,6 +1417,195 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func closeDialog(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.dialogView?.dismiss(nil); self.dialogView = nil; call.resolve() }
     }
+    // Crosspage-only UIKit segmented controls. No child hosting controller,
+    // no changes to WKWebView opacity, parent background, or view hierarchy.
+    private var crosspagePanelToken: String?
+    private var crosspagePanelOverlay: ABAIPassthroughView?
+    private var crosspageSegments: [String: UISegmentedControl] = [:]
+    private var crosspageSegmentOptions: [String: [String]] = [:]
+    private var crosspageSegmentIDs: [String: [String]] = [:]
+    private var crosspageClose: UIButton?
+
+    private func clearCrosspagePanel(_ token: String? = nil) {
+        if let token, crosspagePanelToken != token { return }
+        crosspagePanelOverlay?.removeFromSuperview()
+        crosspagePanelOverlay=nil
+        crosspageSegments.removeAll()
+        crosspageSegmentOptions.removeAll()
+        crosspageSegmentIDs.removeAll()
+        crosspageClose=nil
+        crosspagePanelToken=nil
+    }
+
+    @objc func crosspagePanel(_ call: CAPPluginCall) {
+        guard let token=call.getString("token"),token.hasPrefix("crosspage-panel-v12-") else {
+            call.reject("Invalid crosspage segment group");return
+        }
+        let rows=(call.getArray("segments") ?? []).compactMap{$0 as? [String:Any]}
+        let interactive=call.getBool("interactive") ?? true
+        let motion=call.getObject("motion")
+        let closeBox=call.getObject("close").map(Self.crosspageClipRect)
+        DispatchQueue.main.async {
+            guard #available(iOS 26.0,*),let web=self.bridge?.webView,
+                  let hostView=self.bridge?.viewController?.viewIfLoaded,
+                  hostView === web || web.isDescendant(of:hostView) else {
+                call.resolve(["shown":false]);return
+            }
+            if rows.isEmpty && closeBox == nil {
+                self.clearCrosspagePanel(token)
+                call.resolve(["shown":true]); return
+            }
+            if self.crosspagePanelToken != token {
+                self.clearCrosspagePanel()
+                self.crosspagePanelToken=token
+                let overlay=ABAIPassthroughView(frame:web.convert(web.bounds,to:hostView))
+                overlay.backgroundColor = .clear
+                overlay.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+                // The root is often the WKWebView itself. Only plain UIViews
+                // go in this overlay, never a wrongly-parented controller view.
+                hostView.addSubview(overlay)
+                self.crosspagePanelOverlay=overlay
+            }
+            guard let overlay=self.crosspagePanelOverlay else{call.resolve(["shown":false]);return}
+            // Restrict the native overlay to the actual segments. A full-screen sibling
+            // can intercept indirect scroll input even when touch hit-testing passes through.
+            let segmentBounds=(rows.map(Self.crosspageClipRect)+(closeBox.map{[$0]} ?? [])).reduce(CGRect.null){$0.union($1)}
+            guard !segmentBounds.isNull,!segmentBounds.isEmpty else {
+                self.clearCrosspagePanel(token);call.resolve(["shown":false]);return
+            }
+            overlay.autoresizingMask=[]
+            let hostRect=web.convert(segmentBounds,to:hostView)
+            if overlay.frame != hostRect {UIView.performWithoutAnimation{overlay.frame=hostRect}}
+            overlay.isUserInteractionEnabled=interactive
+            let ids=Set(rows.compactMap{$0["id"] as? String})
+            for id in Array(self.crosspageSegments.keys) where !ids.contains(id) {
+                self.crosspageSegments.removeValue(forKey:id)?.removeFromSuperview()
+                self.crosspageSegmentOptions.removeValue(forKey:id)
+                self.crosspageSegmentIDs.removeValue(forKey:id)
+            }
+            for row in rows {
+                guard let id=row["id"] as? String,let options=row["options"] as? [[String:Any]],options.count>1 else{continue}
+                let labels=options.map{$0["label"] as? String ?? ""}
+                let keys=options.map{$0["id"] as? String ?? ""}
+                let index=keys.firstIndex(of:row["selected"] as? String ?? "") ?? 0
+                let segment:UISegmentedControl
+                if let existing=self.crosspageSegments[id],self.crosspageSegmentIDs[id]==keys {
+                    segment=existing
+                    if self.crosspageSegmentOptions[id] != labels {
+                        for (i,label) in labels.enumerated(){segment.setTitle(label,forSegmentAt:i)}
+                    }
+                }else{
+                    self.crosspageSegments[id]?.removeFromSuperview()
+                    segment=UISegmentedControl(items:labels)
+                    segment.overrideUserInterfaceStyle = .dark
+                    segment.apportionsSegmentWidthsByContent=false
+                    segment.accessibilityIdentifier="crosspage-native-"+id
+                    segment.addAction(UIAction{[weak self,weak segment] _ in
+                        guard let self,let segment,self.crosspagePanelToken==token,
+                              let ids=self.crosspageSegmentIDs[id],ids.indices.contains(segment.selectedSegmentIndex) else{return}
+                        self.notifyListeners("tap",data:["group":token,"id":ids[segment.selectedSegmentIndex]])
+                    },for:.valueChanged)
+                    overlay.addSubview(segment)
+                    self.crosspageSegments[id]=segment
+                }
+                self.crosspageSegmentOptions[id]=labels;self.crosspageSegmentIDs[id]=keys
+                // Do not write the DOM's previous selection back while UIKit
+                // is tracking a drag; the native thumb owns the interaction.
+                if !segment.isTracking && segment.selectedSegmentIndex != index { segment.selectedSegmentIndex=index }
+                let rect=Self.crosspageClipRect(row).offsetBy(dx:-segmentBounds.minX,dy:-segmentBounds.minY)
+                if segment.frame != rect {UIView.performWithoutAnimation{segment.frame=rect}}
+            }
+            #if compiler(>=6.2)
+            if let closeBox {
+                let button:UIButton
+                if let existing=self.crosspageClose { button=existing } else {
+                    button=UIButton(type:.system)
+                    var config=UIButton.Configuration.glass()
+                    config.cornerStyle = .capsule;config.contentInsets = .zero;config.baseForegroundColor = .white
+                    config.image=UIImage(systemName:"xmark",withConfiguration:UIImage.SymbolConfiguration(pointSize:15,weight:.semibold))
+                    button.overrideUserInterfaceStyle = .dark
+                    button.configuration=config
+                    button.accessibilityLabel="關閉面板"
+                    button.accessibilityIdentifier="crosspage-native-close"
+                    button.addAction(UIAction{[weak self] _ in
+                        guard let self,self.crosspagePanelToken==token else{return}
+                        self.notifyListeners("tap",data:["group":token,"id":"close"])
+                    },for:.touchUpInside)
+                    overlay.addSubview(button);self.crosspageClose=button
+                }
+                overlay.minimumHitSize=44
+                let rect=closeBox.offsetBy(dx:-segmentBounds.minX,dy:-segmentBounds.minY)
+                if button.frame != rect {UIView.performWithoutAnimation{button.frame=rect}}
+            } else { self.crosspageClose?.removeFromSuperview();self.crosspageClose=nil }
+            #endif
+            if let motion { Self.followSheet(overlay, motion) }
+            call.resolve(["shown":true])
+        }
+    }
+    /// 分段按鈕跟著網頁面板一起升降：同一條曲線、同樣長度，從網頁動畫已經走到的時間點接上。
+    /// 從第一格到最後一格都是同一個原生元件，不會中途換材質。
+    private static func followSheet(_ overlay: UIView, _ m: [String: Any]) {
+        func n(_ k: String) -> Double { (m[k] as? NSNumber)?.doubleValue ?? 0 }
+        let leaving = (m["dir"] as? String) == "out", duration = n("duration") / 1000, travel = n("travel")
+        let elapsed = max(0, Date().timeIntervalSince1970 - n("startedAt") / 1000)
+        overlay.layer.removeAnimation(forKey: "sheet")
+        guard duration > 0, travel > 0 else { return }
+        if !leaving && elapsed >= duration { return }
+        let c = (m["curve"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.floatValue }
+        let a = CABasicAnimation(keyPath: "transform.translation.y")
+        a.fromValue = leaving ? 0 : travel
+        a.toValue = leaving ? travel : 0
+        a.duration = duration
+        a.beginTime = overlay.layer.convertTime(CACurrentMediaTime(), from: nil) - elapsed
+        a.timingFunction = c.count == 4 ? CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3]) : CAMediaTimingFunction(name: .easeOut)
+        a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        a.fillMode = .both
+        a.isRemovedOnCompletion = !leaving     // 收下去後停在畫面外，等網頁把這層拿掉
+        overlay.layer.add(a, forKey: "sheet")
+    }
+
+    @objc func closeCrosspagePanel(_ call: CAPPluginCall) {
+        guard let token=call.getString("token"),token.hasPrefix("crosspage-panel-v12-") else{call.resolve();return}
+        DispatchQueue.main.async{self.clearCrosspagePanel(token);call.resolve()}
+    }
+
+    /// Move existing circle effect views; no rebuilding or material flash on canvas scrolling.
+    private static func crosspageClipRect(_ data: [String:Any]) -> CGRect {
+        func n(_ key:String)->CGFloat { CGFloat((data[key] as? NSNumber)?.doubleValue ?? 0) }
+        return CGRect(x:n("x"),y:n("y"),width:max(0,n("w")),height:max(0,n("h")))
+    }
+    @objc func reposition(_ call: CAPPluginCall) {
+        let group = call.getString("group") ?? ""
+        let frames = (call.getArray("frames") ?? []).compactMap { $0 as? [String: Any] }
+        let clip=call.getObject("clip")
+        DispatchQueue.main.async {
+            if let container = self.groups[group] {
+                let pageGroup=group.hasPrefix("crosspage-page-chrome-v4")
+                if pageGroup,let clip { container.setViewportClip(Self.crosspageClipRect(clip)) }
+                var shows: [(UIView,Bool)] = []
+                UIView.performWithoutAnimation {
+                    for frame in frames {
+                        guard let id = frame["id"] as? String, let button = self.buttons[group]?[id] else { continue }
+                        var view: UIView = button
+                        while let parent = view.superview, parent !== container { view = parent }
+                        guard view.superview === container else { continue }
+                        func n(_ key: String) -> CGFloat { CGFloat((frame[key] as? NSNumber)?.doubleValue ?? 0) }
+                        // 縮小藏起來時 transform 不是原樣，不能寫 frame；用 bounds＋center 永遠是對的
+                        view.bounds = CGRect(x: 0, y: 0, width: max(1, n("w")), height: max(1, n("h")))
+                        view.center = CGPoint(x: n("x") + max(1, n("w")) / 2, y: n("y") + max(1, n("h")) / 2)
+                        if button !== view { button.frame = view.bounds }
+                        view.isHidden = (frame["hidden"] as? Bool) ?? false
+                        if pageGroup, let alpha=frame["opacity"] as? NSNumber {
+                            shows.append((view,alpha.doubleValue>0.5))
+                        }
+                    }
+                }
+                for (view,shown) in shows { Self.setPageControlShown(view, shown, animated: true) }
+            }
+            call.resolve()
+        }
+    }
+
     /// offset({ group, x, y })：整組按鈕跟著網頁捲動位移（不重建按鈕）
     @objc func offset(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? "default"
@@ -330,21 +1639,56 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func closeMenu(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { self.menuPanel?.dismiss(); call.resolve() }
+        let projectOnly = call.getBool("projectOnly") == true
+        DispatchQueue.main.async {
+            self.removeProjectPanel()
+            if !projectOnly { self.menuPanel?.dismiss() }
+            call.resolve()
+        }
     }
 
     @objc func hide(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? "default"
         let animate = call.getBool("animate") ?? true
+        let exit = call.getObject("exit")
         DispatchQueue.main.async {
+            if self.crosspageMenuView?.groupID == group { self.crosspageMenuView?.removeFromSuperview(); self.crosspageMenuView = nil }
+
             if let box = self.groups.removeValue(forKey: group) {
                 self.buttons.removeValue(forKey: group)
-                if animate {
+                if let exit {
+                    box.isUserInteractionEnabled = false
+                    Self.slide(box, exit, hiding: true) { box.removeFromSuperview() }
+                } else if animate {
                     UIView.animate(withDuration: 0.18, animations: { box.alpha = 0 }, completion: { _ in box.removeFromSuperview() })
                 } else { box.removeFromSuperview() }
             }
             call.resolve()
         }
+    }
+
+    /// 整組原生玻璃滑進／滑出（dy＝往下多少點、delay／duration＝毫秒）。全程不透明，材質不會變；打斷時從目前位置接著走
+    private static func slide(_ box: UIView, _ spec: [String: Any], hiding: Bool, done: (() -> Void)? = nil) {
+        func n(_ k: String) -> Double { (spec[k] as? NSNumber)?.doubleValue ?? 0 }
+        if UIAccessibility.isReduceMotionEnabled { done?(); return }
+        let away = CGAffineTransform(translationX: 0, y: CGFloat(n("dy")))
+        if !hiding { UIView.performWithoutAnimation { box.transform = away } }
+        let timing = hiding ? UICubicTimingParameters(controlPoint1: CGPoint(x: 0.4, y: 0), controlPoint2: CGPoint(x: 1, y: 1))
+            : UICubicTimingParameters(controlPoint1: CGPoint(x: 0.2, y: 0.9), controlPoint2: CGPoint(x: 0.4, y: 1))
+        let run = UIViewPropertyAnimator(duration: max(0.01, n("duration") / 1000), timingParameters: timing)
+        run.addAnimations { box.transform = hiding ? away : .identity }
+        run.addCompletion { _ in done?() }
+        run.startAnimation(afterDelay: max(0, n("delay") / 1000))
+    }
+
+    /// 頁面下方的按鈕出現／消失：用大小，不用透明度（玻璃半透明會換材質）。視圖一直留著，正在拖的手勢不會斷
+    private static func setPageControlShown(_ view: UIView, _ shown: Bool, animated: Bool) {
+        let key = "abaiShown"
+        if let now = view.layer.value(forKey: key) as? Bool, now == shown { return }
+        view.layer.setValue(shown, forKey: key)
+        let goal: CGAffineTransform = shown ? .identity : CGAffineTransform(scaleX: 0.01, y: 0.01)
+        guard animated, !UIAccessibility.isReduceMotionEnabled else { view.transform = goal; return }
+        UIView.animate(withDuration: shown ? 0.22 : 0.14, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) { view.transform = goal }
     }
 
     private static func color(_ name: String) -> UIColor {
@@ -366,6 +1710,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             b.setImage(ps != nil ? ABAIGlass.opticallyCentered(img) : img, for: .normal)
         }
         b.imageView?.contentMode = .center
+        if let label = spec["accessibilityLabel"] as? String { b.accessibilityLabel = label }
         if let t = spec["title"] as? String {
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -373,11 +1718,67 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             b.setTitleColor((spec["titleColor"] as? String) == "black" ? .black : .white, for: .normal)
             if (spec["titleColor"] as? String) == "black" { b.tintColor = .black; b.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold) }
         }
+        if spec["stacked"] as? Bool == true {
+            // Explicit UIKit subviews: UIButton.Configuration scales attributed titles back
+            // to the system default on presentation/return, causing the observed size jump.
+            let icon = UIImageView(image: b.image(for: .normal))
+            icon.tintColor = .white; icon.contentMode = .scaleAspectFit
+            let label = UILabel()
+            label.text = spec["title"] as? String
+            label.font = .systemFont(ofSize: 10.5, weight: .medium)
+            label.textColor = .white; label.textAlignment = .center
+            label.adjustsFontForContentSizeCategory = false
+            b.setImage(nil, for: .normal); b.setTitle(nil, for: .normal)
+            let stack = UIStackView(arrangedSubviews: [icon,label])
+            stack.axis = .vertical; stack.alignment = .center; stack.spacing = 3
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.isUserInteractionEnabled = false
+            b.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.centerXAnchor.constraint(equalTo: b.centerXAnchor),
+                stack.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 22),
+                icon.heightAnchor.constraint(equalToConstant: 21),
+                label.heightAnchor.constraint(equalToConstant: 12)
+            ])
+            b.accessibilityLabel = label.text
+        }
         if let e = spec["enabled"] as? Bool, !e { b.isEnabled = false; b.alpha = 0.35 }
-        b.addAction(UIAction { [weak self] _ in
-            self?.tapFeedback.impactOccurred(intensity: 0.6)
-            self?.notifyListeners("tap", data: ["group": group, "id": id])
-        }, for: .touchUpInside)
+        if let menu = spec["menu"] as? [[String: Any]], !menu.isEmpty,
+           group.hasPrefix("crosspage-page-chrome-v4") || group == "crosspage-dock-v4" {
+            // On device the floating overlay's UIButton UIMenu did not present. The
+            // editor's context menu is instead an actual UIKit effect view & UIButtons.
+            b.addAction(UIAction { [weak self,weak b] _ in
+                guard let self,let b else { return }
+                self.showCrosspageMenu(anchor: b, group: group, items: menu)
+            }, for: .touchUpInside)
+        } else if let menu = spec["menu"] as? [[String: Any]], !menu.isEmpty {
+            func elements(_ rows: [[String: Any]]) -> [UIMenuElement] {
+                rows.compactMap { row in
+                    let title = row["title"] as? String ?? ""
+                    let image = (row["symbol"] as? String).flatMap { UIImage(systemName: $0) }
+                    if let children = row["children"] as? [[String: Any]] {
+                        let options: UIMenu.Options = row["inline"] as? Bool == true ? .displayInline : []
+                        return UIMenu(title: title, image: image, options: options, children: elements(children))
+                    }
+                    guard let actionID = row["id"] as? String else { return nil }
+                    var attributes: UIMenuElement.Attributes = []
+                    if row["enabled"] as? Bool == false { attributes.insert(.disabled) }
+                    if row["destructive"] as? Bool == true { attributes.insert(.destructive) }
+                    return UIAction(title: title, image: image, attributes: attributes, state: row["checked"] as? Bool == true ? .on : .off) { [weak self] _ in
+                        self?.tapFeedback.impactOccurred(intensity: 0.42)
+                        self?.notifyListeners("tap", data: ["group": group, "id": actionID])
+                    }
+                }
+            }
+            b.menu = UIMenu(children: elements(menu))
+            b.showsMenuAsPrimaryAction = true
+        } else if !(group.hasPrefix("crosspage-page-chrome-v4") && id.hasPrefix("drag:")) {
+            b.addAction(UIAction { [weak self] _ in
+                self?.tapFeedback.impactOccurred(intensity: 0.6)
+                self?.notifyListeners("tap", data: ["group": group, "id": id])
+            }, for: .touchUpInside)
+        }
         map[id] = b
         return b
     }
@@ -470,9 +1871,94 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         return glass
     }
 
+    private func showCrosspageMenu(anchor: UIButton, group: String, items: [[String: Any]]) {
+        guard let web = bridge?.webView, let parent = web.superview else { return }
+        crosspageMenuView?.removeFromSuperview()
+        let rect = anchor.convert(anchor.bounds, to: parent)
+        let menu = ABAICrosspageMenu(frame: parent.bounds, anchor: rect, groupID: group, items: items)
+        menu.onPick = { [weak self] id in
+            self?.tapFeedback.impactOccurred(intensity: 0.42)
+            self?.notifyListeners("tap", data: ["group": group, "id": id])
+        }
+        menu.onDismiss = { [weak self,weak menu] in
+            if self?.crosspageMenuView === menu { self?.crosspageMenuView = nil }
+        }
+        crosspageMenuView = menu
+        parent.addSubview(menu)
+        tapFeedback.impactOccurred(intensity: 0.42)
+        menu.present()
+    }
+
+    @objc private func crosspageGripHold(_ pan: ABAIPageGripHold) {
+        guard let web = bridge?.webView else { return }
+        let x = pan.location(in: web).x
+        let phase: String
+        switch pan.state {
+        case .began: phase = "begin"
+        case .changed: phase = "move"
+        case .ended: phase = "end"
+        case .cancelled, .failed: phase = "cancel"
+        default: return
+        }
+        notifyListeners("pageDrag", data: ["group": pan.groupID, "id": pan.pageControlID, "phase": phase, "x": Double(x)])
+    }
+
+    private func installCrosspageGrip(_ item: [String: Any], group: String, button: UIButton) {
+        guard group.hasPrefix("crosspage-page-chrome-v4"), let id = item["id"] as? String, id.hasPrefix("drag:") else { return }
+        let pan = ABAIPageGripHold(target: self, action: #selector(crosspageGripHold(_:)))
+        pan.pageControlID = id; pan.groupID = group
+        pan.minimumPressDuration = 0.18
+        pan.allowableMovement = 16
+        pan.numberOfTouchesRequired = 1
+        pan.cancelsTouchesInView = true
+        button.addGestureRecognizer(pan)
+        button.accessibilityLabel = "拖曳調整頁面順序"
+    }
+
     private func makeItem(_ item: [String: Any], group: String, into map: inout [String: UIButton]) -> UIView {
         func n(_ k: String) -> CGFloat { CGFloat((item[k] as? NSNumber)?.doubleValue ?? 0) }
         let frame = CGRect(x: n("x"), y: n("y"), width: max(1, n("w")), height: max(1, n("h")))
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *),
+           (group.hasPrefix("crosspage-page-chrome-v4") || group == "crosspage-dock-v4"),
+           (item["kind"] as? String) == "circle",
+           let rows = item["menu"] as? [[String: Any]], !rows.isEmpty,
+           let vc = bridge?.viewController {
+            let id = item["id"] as? String ?? ""
+            let symbol = item["symbol"] as? String ?? "ellipsis"
+            let icon = ABAIGlass.image(symbol, pointSize: CGFloat((item["pointSize"] as? NSNumber)?.doubleValue ?? 18)) ?? UIImage(systemName:"ellipsis")!
+            let model = rows.map { row in
+                ABAICrosspageSystemMenu.Row(id:row["id"] as? String ?? "", title:row["title"] as? String ?? "", symbol:row["symbol"] as? String ?? "", enabled:row["enabled"] as? Bool != false, destructive:row["destructive"] as? Bool == true)
+            }
+            let root = ABAICrosspageSystemMenu(rows:model, icon:icon, diameter:frame.height) { [weak self] choice in
+                self?.notifyListeners("tap", data:["group":group,"id":choice])
+            }
+            let holder = ABAICrosspageMenuHolder(frame:frame, parent:vc, root:root)
+            holder.accessibilityIdentifier = "crosspage-system-menu-" + id
+            // Hidden geometry proxy for the existing native-control reposition API.
+            let proxy = UIButton(frame:holder.bounds)
+            proxy.isUserInteractionEnabled=false;proxy.isHidden=true;holder.addSubview(proxy);map[id]=proxy
+            return holder
+        }
+        #endif
+        if group.hasPrefix("crosspage-page-chrome-v4") && (item["kind"] as? String) == "circle" {
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                let button = makeButton(item, group: group, into: &map)
+                var config = UIButton.Configuration.glass()
+                config.cornerStyle = .capsule
+                config.baseForegroundColor = .white
+                config.contentInsets = .zero
+                config.image = button.image(for: .normal)
+                button.overrideUserInterfaceStyle = .dark
+                button.configuration = config
+                button.frame = frame
+                button.accessibilityIdentifier = "crosspage-native-" + (item["id"] as? String ?? "")
+                installCrosspageGrip(item, group: group, button: button)
+                return button
+            }
+            #endif
+        }
         /* dark：深色玻璃（跟 ⋯ 選單同一種）；fill "white"：白底（成品頁的主要按鈕，例如「儲存圖片」） */
         let glass = ABAIGlass.view(radius: (item["shape"] as? String) == "roundedSquare" ? 11 : frame.height / 2,
                                    interactive: group != "camera-viewer", dark: (item["dark"] as? Bool) ?? false,
@@ -493,11 +1979,164 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let w = (frame.width - pad * 2) / CGFloat(count)
         for (i, s) in specs.enumerated() {
             let b = makeButton(s, group: group, into: &map)
+            installCrosspageGrip(s, group: group, button: b)
             b.frame = CGRect(x: pad + CGFloat(i) * w, y: 0, width: w, height: frame.height)
             b.autoresizingMask = [.flexibleHeight]
             content.addSubview(b)
         }
         return glass
+    }
+}
+
+// MARK: - Native SwiftUI contextual menu hosted by UIKit.
+@available(iOS 26.0, *)
+private struct ABAICrosspageSystemMenu: View {
+    struct Row: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let enabled: Bool
+        let destructive: Bool
+    }
+    let rows: [Row]
+    let icon: UIImage
+    let diameter: CGFloat
+    let pick: (String) -> Void
+    var body: some View {
+        Menu {
+            ForEach(rows) { row in
+                Button(role:row.destructive ? .destructive : nil) {
+                    pick(row.id)
+                } label: {
+                    Label(row.title, systemImage:row.symbol)
+                }
+                .disabled(!row.enabled)
+            }
+        } label: {
+            Image(uiImage:icon).renderingMode(.template)
+                .foregroundStyle(.white)
+                .frame(width:max(12,diameter-14),height:max(12,diameter-14))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .frame(width:diameter,height:diameter)
+        .preferredColorScheme(.dark)
+        .environment(\.colorScheme,.dark)
+        .accessibilityLabel("更多")
+    }
+}
+@available(iOS 26.0, *)
+private final class ABAICrosspageMenuHolder: UIView {
+    private weak var parentController: UIViewController?
+    private let host: UIHostingController<ABAICrosspageSystemMenu>
+    init(frame:CGRect,parent:UIViewController,root:ABAICrosspageSystemMenu) {
+        parentController=parent;host=UIHostingController(rootView:root)
+        super.init(frame:frame)
+        /* 這顆只有 28 點、跟著頁面到處移動：不關掉的話，系統會替它避開瀏海、底部橫條和鍵盤，
+           圖示就自己往旁邊推，跟左邊那顆握把錯開（12/28 使用者截圖：低了約 33 點） */
+        host.safeAreaRegions = []
+        backgroundColor = .clear
+        host.view.backgroundColor = .clear
+        host.view.frame=bounds
+        host.view.autoresizingMask=[.flexibleWidth,.flexibleHeight]
+        addSubview(host.view)
+    }
+    required init?(coder:NSCoder){fatalError()}
+    override func didMoveToWindow(){
+        super.didMoveToWindow()
+        if window != nil,host.parent == nil,let parent=parentController {
+            parent.addChild(host);host.didMove(toParent:parent)
+        } else if window == nil,host.parent != nil {
+            host.willMove(toParent:nil);host.removeFromParent()
+        }
+    }
+}
+// MARK: - Older iOS contextual menu fallback (UIKit).
+private final class ABAICrosspageMenu: UIView {
+    let groupID: String
+    private let glass: UIVisualEffectView
+    private let stack = UIStackView()
+    private let source: CGRect
+    private var dismissing = false
+    var onPick: ((String) -> Void)?
+    var onDismiss: (() -> Void)?
+
+    init(frame: CGRect, anchor: CGRect, groupID: String, items: [[String: Any]]) {
+        self.groupID = groupID
+        source = anchor
+        glass = ABAIGlass.view(radius: 28, interactive: false, dark: true, darkAlpha: 0.20)
+        super.init(frame: frame)
+        overrideUserInterfaceStyle = .dark
+        backgroundColor = .clear
+        autoresizingMask = [.flexibleWidth,.flexibleHeight]
+
+        let width = min(250,frame.width - 24)
+        let rowH: CGFloat = 42
+        let height = CGFloat(items.count) * rowH + 24 + CGFloat(max(0,items.count-1))*0.5
+        let x = min(max(12,source.midX-24),frame.width-width-12)
+        let above = source.midY-height+12
+        let y = above>safeAreaInsets.top+12 ? above : min(frame.height-height-16,source.maxY+4)
+        glass.frame = CGRect(x:x,y:max(12,y),width:width,height:height)
+        addSubview(glass)
+        stack.axis = .vertical; stack.spacing = 0
+        stack.frame = glass.bounds.insetBy(dx:16,dy:12)
+        stack.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        glass.contentView.addSubview(stack)
+        for (idx,item) in items.enumerated() {
+            let row = UIButton(type:.system)
+            let name = item["title"] as? String ?? ""
+            let id = item["id"] as? String ?? ""
+            let destructive = item["destructive"] as? Bool == true
+            let enabled = item["enabled"] as? Bool != false
+            let tint: UIColor = destructive ? .systemRed : .white
+            let icon = UIImageView(image: (item["symbol"] as? String).flatMap{UIImage(systemName:$0,withConfiguration:UIImage.SymbolConfiguration(pointSize:19,weight:.regular))})
+            icon.tintColor=tint;icon.contentMode = .center;icon.isUserInteractionEnabled=false
+            icon.translatesAutoresizingMaskIntoConstraints=false
+            let title=UILabel();title.text=name;title.font = .systemFont(ofSize:16,weight:.regular);title.textColor=tint;title.translatesAutoresizingMaskIntoConstraints=false
+            title.isUserInteractionEnabled=false
+            row.addSubview(icon);row.addSubview(title)
+            NSLayoutConstraint.activate([row.heightAnchor.constraint(equalToConstant:rowH),icon.leadingAnchor.constraint(equalTo:row.leadingAnchor,constant:3),icon.centerYAnchor.constraint(equalTo:row.centerYAnchor),icon.widthAnchor.constraint(equalToConstant:25),icon.heightAnchor.constraint(equalToConstant:25),title.leadingAnchor.constraint(equalTo:icon.trailingAnchor,constant:11),title.centerYAnchor.constraint(equalTo:row.centerYAnchor),title.trailingAnchor.constraint(lessThanOrEqualTo:row.trailingAnchor,constant:-3)])
+            row.accessibilityLabel=name;row.isEnabled=enabled;row.alpha=enabled ? 1 : 0.34
+            row.addAction(UIAction { [weak self] _ in self?.dismiss(picked:id) },for:.touchUpInside)
+            stack.addArrangedSubview(row)
+            if idx<items.count-1 {
+                let line=UIView();line.backgroundColor=UIColor.white.withAlphaComponent(0.10)
+                line.heightAnchor.constraint(equalToConstant:0.5).isActive=true
+                stack.addArrangedSubview(line)
+            }
+        }
+        let outside=UITapGestureRecognizer(target:self,action:#selector(outsideTapped(_:)))
+        outside.cancelsTouchesInView=false
+        addGestureRecognizer(outside)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func outsideTapped(_ gesture: UITapGestureRecognizer) {
+        if !glass.frame.contains(gesture.location(in:self)) { dismiss() }
+    }
+    func present() {
+        let frame = glass.frame
+        glass.layer.anchorPoint=CGPoint(x:max(0,min(1,(source.midX-frame.minX)/frame.width)),y:max(0,min(1,(source.midY-frame.minY)/frame.height)))
+        glass.frame=frame
+        guard !UIAccessibility.isReduceMotionEnabled else{return}
+        glass.alpha=0.70
+        glass.transform=CGAffineTransform(scaleX:0.18,y:0.10)
+        glass.layer.cornerRadius=frame.height*0.42
+        stack.alpha=0
+        UIView.animate(withDuration:0.44,delay:0,usingSpringWithDamping:0.78,initialSpringVelocity:0,options:[.beginFromCurrentState,.allowUserInteraction]) {
+            self.glass.transform = .identity; self.glass.alpha=1;self.glass.layer.cornerRadius=28
+        }
+        UIView.animate(withDuration:0.22,delay:0.08,options:[.curveEaseOut,.beginFromCurrentState]) {self.stack.alpha=1}
+    }
+    func dismiss(picked:String?=nil) {
+        guard !dismissing else{return};dismissing=true;isUserInteractionEnabled=false
+        let finish = { self.removeFromSuperview(); self.onDismiss?(); if let picked { self.onPick?(picked) } }
+        if UIAccessibility.isReduceMotionEnabled{finish();return}
+        UIView.animate(withDuration:0.22,delay:0,options:[.curveEaseInOut,.beginFromCurrentState],animations:{
+            self.stack.alpha=0;self.glass.alpha=0
+            self.glass.transform=CGAffineTransform(scaleX:0.22,y:0.12)
+            self.glass.layer.cornerRadius=self.glass.bounds.height*0.35
+        },completion:{_ in finish()})
     }
 }
 
@@ -509,18 +2148,23 @@ final class ABAISettingsPanel: UIView {
     var onChange: ((String, Any) -> Void)?
     var onClose: (() -> Void)?
     private let panel: UIVisualEffectView
+    private let subtle: Bool
+    fileprivate let projectStyle: Bool
+    private var dismissing = false
     private let menuAnchorPoint: CGPoint
 
     /// items 跟 NativeCameraPlugin.showMenu 一樣；anchor＝那顆按鈕、bounds＝觀景窗（面板不會超出它）
     /// place：給了就照它擺（x、y、寬，CSS px）—— 儲存旁的選單照原本網頁選單的位置與寬度
-    init(frame: CGRect, items: [[String: Any]], anchor: CGRect, bounds: CGRect, dark: Bool = false, width: CGFloat = 248, place: CGRect? = nil) {
-        let width: CGFloat = place?.width ?? width
+    init(frame: CGRect, items: [[String: Any]], anchor: CGRect, bounds: CGRect, dark: Bool = false, width: CGFloat = 248, place: CGRect? = nil, subtle: Bool = false, projectStyle: Bool = false) {
+        self.subtle = subtle
+        self.projectStyle = projectStyle
+        let width: CGFloat = projectStyle ? min(width, bounds.width - 16) : place?.width ?? width
         let rowsH = items.reduce(CGFloat(0)) { $0 + (($1["type"] as? String) == "choice" ? 76 : 46) }
-        let height = rowsH + 16
+        let height = projectStyle ? CGFloat(items.count) * 42 + 18 : rowsH + 16
         let right = min(bounds.maxX, frame.width) - 8
-        let x = place?.minX ?? max(bounds.minX + 8, right - width)
-        let y = place.map { min($0.minY, frame.height - height - 8) } ?? min(anchor.maxY + 6, max(bounds.minY + 8, frame.height - height - 8))
-        panel = ABAIGlass.view(radius: 24, interactive: false, dark: dark)
+        let x = projectStyle ? max(8, min(right-width, anchor.minX-2)) : place?.minX ?? max(bounds.minX + 8, right - width)
+        let y = projectStyle ? (anchor.minY + height < bounds.maxY - 79 ? anchor.minY : max(bounds.minY + 8, anchor.maxY - height)) : place.map { min($0.minY, frame.height - height - 8) } ?? min(anchor.maxY + 6, max(bounds.minY + 8, frame.height - height - 8))
+        panel = ABAIGlass.view(radius: projectStyle ? 30 : (subtle ? 20 : 24), interactive: false, dark: dark, darkAlpha: projectStyle ? 0.16 : (subtle ? 0.45 : 0.3))
         panel.frame = CGRect(x: x, y: y, width: width, height: height)
         menuAnchorPoint = CGPoint(x: anchor.midX, y: anchor.midY)
         super.init(frame: frame)
@@ -529,7 +2173,7 @@ final class ABAISettingsPanel: UIView {
 
         let stack = UIStackView()
         stack.axis = .vertical
-        stack.frame = panel.bounds.insetBy(dx: 16, dy: 8)
+        stack.frame = panel.bounds.insetBy(dx: projectStyle ? 29 : 16, dy: projectStyle ? 9 : 8)
         stack.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         panel.contentView.addSubview(stack)
         for item in items { stack.addArrangedSubview(row(item)) }
@@ -543,6 +2187,17 @@ final class ABAISettingsPanel: UIView {
     }
 
     func present() {
+        if projectStyle && UIAccessibility.isReduceMotionEnabled { return }
+        if subtle {
+            guard !UIAccessibility.isReduceMotionEnabled else { return }
+            panel.alpha = 0
+            panel.transform = CGAffineTransform(translationX: 0, y: -3)
+            UIView.animate(withDuration: 0.17, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+                self.panel.alpha = 1
+                self.panel.transform = .identity
+            }
+            return
+        }
         /* 從那顆按鈕的位置長出來 */
         let p = panel.frame
         panel.layer.anchorPoint = CGPoint(x: min(1, max(0, (menuAnchorPoint.x - p.minX) / p.width)), y: min(1, max(0, (menuAnchorPoint.y - p.minY) / p.height)))
@@ -555,14 +2210,20 @@ final class ABAISettingsPanel: UIView {
         }
     }
 
-    func dismiss() {
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn], animations: {
-            self.panel.alpha = 0
-            self.panel.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
-        }, completion: { _ in
+    func dismiss(after: (() -> Void)? = nil) {
+        guard !dismissing else { return }
+        dismissing = true
+        if projectStyle { isUserInteractionEnabled = false }
+        let finish = {
             self.removeFromSuperview()
             self.onClose?()
-        })
+            after?()
+        }
+        if subtle && UIAccessibility.isReduceMotionEnabled { finish(); return }
+        UIView.animate(withDuration: subtle ? 0.13 : 0.2, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: {
+            self.panel.alpha = 0
+            self.panel.transform = self.subtle ? CGAffineTransform(translationX: 0, y: -2) : CGAffineTransform(scaleX: 0.7, y: 0.7)
+        }, completion: { _ in finish() })
     }
 
     private func row(_ item: [String: Any]) -> UIView {
@@ -571,35 +2232,53 @@ final class ABAISettingsPanel: UIView {
            細長的定位箭頭看起來小、方方的格線看起來大），視覺上每一顆一樣大 */
         let sym = item["symbol"] as? String
         let icon = UIImageView(image: sym.flatMap { ABAIGlass.uniform(ABAIGlass.image($0, pointSize: 17, weight: .medium), box: 18) })
-        icon.tintColor = .white
+        let tone: UIColor = item["destructive"] as? Bool == true ? .systemRed : .white
+        icon.tintColor = tone
         icon.contentMode = .center
         icon.widthAnchor.constraint(equalToConstant: sym == nil ? 0 : 22).isActive = true
         icon.isHidden = sym == nil
         let label = UILabel()
         label.text = item["title"] as? String
-        label.font = .systemFont(ofSize: 15, weight: .regular)
-        label.textColor = .white
+        label.font = .systemFont(ofSize: projectStyle ? 17 : 15, weight: .regular)
+        label.textColor = tone
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         /* action：點一下就做事、面板收起來（例如拼圖 ⋯ 裡的「預覽」） */
         if (item["type"] as? String) == "action" {
             let b = UIButton(type: .system)
             b.contentHorizontalAlignment = .leading
+            b.accessibilityLabel = label.text
             b.addAction(UIAction { [weak self] _ in
                 UISelectionFeedbackGenerator().selectionChanged()
-                self?.onChange?(id, "tap")
-                self?.dismiss()
+                guard let self, !self.dismissing else { return }
+                if self.projectStyle {
+                    // Stop intercepting taps before JavaScript updates the card grid.
+                    self.isUserInteractionEnabled = false
+                }
+                self.onChange?(id, "tap")
+                self.dismiss()
             }, for: .touchUpInside)
             let r = UIStackView(arrangedSubviews: [icon, label])
-            r.spacing = 10
+            r.spacing = projectStyle ? 12 : 10
             r.alignment = .center
             r.isUserInteractionEnabled = false
             let wrap = UIView()
-            wrap.heightAnchor.constraint(equalToConstant: 46).isActive = true
+            wrap.heightAnchor.constraint(equalToConstant: projectStyle ? 42 : 46).isActive = true
             r.translatesAutoresizingMaskIntoConstraints = false
             b.translatesAutoresizingMaskIntoConstraints = false
             wrap.addSubview(r); wrap.addSubview(b)
+            if item["centered"] as? Bool == true {
+                NSLayoutConstraint.activate([
+                    r.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+                    r.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor),
+                    r.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor),
+                ])
+            } else {
+                NSLayoutConstraint.activate([
+                    r.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                    r.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                ])
+            }
             NSLayoutConstraint.activate([
-                r.leadingAnchor.constraint(equalTo: wrap.leadingAnchor), r.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
                 r.topAnchor.constraint(equalTo: wrap.topAnchor), r.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
                 b.leadingAnchor.constraint(equalTo: wrap.leadingAnchor), b.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
                 b.topAnchor.constraint(equalTo: wrap.topAnchor), b.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
@@ -962,5 +2641,67 @@ final class ABAISheet: UIView {
             self.alpha = 0
             self.panel.transform = CGAffineTransform(scaleX: 0.7, y: 0.7)
         }, completion: { _ in self.removeFromSuperview(); self.onGone?() })
+    }
+}
+
+// Same 650ms travel and continuous envelope as FrameEcho cleanup success.
+private struct ABAIPlanImpact {
+    let engine: CHHapticEngine
+    let player: any CHHapticPatternPlayer
+    init?() {
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return nil }
+        do {
+            let engine = try CHHapticEngine()
+            engine.playsHapticsOnly = true
+            engine.isAutoShutdownEnabled = true
+            let event = CHHapticEvent(eventType: .hapticContinuous, parameters: [
+                .init(parameterID: .hapticIntensity, value: 0.67),
+                .init(parameterID: .hapticSharpness, value: 0.18)
+            ], relativeTime: 0, duration: 0.65)
+            let points = (0...32).map { step in
+                let t = Double(step) / 32
+                let edge = min(1, min(t, 1 - t) / 0.26)
+                return CHHapticParameterCurve.ControlPoint(relativeTime: t * 0.65,
+                    value: Float(0.82 * (0.5 - 0.5 * cos(.pi * edge))))
+            }
+            let gain = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: points, relativeTime: 0)
+            let pattern = try CHHapticPattern(events: [event], parameterCurves: [gain])
+            try engine.start()
+            self.engine = engine
+            player = try engine.makePlayer(with: pattern)
+        } catch { return nil }
+    }
+    func start() -> Bool {
+        do { try player.start(atTime: CHHapticTimeImmediate); return true }
+        catch { return false }
+    }
+    func stop() {
+        try? player.stop(atTime: CHHapticTimeImmediate)
+        engine.stop(completionHandler: nil)
+    }
+}
+
+@available(iOS 17.0, *)
+private struct ABAIPlanOriginalRefraction: View {
+    let snapshot: UIImage
+    let started: ContinuousClock.Instant
+
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation) { _ in
+                let elapsed = started.duration(to: .now).components
+                let age = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+                let phase = min(1, max(0, age / 0.65))
+                Image(uiImage: snapshot)
+                    .resizable()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .layerEffect(ShaderLibrary.cleanupRipple(.boundingRect,
+                        .float2(Float(geo.size.width * 0.5), Float(geo.size.height * 0.5)),
+                        .float(Float(age)), .float(Float(1 - pow(1 - phase, 1.31)))),
+                        maxSampleOffset: CGSize(width: 60, height: 60))
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }

@@ -62,7 +62,7 @@ enum ABAIFxShaders {
           passes: [.init(kernel: "k_fxMosaic_0", dir: nil, fromSource: false, preserveOutput: false)]),
     .init(id: "fxGlass", handlesAmount: false, params: [.init(id: "fxGlassBlocks", def: 22, scale: 1), .init(id: "fxGlassRefract", def: 100, scale: 0.01), .init(id: "fxGlassBevel", def: 0, scale: 0.01), .init(id: "fxGlassRound", def: 0, scale: 0.01)],
           passes: [.init(kernel: "k_fxGlass_0", dir: nil, fromSource: false, preserveOutput: false)]),
-    .init(id: "fxSharpen", handlesAmount: false, params: [.init(id: "fxSharpenSpread", def: 1, scale: 1)],
+    .init(id: "fxSharpen", handlesAmount: false, params: [.init(id: "fxSharpenSpread", def: 0, scale: 1)],
           passes: [.init(kernel: "k_fxSharpen_0", dir: nil, fromSource: false, preserveOutput: false)])
     ]
     static let notPorted: [String] = []
@@ -649,6 +649,20 @@ KERNEL(k_fxGlass_0, fx_fxGlass_0)
 
 static float4 fx_fxSharpen_0(float2 uv, float2 pixel, constant FxU& U, TEXARGS) {
 
+  if (fxSharpenSpread <= 0.0) {
+    vec3 s = WINDOW_SAMPLE(uTex, uv).rgb;
+    float l = luma(s), sum = 0.0, all = 0.0, lo = l, hi = l;
+    vec2 d = vec2(1.0, 0.0);
+    for (int i = 0; i < 24; i++) {
+      d = vec2(-0.73736888 * d.x - 0.67549029 * d.y, 0.67549029 * d.x - 0.73736888 * d.y);
+      float r = 1.6 * sqrt((float(i) + 0.5) / 24.0);
+      float v = luma(WINDOW_SAMPLE(uTex, uv + d * r * uTexel).rgb), w = exp(-r * r / 1.125);
+      sum += v * w; all += w; lo = min(lo, v); hi = max(hi, v);
+    }
+    float k = l - sum / all, q = k * k, room = (hi - lo) * 0.6;
+    float y = clamp(l + 4.5 * k * q / (q + 0.000144), lo - room, hi + room);
+    return vec4(clamp(s + (y - l), 0.0, 1.0), 1.0);
+  }
   vec2 t = uTexel * fxSharpenSpread;
   vec3 c = WINDOW_SAMPLE(uTex, uv).rgb;
   vec3 n = WINDOW_SAMPLE(uTex, uv + vec2( t.x, 0.0)).rgb

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 const load = async f => {
-  const out = await build({ entryPoints: [new URL(f, import.meta.url).pathname], bundle: true, format: 'esm', write: false, platform: 'node', logLevel: 'silent',
+  const out = await build({ entryPoints: [new URL(f, import.meta.url).pathname], bundle: true, format: 'esm', write: false, platform: 'node', logLevel: 'silent', loader: { '.css': 'empty' },
     plugins: [{ name: 'stub', setup(b) {
       b.onResolve({ filter: /^@capacitor\/|\?url$/ }, a => ({ path: a.path, namespace: 'stub' }));
       b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const Capacitor={isNativePlatform:()=>false,getPlatform:()=>"web"};export const registerPlugin=()=>({});export default "";', loader: 'js' }));

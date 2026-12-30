@@ -26,4 +26,6 @@ const state: any = {
 };
 // ?float：加一張浮動照片（測選中照片時的 GPU 預熱不改畫面）
 if (new URLSearchParams(location.search).has('float')) state.floatingImages.push({ id: 'f1', src: cells[0].url, x: 60, y: 120, width: 180, height: 240, scale: 1, rotation: 0, opacity: 100 });
+// ?motion：文字、圖形、佈局都設定進場動畫（測進出動畫頁有沒有突然消失）
+if (new URLSearchParams(location.search).has('motion')) { const mo = { delay: 0, dur: 1, in: 'pop', idle: 'breathe', amp: 60, speed: 1 }; state.floatingImages.forEach((f: any) => { f.mo = { ...mo }; }); state.pages.forEach((p: any) => p.layouts.forEach((l: any) => { l.mo = { ...mo }; })); }
 createRoot(document.getElementById('root')!).render(<GridLayoutTool onHome={() => {}} initialState={state} />);

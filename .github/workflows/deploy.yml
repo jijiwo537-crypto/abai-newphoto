@@ -1,7 +1,6 @@
 name: Build and deploy to GitHub Pages
+# 12/26 使用者決定：ABAI 只做 iOS，推到 main 不再自動發布網站；真的要發布時到 GitHub 手動執行
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

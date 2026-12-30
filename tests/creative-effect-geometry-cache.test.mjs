@@ -20,7 +20,12 @@ test('preview uses resident photo textures without uploading the changing scene 
  assert.match(presenter,/main.dataset.creativePhotoComposition='live-layer'/);
  assert.doesNotMatch(single.replace(/main.dataset.creativePhotoComposition='live-layer';[\s\S]*?return true;\n    \}/,''),/prepend\(surface\)|clearRect\(clearLeft/);
  assert.doesNotMatch(single,/getBoundingClientRect/);
- assert.doesNotMatch(shader,/sceneOverlay|overlayTexture|texSubImage2D/);
+ assert.doesNotMatch(shader,/sceneOverlay|overlayTexture/);
+ // 允許上傳來源照片的像素條帶，但不能每一格重新上傳主畫布。
+ assert.match(shader,/if\(!tex\|\|this.revisions.get\(image\)!==revision\)/);
+ const uploads=shader.match(/gl\.texSubImage2D\([^;]+/g);
+ assert.ok(uploads?.length);
+ for(const upload of uploads)assert.match(upload,/gl\.UNSIGNED_BYTE,(?:d\.data|full\.subarray\(y\*uploadW\*4,\(y\+h\)\*uploadW\*4\))\)$/);   // 只准傳照片自己的像素（一條一條）
  assert.doesNotMatch(presenter,/this.main.style.opacity='0'/);
  assert.match(collage,/Math.ceil\(maskW\)/);
  assert.match(collage,/maskGuard-maskX, maskGuard-maskY/);
@@ -66,7 +71,7 @@ test('all live base editing avoids synchronous snapshots and native idle bakes',
 });
 test('wheel zoom holds background photo work until the gesture commits',()=>{
  assert.match(collage,/wheelPhotoReleaseRef.current\?\?=holdPhotoInteraction\(\)/);
- assert.match(collage,/flushView\(true\);wheelPhotoReleaseRef.current\?\.\(\)/);
+ assert.match(collage,/flushView\(true\);flushCapGrow\(\);wheelPhotoReleaseRef.current\?\.\(\)/);
 });
 test('seam GPU capability and uniform queries are cached outside the hot path',()=>{
  const seam=readFileSync(new URL('../utils/seamlessPreview.ts',import.meta.url),'utf8');
@@ -124,7 +129,10 @@ test('every preview layer shares one exact integer-raster to continuous-scene ma
  assert.match(collage,/rasterX=isMain\?tW\/offs.cw:1/);
  assert.match(collage,/vp.x\/tW\*100/);
  assert.match(collage,/backingW\/tW\*100/);
- assert.equal((collage.match(/setTransform\(rasterX, 0, 0, rasterY, -vp.x, -vp.y\)/g)||[]).length,3);
+ // 主場景一處；遮罩上層的洞「沿用上次的」和「剛畫好的」都走同一支 paste（第十九輪合成一支）
+ assert.equal((collage.match(/setTransform\(rasterX, 0, 0, rasterY, -vp.x, -vp.y\)/g)||[]).length,2);
+ assert.match(collage,/hit\.key === sigTop\) \{ paste\(hit\.c, hit\.rx, hit\.ry, hit\.rw, hit\.rh\); return; \}/);
+ assert.match(collage,/paste\(topCv, rx0, ry0, rw0, rh0\);/);
  assert.match(collage,/selectedKey===null\|\|!objEditImage\)return/);
  for(const logical of [1000.001,1000.49,1000.99,1307.111,1703.73]){
   const raster=Math.floor(logical),css=358.7;

@@ -1,3 +1,7 @@
+import type { MultiPageTemplate } from '../utils/homeTemplates';
+import { pinchRotation, pinchScale } from '../utils/pinchTransform';
+import { collectRecording, videoReachesEnd, IncompleteVideoError } from '../utils/videoCompletion';
+import { createLayoutExportImages } from '../utils/layoutExportImages';
 import { shrinkSeamShared } from '../utils/seamlessPreview';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
@@ -13,7 +17,9 @@ import { PUZZLE_PIECES, isPuzzleKind, puzzlePathD, puzzleRatio, puzzleGlyph } fr
 import { selectedKinds, paintSelectedAnimation } from '../utils/selectedAnimations';
 import { BusyLayer } from './BusyLayer';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
-import { snapHaptic } from '../utils/haptics';
+import { snapHaptic, haptic } from '../utils/haptics';
+import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
+import { holdTimeout } from '../utils/holdTimer';
 import { hsvToHex, hexToHsv } from '../utils/hsv';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useSyncExternalStore, startTransition } from 'react';
 import { waveWarp } from '../utils/waveWarp';
@@ -24,7 +30,15 @@ import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { useKeyboardRecovery } from '../utils/useKeyboardRecovery';
 import { KeyboardSafeInput } from './KeyboardSafeInput';
 import {CollageExportOptions,openCollageExportMenu} from './CollageExportOptions';
-import { openGlassMenu } from '../utils/nativeGlass';
+import { openGlassMenu, useNativeGlass } from '../utils/nativeGlass';
+import { FileImage, Layers, X, Undo2, Redo2, MoreHorizontal, Share, ChevronDown, ArrowUp, ArrowDown, Lock, Sticker, Images, Minus, ImagePlus, Paintbrush, ArrowUpToLine, ArrowDownToLine } from 'lucide-react';
+import './CrosspageChrome.css';
+import { PAGE_MORPH_MS, captureLayoutGhosts, mountLayoutGhosts, clearPageMorph, layoutLook, morphPageSize, pageObjectScale, paintPageMorph, type PageMorph } from '../utils/crosspagePageMorph';
+import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
+import { useCrosspageNativeControls } from '../utils/crosspageNativeControls';
+import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
+import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
+import { isMediaPickerOpen, watchMediaPicker, beginMediaPicker, markSystemMediaPicker } from '../utils/pickerVisibility';
 import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor} from '../utils/collageVideoFormat';
 import {exportHeic} from '../utils/heicExport';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
@@ -84,8 +98,6 @@ function videoSeamStyle(image: any, moving: boolean, k = 1): { outer: React.CSSP
     })(),
   };
 }
-/** 影片要不要走「跟照片一樣」的擺法（真實大小、不用 transform 縮放）：沒旋轉、沒形狀／圓角／羽化／描邊、不透明 */
-const videoPlainSeam = (image: any, moving: boolean) => !!image.isVideo && !moving && isSeamRaster(image);
 /** 預覽用：每張照片哪幾邊被上面的照片蓋住（照片貼照片），由編輯器每次畫面更新時算好 */
 let previewSeamEdges: Map<string, SeamEdges> = new Map();
 /** 影片用：只有「照片貼照片」（不含頁面），以及頁面大小（判斷整條頁面最外圈） */
@@ -95,7 +107,7 @@ import { settledSortSeams } from '../utils/sortSeams';
 import { swapFloatingMedia } from '../utils/swapFloatingMedia.mjs';
 import { SeamlessAmountSlider } from './SeamlessLayout';
 import {LayoutPhotoSurface,layoutGeomPreviews} from './LayoutPhotoSurface';
-import {ensurePreviewCopy,previewSrc,usePreviewCopies,setPreviewZoom,previewZoom,forgetPreviewCopies,setPreviewGesture} from '../utils/previewCopies';
+import {ensurePreviewCopy,ensurePreviewCopies,previewSrc, sharpNeed, previewPhotoCount,usePreviewCopies,setPreviewZoom,previewZoom,forgetPreviewCopies,setPreviewGesture} from '../utils/previewCopies';
 import { previewSurfaceDpr, previewEffectLongEdge } from '../utils/previewSurfaceBudget';
 import {registerTrim, trimMemory} from '../utils/memoryPressure';
 import {releaseSelectedMotionSurfaces} from '../utils/selectedMotionWarp';
@@ -112,7 +124,7 @@ import { TEMPLATE_MAP } from '../utils/layoutTemplates';
 import {SOLID_PLUS_PATH,emptyCellSeparators} from '../utils/photoCellChrome';
 import { FONTS, FONT_CATEGORIES, FONT_SAMPLE, FontCategory, DEFAULT_FONT, SYMBOL_FONT, ensureFont, ensureItalic, knownItalic, fontCssLoaded, waitForFont, fontStack, prepareFontSample, primeCanvasFont, ensureTextFonts, downloadFontFully } from '../utils/fonts';
 import { videoPoster } from '../utils/videoPoster';
-import { canEncodeFrames, encodeCanvasFrames, isPlayableVideo, seekVideosTo } from '../utils/frameExactVideo';
+import { canEncodeFrames, encodeCanvasFrames, seekVideosTo } from '../utils/frameExactVideo';
 import { sourceHasAlpha, lutMaxAmount, warmPhotoFxSurface, markDirectSource } from '../utils/photoFx';
 import { strokeAlphaContour } from '../utils/alphaStroke';
 import { PhotoFx, ADJUST_KEYS, applyPhotoFx, releasePhotoFxSurface, settlePhotoFx, hasPhotoFx, loadLut, getLoadedLut, bakePhotoFxLut, lutDefaultAmount, colorKeyOf, getNoisePattern, warmEditorLuts } from '../utils/photoFx';
@@ -124,7 +136,7 @@ import {effectControlValue,effectStoredValue,effectControlMin,effectControlStep}
 import {effectPreset} from '../utils/effectPresets';
 import {effectDetailIcon} from '../utils/effectDetailIcons';
 import { orderEffectCards } from '../utils/effectDisplayOrder';
-import { saveDraft, loadDraft, clearDraft, hasDraft } from '../utils/collageDraft';
+import { saveDraft, loadDraft, clearDraft, hasDraft, archiveLayoutProject, markLayoutProjectSaved, newLayoutProjectId } from '../utils/collageDraft';
 import { CLASSIC_COORDINATE_VERSION, joinLegacyPages } from '../utils/classicPageCoordinates';
 // 匯出成品一律走這一支（內建 toBlob 的看門狗，見那個檔案的說明）
 import { canvasToUrl } from '../utils/blobUrl';
@@ -146,6 +158,7 @@ import { installCanvasShadowSpace } from '../utils/canvasShadowSpace';
 installCanvasShadowSpace();
 import { isVectorShape, VECTOR_SHAPES } from '../utils/vectorShapes';
 import { STAR_BURSTS, glintHasRing } from '../utils/starBursts';
+import { applyFrameZoom, snapFrame, snapFrames, axisAligned, crispStroke, frameDash } from '../utils/selectionFrame';
 import { TRACK_SQUARE_KINDS, trackSquareCenters, trackSquaresD, STITCH_LINE_KINDS, stitchGapDefault, stitchPitch, stitchLineD, shapePathD } from '../utils/shapePaths';
 export { TRACK_SQUARE_KINDS, trackSquaresD, STITCH_LINE_KINDS, stitchGapDefault, shapePathD };
 import { isFrameShape, paintFrameShape, frameRangeDefault, FRAME_ITEMS, frameIconURL, setFrameShapeD, setFrameShapeItem, setFrameSprite, FRAME_SLIDERS, SCATTER_KINDS_DEFAULT, FRAME_SCATTER, isScatterFrame, scatterAllNoGlow, POLAROID_FORMATS, POLAROID_DEFAULT_FORMAT, polaroidGeom, polaroidBox, polaroidResize, loadFramePhoto, onFramePhotoReady, framePhotoReady, polaroidPhotoRect, photoCellOf, switchPhotoCell, photoCellHit, polaroidWindowAt, setPhotoCell, type FrameOpts, type FrameSprite } from '../utils/frameShapes';
@@ -155,20 +168,23 @@ import { paintPattern, PatternOpts, isStripeLikeTex, stripeDirArg, gingAngleUi, 
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
 import { PatternLayer } from './PatternLayer';
 import { ComposeStudio } from './ComposeStudio';
-import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
-import { nativePathOf, fileSrc } from '../utils/nativeBridge';
+import { closeOnLeave } from '../utils/videoClose';
+import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, releaseVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
+import { hydrateNativeFile, nativePathOf, fileSrc, nativePlugin, nativeVideoFile, rememberNativeFile } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
 import { normalizeImageFiles } from '../utils/imageLoader';
-import { RAW_ACCEPT as RAW_ACCEPT_IMG } from '../utils/fileTypes';
+import { RAW_ACCEPT as RAW_ACCEPT_IMG, MEDIA_ACCEPT, PHOTO_EXTS, RAW_EXTS, VIDEO_EXTS } from '../utils/fileTypes';
 import { IgPreview } from './IgPreview';
 import { SaveButton } from './SaveButton';
-import type { ExitChoice } from '../types';
+import type { RequestExit } from '../types';
 import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas, geoCssBox } from '../utils/compose';
 import {
   ObjectMotionConfig, ObjectMotionFrame, CLASSIC_OBJECT_MOTION_DEFAULT, OBJECT_IN_KINDS,
   SYMBOL_OBJECT_IN_KINDS, OBJECT_IDLE_KINDS, GLINT_IDLE_KINDS, classicObjectMotionOf, objectMotionFrame,
   motionDurationFromUi, motionUiFromDuration,
 } from '../utils/objectMotion';
+import { easeMotionFrame } from '../utils/motionEase';
+import { smooth } from '../utils/canvasDissolve';
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
 import { useSmoothSlider, snapToStep } from '../utils/smoothSlider';
 import { LiveRange } from './LiveRange';
@@ -180,2864 +196,7 @@ import { FX_ROOT_TOOLS, FX_ALL_AMOUNTS, FX_DETAIL, FX_SUB_TOOLS, FX_PARAM_DEFAUL
 export { FX_PARAM_DEFAULTS } from '../utils/fxParamDefaults';
 export { shapeMiterLimit, measureShapeInk, fillTrackSquares, strokeOutlineBody, shapeGlowBlurs, SPECIAL_LINE_KINDS, stitchKindD, GRID_SHAPE_KINDS, GRID_DOT_KINDS, DUAL_COLOR_SHAPE_KINDS, CUTOUT_SHAPE_KINDS, compositeInnerDefault, DOUBLE_CONTOUR_SHAPE_KINDS, COMPOSITE_SHAPE_KINDS, lineEndsOf, SHAPE_DEFAULT_COLOR, shapeSupportsFeather, shapeFeatherBlur, drawFeatheredShapeBody, strokeWithTexture, stripeCountFor, isArrowShape, isOutlineShape, SHAPE_FIT, insetShapePath, compositeOutlineInk, drawCompositeShapeBody, strokeCompositeShape, cornerR, roundRectPath, isImgShaped, imgShapeBox, imgShapeXform, withImgOutline, imgShapeInk, imgShapePathIn } from '../utils/gridShapePaint';
 export type { TrackOutline } from '../utils/gridShapePaint';
-
-const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth={1.7}
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14" />
-  </svg>
-);
-
-/* 圖片呼吸的實際參數是幅度 50～100、速度 70～250；面板仍顯示 0～100。 */
-const imageBreathAmpToUi = (amp: number) => Math.round(Math.max(0, Math.min(100, (amp - 50) * 2)));
-const imageBreathAmpFromUi = (ui: number) => 50 + Math.max(0, Math.min(100, ui)) * .5;
-const imageBreathSpeedToUi = (speed: number) => Math.round(Math.max(0, Math.min(100, (speed * 100 - 70) / 1.8)));
-const imageBreathSpeedFromUi = (ui: number) => (70 + Math.max(0, Math.min(100, ui)) * 1.8) / 100;
-
-/* 經典拼圖動畫頁原先直接使用了創意拼圖檔案內的區域元件；那個元件沒有
-   export，桌面開發環境有時直到點進動畫才報錯，iPhone WebKit 則會直接把
-   整個 React 畫面清成黑色。這裡保留同款外觀，但讓經典拼圖自己持有元件。 */
-const CompactSlider = ({ label, value, min, max, onChange, step = 'any', decimals = 0, fixedDecimals = false, onCommit, disabled = false, format }: any) => {
-  const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
-  const requestedMax = Number.isFinite(Number(max)) ? Number(max) : 100;
-  const safeMax = Math.max(safeMin, requestedMax);
-  const numericValue = Number(value);
-  const safeValue = Math.max(safeMin, Math.min(safeMax, Number.isFinite(numericValue) ? numericValue : safeMin));
-  // 白點跟著手指連續走，交給編輯器的值一幀一次、照原本的刻度取整（utils/smoothSlider）
-  const { shown, input, end } = useSmoothSlider(safeValue, safeMin, safeMax, step, v => onChange(v), onCommit);
-  const label2 = snapToStep(shown, safeMin, safeMax, step);
-  return (
-    <div className={`flex flex-col ${disabled ? 'opacity-45' : ''}`}>
-      <div className="flex justify-between text-[10px] font-bold text-[#888] mb-2 uppercase tracking-widest">
-        <span>{label}</span>
-        <span className="text-white font-sans tabular-nums">
-          {format ? format(label2) : decimals > 0
-            ? (fixedDecimals ? label2.toFixed(decimals) : label2.toFixed(decimals).replace(/\.?0+$/, '') || '0')
-            : Math.round(label2)}
-        </span>
-      </div>
-      <div className="slider-wrap" style={{ height: 16 }}>
-        <input
-          type="range" min={safeMin} max={safeMax} step="any" value={shown}
-          disabled={disabled}
-          onChange={e => input(Number(e.target.value))}
-          onPointerUp={end} onPointerCancel={end} onTouchEnd={end} onKeyUp={end}
-          onPointerDown={e => e.stopPropagation()}
-          className="premium-slider w-full"
-        />
-      </div>
-    </div>
-  );
-};
-
-type PreparedSymbolPlacement = {
-  fontSize: number;
-  w: number;
-  h: number;
-};
-const classicSymbolPlacementCache = new Map<string, PreparedSymbolPlacement>();
-
-const prepareClassicSymbolPlacement = (text: string, pageWidth: number): PreparedSymbolPlacement => {
-  const pw = Math.max(1, Math.round(pageWidth * 100) / 100);
-  const key = `${SYMBOL_FONT}|${pw}|${text}`;
-  const cached = classicSymbolPlacementCache.get(key);
-  if (cached) return cached;
-
-  const M = 100;
-  const w100 = measureSymbolAdvance(text, SYMBOL_FONT, M);
-  /* 經典拼圖新符號的視覺尺寸改為原本的一半。字級與墨水框一起等比縮小，
-     不能只縮外框，否則新增後第一幀符號仍會撐出框外。 */
-  const fontSize = Math.max(6, Math.min(36, Math.round((pw * 0.35) * M / w100)));
-  /* 新增時直接量「最後真正畫到畫布上的符號貼圖」。Mobile Safari 對部分
-     VS15／fallback 字形的原生文字量測不同；若外框量 raw text、動畫畫貼圖，
-     一進動畫頁就必然會偏移。 */
-  const ink = measureSymbolStickerInk(text, SYMBOL_FONT);
-  const value = {
-    fontSize,
-    w: Math.max(6, ink.w * fontSize + 8),
-    h: Math.max(6, ink.h * fontSize + 8),
-  };
-  classicSymbolPlacementCache.set(key, value);
-  return value;
-};
-
-/* 符號頁不能在打開後才開始下載字體。模組載入時就在背景把清單會用到的
-   字形預熱；使用者點進頁面時，按鈕與新增物件便直接使用最終字身。 */
-let symbolFontDidSettle = typeof document === 'undefined';
-/** 文字發光的上限（滑桿 100）：原本上限 15 的 30% */
-export const TEXT_GLOW_MAX = 4.05;
-export const symbolFontReady: Promise<void> = typeof document === 'undefined'
-  ? Promise.resolve()
-  : ensureFont(SYMBOL_FONT)
-      .then(async () => {
-        try {
-          await document.fonts?.load(`400 32px "${SYMBOL_FONT}"`, SYMBOLS.join(''));
-          await document.fonts?.ready;
-          /* FontFaceSet ready 只代表字體檔可用，不代表 WebKit 已完成所有 fallback
-             glyph 的 shaping。先在畫面外排一次完整符號表，再等兩個 layout frame；
-             使用者點進選單時每顆按鈕便直接是最終字身與最終位置。 */
-          const warm = document.createElement('span');
-          warm.textContent = SYMBOLS.join('\n');
-          Object.assign(warm.style, {
-            position: 'fixed', left: '-100000px', top: '-100000px',
-            visibility: 'hidden', whiteSpace: 'pre', fontFamily: fontStack(SYMBOL_FONT),
-            fontSize: '32px', lineHeight: '1.9', contain: 'layout paint style',
-          });
-          document.body.appendChild(warm);
-          warm.getBoundingClientRect();
-          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-          warm.getBoundingClientRect();
-          warm.remove();
-        } catch { /* 離線時穩定使用系統 fallback */ }
-        clearSymbolInkCache();
-        classicSymbolPlacementCache.clear();
-      })
-      .catch(() => {})
-      .then(() => { symbolFontDidSettle = true; });
-interface CellRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  squareOverlay?: boolean;
-}
-
-// 內嵌的照片一定是真正的正方形，直式、橫式版面也一樣
-const resolveLayoutRect = (rect: CellRect, width: number, height: number, size = 80): CellRect => {
-  if (!rect.squareOverlay) return rect;
-  const side = Math.min(width, height) * .256 * (.5 + Math.max(50, Math.min(100, size)) / 100);
-  const w = side / width, h = side / height;
-  return {...rect, x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h};
-};
-const isInsetLayout = (layout: {images: unknown[]; templateIndex: number} | null | undefined) =>
-  !!layout && !!TEMPLATE_MAP[layout.images.length]?.[layout.templateIndex]?.rects.some(rect => rect.squareOverlay);
-
-export interface ImageCell {
-  id: string;
-  url: string;
-  file: File;
-  zoom: number;
-  offsetX: number;
-  offsetY: number;
-  rotation: number;
-  /** 圖片透明度，0～100；舊專案未設定時視為 100。 */
-  opacity?: number;
-  naturalWidth?: number;
-  naturalHeight?: number;
-  /** 濾鏡／調節／特效。跟浮動圖片用同一組資料與同一支算圖 */
-  fx?: PhotoFx;
-  /** 這一格自己的圓角（%）。有設的話就蓋掉佈局那根共用的圓角滑桿 */
-  imgRadius?: number;
-}
-
-/** 是不是影片檔（用 MIME 或副檔名判斷都可以） */
-const isVideoFile = (f: File) => f.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|ogv|3gp)$/i.test(f.name);
-/* App 從相簿選進來的影片只是一個「空殼」File（不把幾百 MB 讀進 JavaScript），真正的檔案在原生端。
-   空殼的 blob 網址播不出來、也讀不到尺寸 —— 跨頁拼圖原本直接拿它來播，影片就導入不了。
-   影片一律改用原生檔案的網址（支援分段讀取），預覽、尺寸、縮圖、匯出全部用這一條。網頁版沒有原生路徑，照舊用 blob。 */
-const playableMediaUrl = (f: File, url: string) => {
-  const path = nativePathOf(f) || nativePathOf(url);
-  return path ? fileSrc(path) : url;
-};
-
-/** 影片的原始尺寸：等 metadata 進來就有 videoWidth / videoHeight */
-/**
- * 影片的尺寸，順便烤一張「第一格」。
- *
- * 那張第一格是給濾鏡／特效卡片牆用的：卡片是拿一條網址塞進 <img> 去重畫縮圖的，
- * 而 <img src="blob:…mp4"> 永遠載不出來 —— 不處理的話影片圖層的卡片牆整面是空的，
- * 使用者根本看不到每個濾鏡長什麼樣（「影片大部分東西不能調整」的一部分）。
- * 烤一張 PNG 當卡片的來源，卡片就跟圖片圖層長得一模一樣。
- * 真正畫到畫面上的仍然是影片本人，這張只給卡片看。
- */
-const pendingVideoPosters = new Map<string, Promise<string | undefined>>();
-const getVideoDimensions = (url: string): Promise<{ width: number; height: number; poster?: string; posterReady: Promise<string | undefined> }> => {
-  return new Promise((resolve) => {
-    const v = document.createElement('video');
-    v.preload = 'auto';
-    v.muted = true;
-    (v as any).playsInline = true;
-    let done = false;
-    let resolvePoster: (value?: string) => void;
-    const posterReady = new Promise<string | undefined>(r => { resolvePoster = r; });
-    pendingVideoPosters.set(url, posterReady);
-    const dimensions = () => ({ width: v.videoWidth || 800, height: v.videoHeight || 600, posterReady });
-    // 有中繼資料就能放圖層；解縮圖不能卡住導入佇列（尤其 iOS 上很大的 HEVC 檔）
-    v.onloadedmetadata = () => resolve(dimensions());
-    const finish = (poster?: string) => {
-      if (done) return; done = true;
-      clearTimeout(timeout);
-      resolvePoster(poster);
-      const release = () => {
-        resolve({ ...dimensions(), poster });
-        try { v.removeAttribute('src'); v.load(); } catch { /* 收不掉算了 */ }
-      };
-      // 縮圖比這裡的 metadata 先到：等尺寸讀到再收掉這個元素
-      if (v.videoWidth || v.error) release(); else { v.addEventListener('loadedmetadata', release, { once: true }); v.addEventListener('error', release, { once: true }); }
-    };
-    // 第一格交給 videoPoster（跳到開頭、等畫面真的解出來才畫）；
-    // 尺寸只要 metadata，上面已經先交出去了
-    void videoPoster(url, 480).then(p => finish(p));
-    v.onerror = () => finish();
-    // 第一格一直等不到也不能卡住匯入
-    const timeout = setTimeout(() => finish(), 9000);
-    v.src = url;
-  });
-};
-
-/**
- * 預覽用的影片元素：跟照片一樣一個網址共用一個元素，
- * 這樣重畫、匯出都拿到同一個播放中的影片（不會各自播各自的）。
- */
-const previewVideos = new Map<string, HTMLVideoElement>();
-export const getPreviewVideo = (src: string) => {
-  let v = previewVideos.get(src);
-  if (!v) {
-    v = document.createElement('video');
-    v.src = src;
-    v.muted = true;
-    v.loop = true;
-    v.autoplay = true;
-    v.playsInline = true;
-    (v as any).disablePictureInPicture = true;
-    v.play().catch(() => { /* 使用者還沒互動就先不播 */ });
-    previewVideos.set(src, v);
-  }
-  return v;
-};
-
-/** 離開拼圖：預覽用的影片全部停掉、放掉解碼器（不然每段影片都在背景一直循環播放、佔著記憶體與電量） */
-const releasePreviewVideos = () => {
-  previewVideos.forEach(v => { try { v.pause(); v.removeAttribute('src'); v.load(); } catch { /* 已經不能用了 */ } });
-  previewVideos.clear();
-};
-
-const getImageDimensions = (url: string): Promise<{ width: number; height: number }> => {
-  return new Promise((resolve) => {
-    const img = new Image();
-    /* 12/13 實機：只為了讀尺寸卻把整張原圖解開，讀完一直留著（回主頁後還佔 186MB）→ 讀到就拿掉 src，當場放掉像素 */
-    const done = () => { img.onload = img.onerror = null; img.removeAttribute('src'); };
-    img.onload = () => {
-      const d = { width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
-      done(); resolve(d);
-    };
-    img.onerror = () => {
-      done(); resolve({ width: 800, height: 600 });
-    };
-    img.src = url;
-  });
-};
-
-const EMPTY_CELLS: ImageCell[] = [];
-
-/** 佈局最小縮放：再小就很難點得到 */
-const MIN_LAYOUT_SCALE = 0.4;
-/* 浮動照片、影片、圖形、符號與文字共用同一個最小倍率。0.1 會把 160px
-   的預設物件壓到約 16px，任何螢幕都只剩幾顆實體像素，不可能保留細節。 */
-const MIN_FLOATING_SCALE = 0.2;
-const MIN_FLOATING_IMAGE_SCALE = MIN_FLOATING_SCALE * 2;
-/* 去背圖（有透明像素）：可以縮得比一般照片更小，放大最多到「一整頁」那麼大。
-   判斷結果依網址快取；還沒載入的先當一般照片，載入完下一次手勢就會套用。 */
-const floatingAlpha = new Map<string, boolean>();
-const floatingIsAlpha = (item: Partial<FloatingImage> | null | undefined): boolean => {
-  if (!item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src) return false;
-  const known = floatingAlpha.get(item.src);
-  if (known !== undefined) return known;
-  const im = new Image();
-  /* 等真的解碼完才看透明像素：大圖（RAW 沖出來的）剛 onload 時畫出來可能是一片透明 */
-  im.onload = () => { const src = item.src!; void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => floatingAlpha.set(src, sourceHasAlpha(im))); };
-  im.src = item.src;
-  if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); floatingAlpha.set(item.src, v); return v; }
-  return false;
-};
-/* 描邊（加上間距）往外長多少，畫布四周就要留多少，不然粗描邊會被畫布邊切成直線（看起來變方形）。
-   至少留 20（跟以前一樣），往上以 10 為一級：拖滑桿時不會每一格都重新配置畫布。 */
-const imgStrokePad = (image: { imgStrokeWidth?: number; imgStrokeGap?: number }) =>
-  image.imgStrokeWidth ? Math.max(20, Math.ceil(((image.imgStrokeWidth || 0) + (image.imgStrokeGap || 0) + 2) / 10) * 10) : 0;
-/* 每個浮動圖片算特效用的那張畫布（GPU context 掛在它身上）。放在依圖層編號查得到的表裡，
-   面板打開特效頁時才能在「同一張」畫布上預熱 —— iPhone 上每個 GPU context 都要各自第一次真的畫過，
-   管線才建好；在別張畫布預熱沒有用，第一次點那個特效還是會卡幾百毫秒。 */
-const classicFxInputs = new Map<string, HTMLCanvasElement>();
-/** 已經預熱過的（圖層編號｜特效）：同一張圖同一個特效只預熱一次 */
-const warmedFx = new Set<string>();
-const classicFxInput = (id: string) => {
-  let c = classicFxInputs.get(id);
-  if (!c) { c = document.createElement('canvas'); classicFxInputs.set(id, c); }
-  return c;
-};
-/** 已經知道是不是去背圖就回 true／false；還沒判斷過回 null（面板會自己等） */
-const floatingAlphaKnown = (item: Partial<FloatingImage> | null | undefined): boolean | null => {
-  if (!item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src) return false;
-  const known = floatingAlpha.get(item.src);
-  if (known !== undefined) return known;
-  floatingIsAlpha(item);
-  return floatingAlpha.get(item.src) ?? null;
-};
-/** 目前一頁的大小（跟浮動物件同一套座標）。父元件每次 render 更新 */
-const classicPage = { w: 0, h: 0 };
-const floatingScaleFloor = (item: Partial<FloatingImage> | null | undefined): number => {
-  /* 文字：最小只到框高＝頁面短邊的 6%（不能一直縮下去）；已經比這個小的不強迫放大，只是不能再縮 */
-  if (item && item.text !== undefined && classicPage.w && classicPage.h && item.height) {
-    const need = Math.min(classicPage.w, classicPage.h) * 0.06 / item.height;
-    return Math.min(Math.max(MIN_FLOATING_SCALE, need), item.scale ?? need);
-  }
-  return item && item.text === undefined && !item.shape
-    ? (floatingIsAlpha(item) ? MIN_FLOATING_SCALE : MIN_FLOATING_IMAGE_SCALE)
-    : MIN_FLOATING_SCALE;
-};
-/** 放大上限：一般 10 倍；去背圖最多跟一整頁一樣大 */
-const floatingScaleCeil = (item: Partial<FloatingImage> | null | undefined) => {
-  /* 文字：最大到「兩頁寬、比一頁高一點」（跨頁的一整個跨頁那麼大），不能無止境放大。
-     已經比這個大的舊文字不強迫縮小，只是不能再放大 */
-  if (item && item.text !== undefined && classicPage.w && classicPage.h && item.width && item.height) {
-    const ceil = Math.min(10, classicPage.w * 2 / item.width, classicPage.h * 1.2 / item.height);
-    return Math.max(floatingScaleFloor(item), ceil, Math.min(10, item.scale ?? 0));
-  }
-  if (!floatingIsAlpha(item) || !classicPage.w || !classicPage.h || !item?.width || !item?.height) return 10;
-  return Math.max(floatingScaleFloor(item), Math.min(10, classicPage.w / item.width, classicPage.h / item.height));
-};
-
-/** 新增佈局時預設佔頁面七分滿 */
-const NEW_LAYOUT_SCALE = 0.7;
-
-let layoutSeq = 0;
-const makeLayout = (templateIndex: number, count: number, gap = 0, radius = 0) => ({
-  id: `layout-${Date.now()}-${layoutSeq++}`,
-  templateIndex,
-  images: Array.from({ length: count }).map((_, i) => ({
-    id: `empty-${Date.now()}-${layoutSeq}-${i}`,
-    url: '', file: undefined, zoom: 1.0, offsetX: 0, offsetY: 0, rotation: 0,
-  })),
-  t: { x: 0, y: 0, scale: NEW_LAYOUT_SCALE },
-  z: 0,
-  gap,
-  radius,
-});
-
-const RATIOS = [
-  { id: '1:1', name: '1:1' },
-  { id: '3:4', name: '3:4' },
-  { id: '2:3', name: '2:3' },
-  { id: '9:16', name: '9:16' },
-  { id: '4:5', name: '4:5' },
-];
-
-/* ── 佈局自己的比例 ──────────────────────────────────────────────────
-   每個佈局保留自己的長寬比。舊檔案未設比例時，先保持讀入時的樣子；
-   使用者第一次改整頁比例前，會把這個原始比例寫回各佈局。
-   設了就把那個比例「contain」進頁面裡並置中，再乘上佈局自己的縮放。
-   預覽、IG 預覽、匯出、拖曳吸附四條路全部呼叫這一支，幾何不可能對不上。 */
-const layoutBox = (
-  lay: { ratio?: string; landscape?: boolean } | null | undefined,
-  pageW: number, pageH: number,
-) => {
-  const id = lay?.ratio;
-  if (!id) return { w: pageW, h: pageH };
-  const parts = String(id).split(':').map(Number);
-  let rw = parts[0], rh = parts[1];
-  if (!(rw > 0 && rh > 0)) return { w: pageW, h: pageH };
-  if (lay?.landscape) { const t = rw; rw = rh; rh = t; }
-  const fit = Math.min(pageW / rw, pageH / rh);
-  return { w: rw * fit, h: rh * fit };
-};
-
-// 共用的目錄保留原本的範本編號，舊作品才打得開
-
-
-interface ColorPickerProps {
-  color: string;
-  onChange: (color: string) => void;
-  onClose: () => void;
-  /** 換掉預設的那一排色票。條紋的兩個顏色用的就是遮罩那一組（全 App 同一份）。 */
-  colors?: string[];
-  /** 有給的話，最上面會多一列「這個節點 ＋ 色號」，色票那一排就整排讓出來給色票 */
-  headerLeft?: React.ReactNode;
-}
-
-/** 文字圖層的編輯面板：內容、字體、顏色、字距、粗體、邊緣發光。 */
-/** 長按多久才算「要拖去交換」。150ms 太容易誤觸，拉長到 250ms。 */
-/* 圖片交換需要明確長按；250ms 很容易在準備第二根手指縮放時誤觸。 */
-const LONG_PRESS_MS = 304;
-
-
-/**
- * 色票最前面那顆「自訂顏色」。外觀跟美顏那顆一致：
- * 彩虹環 ＋ 深色圓心 ＋ 滴管圖標，點下去開系統調色盤。
- */
-const CustomColorButton: React.FC<{
-  value: string;
-  onPick: (c: string) => void;
-  size?: number;
-}> = ({ value, onPick, size = 32 }) => (
-  <label
-    title="自訂顏色"
-    aria-label="自訂顏色"
-    className="rounded-full shrink-0 relative cursor-pointer flex items-center justify-center overflow-hidden active:scale-90 transition-transform"
-    style={{
-      width: size, height: size,
-      background: 'conic-gradient(#f43,#fa3,#fd3,#3d6,#3cf,#63f,#f3a,#f43)',
-    }}
-  >
-    <span className="absolute inset-[5px] rounded-full bg-[#080808] flex items-center justify-center">
-      <Icon name="colorize" className="text-[13px] text-white" />
-    </span>
-    <input
-      type="color"
-      value={/^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff'}
-      onChange={e => onPick(e.target.value.toUpperCase())}
-      aria-label="自訂顏色"
-      className="absolute inset-0 opacity-0 cursor-pointer"
-    />
-  </label>
-);
-
-/**
- * 「逐帧合成」時傳給畫圖那一支的加速用具（只有錄影與 IG 預覽會傳）。
- *
- * 匯出一張照片是一次性的，所以那條路可以慢慢算到 2400 像素；
- * 但影片是**一秒要算三十次**的，用同一組數字就等於每一格都重做一次
- * 「整張圖的濾鏡＋一張新的離屏畫布＋一次遮罩模糊」——
- * 實測那正是「導出的影片幀率超低」與「套了形狀的影片在 IG 預覽裡不會動」。
- *
- *   k     ：合成畫布相對於頁面座標的倍率。所有中間畫布只算到「這一格
- *           真的會被看到的大小」，畫回去的尺寸一個像素都沒變。
- *   cache ：這一輪逐帧共用的暫存（遮罩、離屏畫布），不用每格重配。
- */
-type LiveDraw = { k: number; cache: Map<string, any> };
-
-/** IG 預覽用的「活的一頁」：一張一直在重畫的畫布，收掉時要 stop() */
-type LivePage = { canvas: HTMLCanvasElement; stop: () => void } | null;
-
-/* 「圖片調整」的工具清單：id / 名稱 / Material 圖標 / 範圍 / 預設值，跟「編輯」同一組 */
-const TUNE_TOOLS: [string, string, string, number, number, number][] = [
-  ['brightness', '亮度', 'light_mode', -100, 100, 0],
-  ['exposure', '曝光', 'brightness_6', -100, 100, 0],
-  ['contrast', '對比', 'contrast', -100, 100, 0],
-  ['highlights', '高光', 'tone_highlights', -100, 100, 0],
-  ['shadows', '陰影', 'tone_shadows', -100, 100, 0],
-  ['whites', '白色', 'tone_whites', -100, 100, 0],
-  ['blacks', '黑色', 'tone_blacks', -100, 100, 0],
-  ['temp', '色溫', 'device_thermostat', -100, 100, 0],
-  ['tint', '色調', 'colorize', -100, 100, 0],
-  ['sat', '飽和度', 'palette', -100, 100, 0],
-  ['vib', '自然飽和度', 'color_lens', -100, 100, 0],
-  ['opacity', '透明度', 'opacity', 0, 100, 100],
-];
-
-/** 卡片 → 外層那根「強度」滑桿實際調的參數（柔光／光暈／漏光的強度不是卡片 id 本身） */
-const FX_AMOUNT: Record<string, string> = {
-  softLight: 'soft', halation: 'fringeIntensity', lightLeak: 'leakOpacity',
-};
-const fxAmountId = (id: string) => FX_AMOUNT[id] || id;
-/** 這顆特效卡片最外層那根滑桿是不是「強度」（0～100）：是的話回傳它調的鍵；外層是別的參數（例如馬賽克格數）回傳 null */
-export const effectStrengthKey = (card: string | null | undefined): string | null =>
-  !card || FX_ROOT_PARAM_IDS.has(card) ? null : fxAmountId(card);
-
-/** 點下卡片時要套的強度，跟編輯同一組 */
-const FX_ON_AMOUNT: Record<string, number> = {
-  softLight: 100, halation: 100, lightLeak: 100, colorNoise: 40, blur: 40,
-  ...Object.fromEntries(FX_DEFS.map(d => [d.id, d.onAmount ?? 100])),
-};
-
-/** 最外層那根滑桿要改調哪一個參數（沒設就是調「強度」）。
-    來源是 FX_DEFS 裡的 rootParam —— 兩個工具讀同一份，不會各自走味。 */
-const FX_ROOT_PARAM_IDS = new Set(FX_DEFS.filter(d => d.rootParam).map(d => d.id));
-const FX_ROOT_PARAM: Record<string, { id: string; label: string; min: number; max: number; def: number }> =
-  Object.fromEntries(
-    FX_DEFS.filter(d => d.rootParam).map(d => {
-      const p = d.params.find(x => x.id === d.rootParam)!;
-      return [d.id, { id: p.id, label: d.rootLabel ?? p.label, min: p.min, max: p.max, def: p.def }];
-    }),
-  );
-
-/** 一張特效卡片「連細項在內」的所有參數鍵（第一個一定是強度） */
-const FX_CARD_KEYS: Record<string, string[]> = Object.fromEntries(
-  FX_ROOT_TOOLS.map(([id]) => [
-    id,
-    FX_DETAIL[id] ? FX_DETAIL[id].map(t => t[0])
-      : (FX_SUB_TOOLS[id] ? FX_SUB_TOOLS[id].map(t => t[0]) : [fxAmountId(id)]),
-  ]),
-);
-
-/** 形狀分頁的工具（拼圖獨有，取代編輯裡的遮色片）。
-    描邊與發光跟柔光一樣是兩段式：點進去才有粗細／顏色。 */
-const SHAPE_TOOLS: [string, string, string, number, number, number][] = [
-  /* 外形。點進去是一排形狀可以選（圓形／星型／愛心），不是滑桿。 */
-  ['imgShape', '形狀', 'interests', 0, 0, 0],
-  ['imgRadius', '圓角', 'rounded_corner', 0, 50, 0],
-  /* 羽化一根滑桿就夠：0＝硬邊，100＝從邊緣一路羽化到圖片中心。 */
-  ['feather', '羽化', 'gradient', 0, 100, 0],
-  ['stroke', '描邊', 'border_style', 0, 0, 0],
-  ['glow', '發光', 'light_mode', 0, 0, 0],
-];
-
-/* 「形狀」進來之後**不預先選任何一顆**。
-   不固定停在圓角上，不然一進造型頁圓角就亮著、下面還多出一根滑桿 ——
-   看起來像已經選好了，但使用者其實還沒挑。現在跟其他分頁一樣：
-   全部都是暗的，點下去才亮、才長出那一根滑桿。 */
-
-/** 描邊／發光點進去之後的子工具：粗細用滑桿、顏色用色票 */
-const SHAPE_SUB_TOOLS: Record<string, [string, string, string, number, number, number][]> = {
-  stroke: [
-    ['imgStrokeWidth', '粗細', 'line_weight', 0, 100, 0],
-    /* 虛線：0＝實線，往上拉是「一段有多長」（以線寬為單位），
-       所以線越粗、虛線的節奏就跟著等比例放大，不會粗線配細碎的點。 */
-    ['imgStrokeDash', '虛線', 'line_style', 0, 100, 0],
-    ['imgStrokeGap', '間距', 'open_in_full', 0, 100, 0],
-    ['imgStrokeColor', '顏色', 'palette', 0, 0, 0],
-  ],
-  glow: [
-    ['imgGlow', '強度', 'light_mode', 0, 20, 0],
-    ['imgGlowColor', '顏色', 'palette', 0, 0, 0],
-  ],
-};
-
-const FX_DIRECT_RANGE: Record<string, [number, number]> = {
-  blur: [0, 100], colorNoise: [0, 100], vignette: [0, 200],
-};
-
-/* 發光專用色票：跟創意拼圖的圖案發光同一組（那邊是本體，這裡照抄同一套算法）。
-   基準色 #9BD4C3 轉成 HSL 之後「只改色相」（飽和度與亮度完全不動），
-   每 360/14 度取一顆、照色相排成一圈漸層；第一顆固定是純白。 */
-const GLOW_BASE = '#9BD4C3';
-const glowHslToHex = (h: number, sat: number, l: number) => {
-  const c = (1 - Math.abs(2 * l - 1)) * sat;
-  const hp = ((((h % 360) + 360) % 360)) / 60;
-  const x = c * (1 - Math.abs((hp % 2) - 1));
-  const [r1, g1, b1] = hp < 1 ? [c, x, 0] : hp < 2 ? [x, c, 0] : hp < 3 ? [0, c, x]
-    : hp < 4 ? [0, x, c] : hp < 5 ? [x, 0, c] : [c, 0, x];
-  const m = l - c / 2;
-  const to = (v: number) => Math.round(Math.max(0, Math.min(1, v + m)) * 255).toString(16).padStart(2, '0');
-  return `#${to(r1)}${to(g1)}${to(b1)}`.toUpperCase();
-};
-/**
- * 色票的骨架：以 #9BD4C3 為基準，只轉色相（飽和度不動），
- * 每 360/14 度取一顆。**不排序** —— 直接從基準色的色相往前繞一圈，
- * 所以第一顆就是 #9BD4C3 本人，後面照色相順著滑過去、繞回原點，
- * 看起來還是一條連續的漸層。
- */
-const GLOW_RAMP = (() => {
-  const r = parseInt(GLOW_BASE.slice(1, 3), 16) / 255;
-  const g = parseInt(GLOW_BASE.slice(3, 5), 16) / 255;
-  const b = parseInt(GLOW_BASE.slice(5, 7), 16) / 255;
-  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-  const l = (mx + mn) / 2;
-  const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  let h0 = 0;
-  if (d !== 0) {
-    h0 = mx === r ? 60 * (((g - b) / d) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
-  }
-  const step = 360 / 14;
-  const hues: number[] = [];
-  for (let i = 0; i < 14; i++) hues.push((((h0 + i * step) % 360) + 360) % 360);
-  return { hues, sat, l };
-})();
-
-/** 名稱裡有「發光」的功能用這一組：亮度就是基準色本身的亮度 */
-export const GLOW_COLORS = [...DEFAULT_COLORS];
-
-/**
- * 其他借用同一組色票的功能（文字、描邊、圖形、底色…）用這一組：
- * 色相與飽和度完全照舊，只把**明度**（HSV 的 V）從基準色的 83 提到 90 ——
- * 只亮一點點，還是同一條漸層。
- */
-const GLOW_BASE_HSV = hexToHsv(GLOW_BASE);
-export const SOFT_COLORS = [...SHAPE_COLORS];
-
-/**
- * 文字顏色／文字描邊用的色票。
- * 就是上面那組淡的，只在最前面多墊一顆純黑 ——
- * 有黑色的色票，黑色一律排在純白前面。
- */
-const TEXT_COLORS = [...NEW_TEXT_COLORS];
-
-/**
- * 色票列：第一顆固定是自訂顏色（開系統調色盤），後面才是預設色。
- *
- * 這一段本來寫在 ImageAdjustPanel 裡面。圖形圖層的顏色要「跟發光的完全一樣」，
- * 所以整段原封不動搬到模組層共用 —— **一行邏輯都沒有改**，
- * 發光、描邊、圖形三個地方看到的就是同一個東西。
- */
-export const swatchStrip = (
-  value: string | undefined, colors: readonly string[], onPick: (c: string) => void, big = false,
-) => (
-  <div className={`flex items-center overflow-x-auto no-scrollbar min-w-0 px-0.5 py-0.5 ${big ? 'gap-2 w-full' : 'gap-1.5'}`}>
-    <CustomColorButton value={value || '#FFFFFF'} onPick={onPick} size={big ? 32 : 24} />
-    {colors.map(c => (
-      <button
-        key={c}
-        onClick={() => onPick(c)}
-        title={c}
-        className={`shrink-0 rounded-[7px] transition-all active:scale-90 ${big ? 'w-8 h-8' : 'w-6 h-6'} ${
-          (value || '#FFFFFF').toUpperCase() === c ? 'border-2 border-white' : swatchEdge(c, 'border border-white/20')
-        }`}
-        style={{ backgroundColor: c }}
-      />
-    ))}
-  </div>
-);
-
-/**
- * 顏色的「獨立調整頁」。
- * 兩段式的顏色欄（點一下在下面攤開色票）改成：點下去整個面板換成這一頁，
- * 上面一顆返回，下面是排好幾列的色票 —— 跟創意拼圖的紋理顏色同一種操作。
- */
-export const ColorPickerPage: React.FC<{
-  value: string;
-  colors?: string[];
-  onPick: (c: string) => void;
-  onBack: () => void;
-}> = ({ value, colors, onPick, onBack }) => {
-  /* 進來時把外面那個捲動容器捲回最上面 ——
-     不然會沿用上一頁捲到哪就停在哪，一進顏色頁看到的是中間某一段。 */
-  const rootRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    let el = rootRef.current?.parentElement as HTMLElement | null;
-    while (el) {
-      if (el.scrollHeight > el.clientHeight + 1) { el.scrollTop = 0; break; }
-      el = el.parentElement;
-    }
-  }, []);
-  return (
-  <div ref={rootRef} data-fixed-color-page className="h-full overflow-hidden animate-in fade-in duration-200 pt-1 pb-1">
-    <div className="h-[38px] flex items-center gap-1">
-      <button
-        onClick={onBack}
-        aria-label="返回"
-        title="返回"
-        className="flex items-center gap-1 px-2 h-7 -ml-1 rounded-[4px] text-[10px] font-bold text-[#888] hover:text-white hover:bg-white/[0.06] transition-colors"
-      >
-        <ChevronLeft size={14} />
-        <span>返回</span>
-      </button>
-    </div>
-    {/* 色票只排一排（排不下就橫向捲），下面接色相／飽和度／明度 ——
-        跟紋理顏色那一頁是同一顆元件、同一種操作。
-        外面包一層高度 auto 的盒子：挑色器的根是 h-full，直接放會撐滿整格。 */}
-    <div>
-      <ColorPickerEmbedded color={value || '#FFFFFF'} colors={colors} onChange={onPick} onClose={onBack} />
-    </div>
-  </div>
-  );
-};
-
-/* ── 新增圖形 ────────────────────────────────────────────────────────────
-   圖形圖層跟照片、文字一樣都是 floatingImages 裡的一員（位置、縮放、旋轉、
-   圖層順序、複製、刪除全部沿用同一套），只是內容換成一條路徑。
-
-   路徑只寫一份、回傳 SVG 的 d 字串：
-     預覽 →  <svg><path d={...} />
-     匯出 →  new Path2D(同一條 d)
-   兩邊吃的是同一條字串，所以畫布上看到的跟存下來的不可能長得不一樣。
-
-   而且是「照外框 w×h 直接畫」，不是先畫正方形再拉伸 ——
-   拉成長方形時描邊的粗細才不會跟著被拉扁。 */
-const r3 = (v: number) => Math.round(v * 1000) / 1000;
-
-/** SVG 预览用的纹理字形；尺寸与 utils/pattern.ts 的 canvas patternGlyph 完全相同。 */
-const textureGlyphD = (kind: 'star' | 'heart', cx: number, cy: number, r: number) => {
-  const P = (x: number, y: number) => `${r3(x)} ${r3(y)}`;
-  if (kind === 'star') {
-    const R = r * 1.38;
-    const pts: string[] = [];
-    for (let k = 0; k < 10; k++) {
-      const rr = k % 2 === 0 ? R : R * 0.45;
-      const a = -Math.PI / 2 + (k * Math.PI) / 5;
-      pts.push(`${k === 0 ? 'M' : 'L'} ${P(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr)}`);
-    }
-    return `${pts.join(' ')} Z`;
-  }
-  const s = r * 1.22;
-  return `M ${P(cx, cy + s * 0.85)} `
-    + `C ${P(cx - s * 1.5, cy - s * 0.2)} ${P(cx - s * 0.55, cy - s * 1.15)} ${P(cx, cy - s * 0.4)} `
-    + `C ${P(cx + s * 0.55, cy - s * 1.15)} ${P(cx + s * 1.5, cy - s * 0.2)} ${P(cx, cy + s * 0.85)} Z`;
-};
-
-
-/**
- * 圖形的線寬。基準是「外框長邊的 1/160」，所以同一個粗細值在大圖形與
- * 小圖形上看起來一樣粗，縮放時也跟著等比例走。
- */
-export const shapeLineWidth = (lineW: number | undefined, w: number, h: number) =>
-  Math.max(0.4, (lineW ?? 6) * (Math.max(w, h) / 160));
-
-/**
- * 圖形的發光：三段模糊疊起來（跟文字、圖片的發光同一套做法），
- * 顏色就用圖形自己的顏色。半徑跟著圖形大小走，放大縮小時觀感一致。
- */
-/** 符號（emoji／特殊字）的發光上限：文字是 15，符號減半 */
-const SYMBOL_GLOW_MAX = 7.5;
-/* 刺繡類的線條（十字繡、叉叉繡、斜線）：跟波浪一樣是描邊的線，元素大小跟著框的高，
-   左右拉長就多幾個元素，不會被拉扁。 */
-/** 波浪類線條：線寬不隨長度變粗、只能左右拉、拉長增加元素。 */
-export const WAVE_LIKE_KINDS = new Set(['wave', 'lightning-wave', ...STITCH_LINE_KINDS]);
 SPECIAL_LINE_KINDS.add('stitch-plus'); SPECIAL_LINE_KINDS.add('stitch-x'); SPECIAL_LINE_KINDS.add('slash');
-/** 刺繡線條的間距（滑桿 0～100）預設值 */
-/** 調間距時元素數量不變：回傳新的寬（框跟著變寬變窄） */
-export const stitchWidthForGap = (kind: string, w: number, h: number, oldGap: number, newGap: number) => {
-  const a = h * .4, p0 = stitchPitch(kind, h, oldGap), p1 = stitchPitch(kind, h, newGap);
-  if (kind === 'slash') { const n = Math.max(1, Math.round(Math.max(0, w - a * 2) / p0) + 1); return a * 2 + (n - 1) * p1; }
-  return Math.max(1, Math.round(w / p0)) * p1;
-};
-/** 把間距帶進路徑用的 kind（shapePathD 認得 'stitch-plus~30'）；其他圖形原樣 */
-/** 間距滑桿：連續值（不取整數），拉起來像文字間距一樣順 */
-/** 線條「間距」滑桿。拖動中數字由這顆自己顯示：呼叫端走即時通道時，狀態要放開才更新 */
-/** 拍立得邊框的規格選擇：每一顆畫出那個規格真實比例的小卡片（窗口、厚邊），下面是名稱 */
-export const PolaroidFormatPicker = ({ value, onPick }: { value?: string; onPick: (id: string) => void }) => {
-  const cur = value || POLAROID_DEFAULT_FORMAT;
-  return (
-    /* 六種排成一排 */
-    <div className="grid grid-cols-6 gap-1">
-      {POLAROID_FORMATS.map(f => {
-        const [cw, ch] = f.card, G = polaroidGeom(cw, ch, f.id);
-        const S = 26 / Math.max(cw, ch), W = cw * S, H = ch * S, on = f.id === cur;
-        // 兩行：上面是牌子（Polaroid／Instax），下面是款式
-        const [brand, ...rest] = f.label.split(' ');
-        const lines = [brand, rest.join(' ')].filter(Boolean);
-        return (
-          <button key={f.id} type="button" aria-pressed={on} aria-label={f.label} onClick={() => onPick(f.id)}
-            className={`min-w-0 flex flex-col items-center gap-1 rounded-[9px] pt-2 pb-1.5 px-0.5 border transition-colors ${on ? 'border-white bg-white/10' : 'border-white/10'}`}>
-            <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-              <g transform={`translate(${(28 - W) / 2} ${(28 - H) / 2})`}>
-                <rect x="0" y="0" width={W} height={H} rx={f.cr * S} fill="currentColor" opacity={on ? .95 : .7} />
-                {G.wins.map((r, i) => <rect key={i} x={r.x * S} y={r.y * S} width={r.w * S} height={r.h * S} rx={f.wr * S} fill="#111" />)}
-              </g>
-            </svg>
-            <span className={`min-h-[20px] flex flex-col justify-center text-[8px] font-bold leading-tight text-center ${on ? 'text-white' : 'text-white/60'}`}>{lines.map((t, i) => <span key={i} className="block whitespace-nowrap">{t}</span>)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-};
-/** 拍立得裡的照片：導入／換一張／移除（創意拼圖、跨頁拼圖共用）。
-    大小、位置不用滑桿：在畫面上選中照片後直接拖動、兩指縮放 */
-export const PolaroidPhotoControls = ({ opts, onChange, slider }: {
-  opts?: FrameOpts; onChange: (d: Partial<FrameOpts>) => void;
-  slider?: unknown;
-}) => {
-  const input = React.useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = React.useState(false);
-  const o = opts || {};
-  const booth = o.fmt === 'photobooth';
-  const n = booth ? 4 : 1, cur = Math.min(n - 1, o.cell ?? 0);
-  const has = !!o.imageSrc;
-  // 只看每一格「現在」的照片（目前這一格看最外層；cells 裡那一格可能是換格前留下的舊資料）
-  const anyPhoto = Array.from({ length: n }, (_, i) => photoCellOf(o, i).imageSrc).some(Boolean);
-  /* 拍貼機：一次可以選好幾張，從目前這一格開始往下填；只有一格的規格只取第一張 */
-  const pick = async (fl?: FileList | null) => {
-    const files = [...(fl || [])].slice(0, n);
-    if (!files.length) return;
-    setBusy(true);
-    try {
-      const urls = files.map(f => URL.createObjectURL(f));
-      await Promise.all(urls.map(loadFramePhoto));
-      if (!booth) { onChange({ imageSrc: urls[0], imageZoom: 1, imageX: 0, imageY: 0 }); return; }
-      const cells = [...(o.cells || [])];
-      cells[cur] = photoCellOf(o, cur);
-      urls.forEach((u, k) => { cells[(cur + k) % n] = { imageSrc: u, imageZoom: 1, imageX: 0, imageY: 0 }; });
-      const c = cells[cur];
-      onChange({ cells, cell: cur, imageSrc: c.imageSrc, imageZoom: c.imageZoom, imageX: c.imageX, imageY: c.imageY });
-    } finally { setBusy(false); if (input.current) input.current.value = ''; }
-  };
-  return (
-    <div className="space-y-3">
-      <input ref={input} type="file" data-allow-alpha="" accept="image/*" multiple={booth} className="hidden" onChange={e => pick(e.target.files)} />
-      <div className="flex gap-2">
-        <button type="button" disabled={busy} onClick={() => input.current?.click()}
-          className="flex-1 h-10 rounded-[10px] bg-white text-black text-[12px] font-bold active:scale-[0.98] transition-transform disabled:opacity-60">
-          {busy ? '載入中…' : has ? '更換照片' : '導入照片'}
-        </button>
-        {has && <button type="button" onClick={() => onChange({ imageSrc: undefined, imageZoom: undefined, imageX: undefined, imageY: undefined })}
-          className="h-10 px-4 rounded-[10px] border border-white/15 text-white/70 text-[12px] font-bold active:scale-[0.98] transition-transform">移除</button>}
-      </div>
-      {booth && anyPhoto && (
-        /* 導入過照片才出現、放在按鈕下面。四格：點一格就是在調那一格（導入、更換、移除、在畫面上拖動縮放） */
-        <div className="grid grid-cols-4 gap-1.5">
-          {Array.from({ length: n }, (_, i) => {
-            const c = photoCellOf(o, i), on = i === cur;
-            return (
-              <button key={i} type="button" aria-label={`第 ${i + 1} 格`} aria-pressed={on}
-                onClick={() => { if (!on) onChange(switchPhotoCell(o, i)); }}
-                className={`relative h-12 rounded-[8px] overflow-hidden border transition-colors ${on ? 'border-white' : 'border-white/10'}`}>
-                {c.imageSrc
-                  ? <img src={c.imageSrc} alt="" className="absolute inset-0 w-full h-full object-cover" />
-                  : null}
-                <span className={`absolute inset-0 flex items-center justify-center text-[12px] font-bold ${c.imageSrc ? 'text-white [text-shadow:0_1px_3px_rgba(0,0,0,.8)]' : on ? 'text-white' : 'text-white/50'}`}>{i + 1}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-};
-/* ── 跨頁拼圖：拍立得裡的照片選中時的操作層 ──────────────────────────
-   蓋在工作區上面（透明），接住所有手勢：一指拖動＝移動照片、兩指＝縮放、
-   原地點一下＝什麼都不選。照片的虛線框畫在一張固定在螢幕上的 SVG 裡（不擋手勢）。
-   物件畫面上的位置用它的外接框中心＋旋轉＋縮放換算（見 polaScreenGeo）。 */
-const polaScreenGeo = (img: FloatingImage) => {
-  const el = document.querySelector(`[data-floating-id="${img.id}"]`) as HTMLElement | null;
-  if (!el) return null;
-  const r = el.getBoundingClientRect(), rot = (img.rotation || 0) * Math.PI / 180;
-  const W = img.width * (img.scale || 1), H = img.height * (img.scale || 1);
-  const k = r.width / Math.max(1e-6, Math.abs(Math.cos(rot)) * W + Math.abs(Math.sin(rot)) * H);
-  return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, k, rot, W, H, sc: img.scale || 1 };
-};
-type PolaGeo = NonNullable<ReturnType<typeof polaScreenGeo>>;
-/** 螢幕上的點 → 物件自己的座標（0～width、0～height，沒轉之前） */
-const polaToLocal = (g: PolaGeo, px: number, py: number) => {
-  const dx = (px - g.cx) / g.k, dy = (py - g.cy) / g.k, c = Math.cos(-g.rot), s = Math.sin(-g.rot);
-  return { x: (dx * c - dy * s + g.W / 2) / g.sc, y: (dx * s + dy * c + g.H / 2) / g.sc };
-};
-const polaToScreen = (g: PolaGeo, X: number, Y: number) => {
-  const lx = X * g.sc - g.W / 2, ly = Y * g.sc - g.H / 2, c = Math.cos(g.rot), s = Math.sin(g.rot);
-  return { x: g.cx + (lx * c - ly * s) * g.k, y: g.cy + (lx * s + ly * c) * g.k };
-};
-const PolaPhotoLayer: React.FC<{ img: FloatingImage; onPatch: (o: FrameOpts) => void; onExit: () => void }> = ({ img, onPatch, onExit }) => {
-  const tapAt = React.useRef<{ x: number; y: number } | null>(null);
-  const pts = React.useRef(new Map<number, { x: number; y: number }>());
-  const gest = React.useRef<any>(null);
-  const [, tick] = React.useState(0);
-  React.useLayoutEffect(() => { const id = requestAnimationFrame(() => tick(n => n + 1)); return () => cancelAnimationFrame(id); }, [img]);
-  const g = typeof document !== 'undefined' ? polaScreenGeo(img) : null;
-  const r = g ? polaroidPhotoRect(img.width, img.height, img.shapeFrameOpts || {}) : null;
-  // 虛線框框住照片窗口（不是整張照片）
-  const poly = g && r ? [[r.win.x, r.win.y], [r.win.x + r.win.w, r.win.y], [r.win.x + r.win.w, r.win.y + r.win.h], [r.win.x, r.win.y + r.win.h]].map(([X, Y]) => polaToScreen(g, X, Y)) : null;
-  const opts = () => img.shapeFrameOpts || {};
-  const start = () => {
-    const list = [...pts.current.values()], o = opts();
-    if (list.length >= 2) gest.current = { mode: 'pinch', d0: Math.max(1, Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y)), z0: o.imageZoom ?? 1, moved: true };
-    else if (list.length === 1) gest.current = { mode: 'pan', sx: list[0].x, sy: list[0].y, ix0: o.imageX ?? 0, iy0: o.imageY ?? 0, moved: false };
-  };
-  return (
-    <>
-      <div className="absolute inset-0 z-[95]" style={{ touchAction: 'none' }}
-        onPointerDown={e => { e.stopPropagation(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); tapAt.current = { x: e.clientX, y: e.clientY }; start(); }}
-        onPointerMove={e => {
-          if (!pts.current.has(e.pointerId)) return;
-          e.stopPropagation();
-          pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          const G = gest.current, geo = polaScreenGeo(img);
-          if (!G || !geo || G.mode === 'done') return;
-          const o = { ...opts() };
-          if (G.mode === 'pan' && pts.current.size >= 2) { start(); return; }
-          if (G.mode === 'pinch') {
-            const l = [...pts.current.values()]; if (l.length < 2) return;
-            o.imageZoom = Math.max(1, Math.min(4, G.z0 * Math.hypot(l[0].x - l[1].x, l[0].y - l[1].y) / G.d0));
-          } else {
-            const dx = e.clientX - G.sx, dy = e.clientY - G.sy;
-            if (!G.moved && Math.hypot(dx, dy) < 6) return;
-            G.moved = true;
-            const c = Math.cos(-geo.rot), s = Math.sin(-geo.rot);
-            const lx = (dx * c - dy * s) / geo.k / geo.sc, ly = (dx * s + dy * c) / geo.k / geo.sc;
-            const rr = polaroidPhotoRect(img.width, img.height, { ...o, imageX: G.ix0, imageY: G.iy0 }); if (!rr) return;
-            o.imageX = rr.ox > .01 ? Math.max(-1, Math.min(1, G.ix0 + lx / rr.ox)) : 0;
-            o.imageY = rr.oy > .01 ? Math.max(-1, Math.min(1, G.iy0 + ly / rr.oy)) : 0;
-          }
-          onPatch(o);
-        }}
-        onPointerUp={e => {
-          if (!pts.current.has(e.pointerId)) return;
-          e.stopPropagation();
-          pts.current.delete(e.pointerId);
-          const G = gest.current;
-          // 原地點一下＝什麼都不選（不是退回選中拍立得）
-          if (G && G.mode === 'pan' && !G.moved && pts.current.size === 0) {
-            gest.current = null;
-            // 拍貼機：點到另一格有照片的窗口 → 換成選中那一格
-            const geo = polaScreenGeo(img), o = opts();
-            if (geo && tapAt.current) {
-              const p = polaToLocal(geo, tapAt.current.x, tapAt.current.y), hit = photoCellHit(img.width, img.height, o, p.x, p.y);
-              if (hit >= 0 && hit !== (o.cell ?? 0)) { onPatch({ ...o, ...switchPhotoCell(o, hit) }); return; }
-            }
-            onExit(); return;
-          }
-          // 兩指放開一指：剩下那一指不要接著變成拖動
-          gest.current = pts.current.size ? { mode: 'done' } : null;
-        }}
-        onPointerCancel={e => { pts.current.delete(e.pointerId); gest.current = pts.current.size ? { mode: 'done' } : null; }}
-      />
-      {poly && <svg className="fixed inset-0 pointer-events-none z-[96]" width="100%" height="100%" style={{ overflow: 'visible' }} aria-hidden="true">
-        <polygon points={poly.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#FFFFFF" strokeWidth={0.9} strokeDasharray="4.8 4.8"
-          style={{ filter: 'drop-shadow(0 0 1.5px rgba(0,0,0,0.35))' }} />
-      </svg>}
-    </>
-  );
-};
-export const GapSlider = ({ value, onValue, onInteraction }: { value: number; onValue: (v: number) => void; onInteraction?: (b: boolean) => void }) => {
-  const [shown, setShown] = React.useState(value);
-  const dragging = React.useRef(false);
-  React.useEffect(() => { if (!dragging.current) setShown(value); }, [value]);
-  return (
-  <div className="space-y-1.5">
-    <div className="flex justify-between items-center">
-      <span className="text-[11px] font-bold text-white/70">間距</span>
-      <span className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded text-white">{Math.round(shown)}</span>
-    </div>
-    <div className="slider-wrap" style={{ height: 16 }}>
-      <SmoothRange min={0} max={100} step={0.01} value={value} onValue={v => { setShown(v); onValue(v); }}
-        onInteractionChange={a => { dragging.current = a; onInteraction?.(a); if (!a) setShown(value); }} className="premium-slider w-full" style={{ touchAction: 'none' }} />
-    </div>
-  </div>
-  );
-};
-/** 線條類（直線、波浪、閃電、刺繡、斜線）外描邊的單邊寬度：照「線本身的粗細」算，
-    同樣的描邊數值在不同長度的線上看起來一樣粗（創意拼圖、跨頁拼圖同一條式子） */
-export const lineOutlineW = (strokeW: number | undefined, lw: number) => Math.min(8, Math.max(0, strokeW || 0)) / 6 * lw;
-/** 線條類的外描邊：形狀跟線條本身一致 —— 轉角用本體同一種接法與尖角上限（閃電的折角不會變圓），
-    線頭跟本體一樣是平頭，再沿線頭方向補一段跟描邊一樣寬的平整外框。畫在本體底下。 */
-export const strokeLineOutline = (ctx: CanvasRenderingContext2D, path: Path2D, d: string, kind: string, w: number, h: number,
-  lw: number, sw: number, color: string) => {
-  if (!(sw > 0)) return;
-  ctx.save();
-  ctx.setLineDash([]);
-  ctx.lineJoin = kind === 'line' ? 'round' : 'miter';
-  ctx.miterLimit = shapeMiterLimit(w, h);
-  ctx.lineCap = 'butt';
-  ctx.strokeStyle = color; ctx.lineWidth = lw + sw * 2;
-  ctx.stroke(path);
-  const half = lw / 2 + sw;
-  ctx.fillStyle = color;
-  for (const e of lineEndsOf(d)) {
-    const nx = -e.ty, ny = e.tx;
-    ctx.beginPath();
-    ctx.moveTo(e.x + nx * half, e.y + ny * half);
-    ctx.lineTo(e.x + nx * half + e.tx * sw, e.y + ny * half + e.ty * sw);
-    ctx.lineTo(e.x - nx * half + e.tx * sw, e.y - ny * half + e.ty * sw);
-    ctx.lineTo(e.x - nx * half, e.y - ny * half);
-    ctx.closePath(); ctx.fill();
-  }
-  ctx.restore();
-};
-/** 線條類貼圖的發光上限：原本的 40%（滑桿照樣 0～100）。創意拼圖、跨頁拼圖共用 */
-export const LINE_GLOW_CAP = 0.2;   // 線條發光最大值（再減半）
-/** 網格類貼圖的發光上限：原本的 10%（滑桿照樣 0～100，能調得更細） */
-export const GRID_GLOW_CAP = 0.1;
-/** 線條類的粗細：滑桿 0～100 對到原本的 10～100（lineW 1～10） */
-export const lineWFromUi = (v: number) => (10 + Math.max(0, Math.min(100, v)) * 0.9) / 10;
-export const lineWToUi = (w: number) => Math.max(0, Math.min(100, Math.round((w * 10 - 10) / 0.9)));
-const SHAPE_BASE_LINEW = (kind: string) =>
-  WAVE_LIKE_KINDS.has(kind) ? 2.5 : (kind === 'line' ? 4 : 6);
-/** 新增圖形的粗細。線條類停在滑桿的 5 的倍數上（直線 35、波浪與刺繡 15），兩個工具一樣 */
-export const SHAPE_DEFAULT_LINEW = (kind: string) =>
-  SPECIAL_LINE_KINDS.has(kind) ? lineWFromUi(Math.round(lineWToUi(SHAPE_BASE_LINEW(kind)) / 5) * 5) : SHAPE_BASE_LINEW(kind);
-/** 生成時佔頁面短邊的比例。線條保持原本的長度，其餘一律減半。 */
-export const SHAPE_DEFAULT_RATIO = (kind: string) =>
-  // 樂譜：細節很多，新增時要大一點才看得清楚（短邊的 60%）
-  isScoreKind(kind) ? 0.6 : isFancyKind(kind) ? 0.45 : WAVE_LIKE_KINDS.has(kind) ? 0.576 : (kind === 'line' ? 0.24 : 0.15);
-/** 雙色方形的外層略深，白色內圖案在新增後與小按鈕上都能一眼辨認。 */
-export const shapeDefaultColorFor = (kind: string) =>
-  // 拍立得：相紙預設白色（畫出來會是微微偏暖的相紙白）
-  kind === 'frame-polaroid' ? '#FFFFFF' : DUAL_COLOR_SHAPE_KINDS.has(kind) ? '#C4D1C6' : SHAPE_DEFAULT_COLOR;
-
-/** 四邊擠壓白名單：實心前 11 顆、邊框前 16 顆。 */
-const STRETCH_SOLID_KINDS = new Set([
-  'circle', 'square', 'rounded', 'triangle', 'diamond', 'diamond-n',
-  'pentagon', 'hexagon', 'star', 'star-rounded', 'heart', 'heart-classic', 'heart-icon', 'hexstar',
-  'square-star-dual', 'square-heart-dual', 'square-star-cutout', 'square-heart-cutout',
-  'circle-star-dual', 'circle-heart-dual', 'circle-star-cutout', 'circle-heart-cutout',
-  ...Object.keys(PUZZLE_PIECES), ...BUBBLE_KINDS, ...SCORE_KINDS, ...FANCY_KINDS,
-  'heart-double', 'star-double', 'arrow', 'arrow-double', 'sparkle4', 'spinner',
-  'blur-star', 'blur-star-rounded', 'blur-heart', 'blur-circle', 'blur-cross-star', 'blur-square', 'blur-sparkle4',
-]);
-const STRETCH_OUTLINE_KINDS = new Set([
-  'circle', 'square', 'rounded', 'triangle', 'diamond', 'diamond-n',
-  'pentagon', 'hexagon', 'star', 'star8', 'heart', 'heart-classic', 'heart-icon', 'hexstar', 'ellipse', 'arrow', 'arrow-double', 'sparkle4',
-  'track-select', 'track-select8', 'track-cross',
-]);
-export const shapeSupportsStretch = (shape: string | undefined, filled: boolean | undefined, holeType?: string) => {
-  if(isBackdropMask(shape))return true;
-  // 拍立得：卡片比例是固定的實物比例，不能被拉扁（只能等比縮放）
-  if (shape === 'frame-polaroid') return false;
-  if (isFrameShape(shape)) return true;
-  if (!shape || shape === 'line') return false;
-  if (WAVE_LIKE_KINDS.has(shape) || GRID_SHAPE_KINDS.has(shape)) return true;
-  if (shape === 'hole') return holeCanStretch(holeType, filled);
-  return filled ? STRETCH_SOLID_KINDS.has(shape) : STRETCH_OUTLINE_KINDS.has(shape);
-};
-/** 邊框類的發光上限是實心的六成；滑桿看起來一樣是 0～100 */
-export const OUTLINE_GLOW_SCALE = 0.6;
-export const shapeGlowToUi = (g: number | boolean | undefined, outline: boolean) =>
-  outline ? Math.min(100, Math.round(glowAmount(g) * 100 / (3 * OUTLINE_GLOW_SCALE))) : glowToUi(g);
-export const shapeGlowFromUi = (v: number, outline: boolean) => outline ? Math.max(0, Math.min(100, v)) * 3 * OUTLINE_GLOW_SCALE : glowFromUi(v);
-/** 邊框類的紋理沒有條紋（懸空在框裡面，見 paintTextureInsideOutline） */
-export const shapeTexOptions = (kind?: string, filled?: boolean) =>
-  // 拍立得：沒有條紋（相紙上只給點點、星星、愛心、格紋）
-  kind === 'frame-polaroid' ? TEX_OPTIONS.filter(([id]) => id !== 'stripe') :
-  kind === 'frame-speed' || kind === 'frame-scatter' || kind === 'frame-scatter-tb' ? [] : isOutlineShape(kind, filled) ? TEX_OPTIONS.filter(([id]) => id !== 'stripe' && id !== 'gingham') : TEX_OPTIONS;
-/** 不給調紋理的圖形（圖形選單上的 id，例如 'star-f'、'hole-love'）。排序工具的「紋理」頁可以挑，複製給 Claude 改這裡 */
-export const NO_TEXTURE_SHAPE_IDS: string[] = ['spinner-f', 'hole-seagrass', 'burst-dash-f', 'hole-burst', 'hole-snow'];
-const texKey = (kind?: string, filled?: boolean, hole?: string) =>
-  `${kind || ''}|${filled === false ? 0 : 1}|${kind === 'hole' ? hole || '' : ''}`;
-let noTexKeys: Set<string> | null = null;
-/** 這個圖形是不是被設成「不給調紋理」 */
-/** 描邊上限：花式排列只有一般的 15%（滑桿一樣顯示 0～100） */
-const PATTERN_NONE = { type: 'none', color: '#A8DDE6', size: 50, gap: 20 };
-export const strokeCapOf = (kind?: string) => isFancyKind(kind || '') ? 1.2 : 8;
-export const shapeTexDisabled = (kind?: string, filled?: boolean, hole?: string) => {
-  if (isFancyKind(kind || '')) return true; // 花式排列不給紋理
-  if (!NO_TEXTURE_SHAPE_IDS.length) return false;
-  if (!noTexKeys) noTexKeys = new Set(shapePickerSections().flatMap(([, items]) => items as any[])
-    .filter(it => NO_TEXTURE_SHAPE_IDS.includes(it.id)).map(it => texKey(it.kind, it.filled, it.hole)));
-  return noTexKeys.has(texKey(kind, filled, hole));
-};
-/** 面板上會不會出現「紋理」那一格（不算 NO_TEXTURE_SHAPE_IDS）—— 跟兩個工具的圖形面板同一組條件 */
-export const shapeTexAvailable = (kind?: string, filled?: boolean, hole?: string) =>
-  !SPECIAL_LINE_KINDS.has(kind || '') && !GRID_SHAPE_KINDS.has(kind || '') && !isBlurShape(kind) && !isFancyKind(kind)
-  && !(kind === 'hole' && String(hole || '').startsWith('sb-')) && !isBackdropMask(kind || '')
-  && shapeTexOptions(kind, filled === false ? false : !!filled).length > 0;
-/** 選中框（四角實心小方塊）不給虛線 */
-export const shapeHasNoDash = (kind?: string) => kind === 'track-select' || kind === 'track-select8';
-/** 「箭身長度」滑桿。跟四邊擠壓是分開的兩件事：
-    滑桿量的是「沒被擠壓過」的那支箭（bw,bh＝textureBase）——箭身長度＝原始高度的百分之幾。
-    四邊擠壓只改現在的框（w,h），整支箭一起拉長拉扁，滑桿的數字不會跟著變；
-    拉滑桿只改原始箭身，擠壓的比例原封不動。 */
-const arrowGeom = (kind: string | undefined, w: number, h: number, bw: number, bh: number) => {
-  const n = kind === 'arrow-double' ? 2 : 1, kx = w / Math.max(1e-6, bw);
-  const hl0 = Math.min(bh * 0.5, bw * (n === 2 ? 0.5 : 1));
-  return { n, kx, hl0, head: hl0 * kx };
-};
-export const arrowShaftUi = (w: number, h: number, kind?: string, bw = w, bh = h) => {
-  const g = arrowGeom(kind, w, h, bw, bh);
-  return Math.max(0, Math.round((bw - g.n * g.hl0) / Math.max(1e-6, bh) * 100));
-};
-/** 拉滑桿：原始箭頭不變、只改原始箭身，再套回同一個擠壓比例 → 回傳新的寬度與新的原始寬度 */
-export const arrowResize = (w: number, h: number, shaftUi: number, kind?: string, bw = w, bh = h) => {
-  const g = arrowGeom(kind, w, h, bw, bh);
-  const hl0 = bh * 0.5;
-  const nb = Math.max(bh * 0.05, g.n * hl0 + Math.max(0, shaftUi) / 100 * bh);
-  return { w: nb * g.kx, baseW: nb };
-};
-
-/** 「新增圖形」清單。rot 是按鈕與圖形都要轉的角度，ratio 是高度佔寬度的比例 */
-export type ShapeItem = { id: string; kind: string; filled: boolean; rot?: number; ratio?: number; glyphRatio?: number; glyphGap?: number };
-/** 「新增圖形」選單的五個區塊。創意拼圖與跨頁拼圖都用這一個，順序寫在 utils/pickerOrder.ts。 */
-/** 新分類「邊框」：霧白邊框（亮角那種霧，但四個邊也有） */
-export const shapePickerSections = () => {
-  const A = ADD_SHAPE_ITEMS, plain = (i: ShapeItem) => !GRID_SHAPE_KINDS.has(i.kind) && !SPECIAL_LINE_KINDS.has(i.kind);
-  const pools: Record<ShapeSection, any[]> = {
-    solid: [...A.filter(i => i.filled && plain(i)), HOLE_ITEM_CROSS, ...HOLE_ITEMS_EXTRA],
-    outline: [...A.filter(i => !i.filled && plain(i)), HOLE_ITEM_CROSS_O],
-    // 新的五種邊框先放在排序工具的「邊框」頁試，App 裡先只有霧白邊框
-    frame: FRAME_ITEMS.filter(i => ['mist-frame', 'mist-frame-tb', 'frame-speed', 'frame-scatter', 'frame-scatter-tb', 'frame-polaroid'].includes(i.kind)) as ShapeItem[],
-    burst: [...STAR_BURST_ITEMS],
-    line: A.filter(i => SPECIAL_LINE_KINDS.has(i.kind)),
-    grid: A.filter(i => GRID_SHAPE_KINDS.has(i.kind)),
-    mask: [...MASK_SHAPE_ITEMS],
-    puzzle: PUZZLE_ITEMS,
-    bubble: BUBBLE_ITEMS,
-    score: SCORE_ITEMS,
-    fancy: FANCY_ITEMS,
-  };
-  return SHAPE_SECTIONS.map(([key, label]) => [label, orderBy(pools[key], SHAPE_ORDER[key])] as const);
-};
-/** 「拼圖」分類（只有實心、可換顏色），形狀在 utils/puzzleShapes.ts */
-export const PUZZLE_ITEMS: ShapeItem[] = Object.keys(PUZZLE_PIECES).map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: puzzleRatio(k) }));
-/** 「對話框」分類：六個實心、六個空心（同樣的形狀，空心只畫外輪廓；都只能調顏色、發光），形狀在 utils/bubbleShapes.ts */
-export const BUBBLE_ITEMS: ShapeItem[] = [
-  ...BUBBLE_KINDS.map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: bubbleRatio(k) })),
-  ...BUBBLE_KINDS.map(k => ({ id: `${k}-o`, kind: k, filled: false, ratio: bubbleRatio(k) })),
-];
-/** 「樂譜」分類（只有實心、可換顏色），形狀在 utils/scoreShapes.ts */
-export const SCORE_ITEMS: ShapeItem[] = SCORE_KINDS.map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: scoreRatio(k) }));
-/** 「花式排列」分類（很多個小星星排成一個整體，只有實心、可換顏色），排法在 utils/fancyShapes.ts */
-export const FANCY_ITEMS: ShapeItem[] = FANCY_KINDS.map(k => ({ id: `${k}-f`, kind: k, filled: true, ratio: fancyRatio(k) }));
-export const ADD_SHAPE_ITEMS: ShapeItem[] = [
-  // 實心
-  { id: 'circle-f', kind: 'circle', filled: true },
-  { id: 'square-f', kind: 'square', filled: true },
-  { id: 'rounded-f', kind: 'rounded', filled: true },
-  { id: 'triangle-f', kind: 'triangle', filled: true },
-  { id: 'diamond-f', kind: 'diamond', filled: true },
-  { id: 'diamond-n-f', kind: 'diamond-n', filled: true },
-  { id: 'pentagon-f', kind: 'pentagon', filled: true },
-  { id: 'hexagon-f', kind: 'hexagon', filled: true },
-  { id: 'star-f', kind: 'star', filled: true },
-  { id: 'star-rounded-f', kind: 'star-rounded', filled: true },
-  { id: 'star-double-f', kind: 'star-double', filled: true },
-  { id: 'heart-f', kind: 'heart', filled: true, ratio: 0.93 },
-  { id: 'hexstar-f', kind: 'hexstar', filled: true },
-  { id: 'arrow-f', kind: 'arrow', filled: true },
-  { id: 'arrow-double-f', kind: 'arrow-double', filled: true, ratio: 0.5 },
-  { id: 'burst-dash-f', kind: 'burst-dash', filled: true },
-  { id: 'spinner-f', kind: 'spinner', filled: true },
-  { id: 'sparkle4-f', kind: 'sparkle4', filled: true },
-  // 整顆高斯模糊的版本（不是羽化：羽化會把邊緣往內吃，圖形看起來變小）
-  { id: 'blur-star-f', kind: 'blur-star', filled: true },
-  { id: 'blur-star-rounded-f', kind: 'blur-star-rounded', filled: true },
-  { id: 'blur-heart-f', kind: 'blur-heart', filled: true, ratio: 0.93 },
-  { id: 'blur-circle-f', kind: 'blur-circle', filled: true },
-  { id: 'blur-cross-star-f', kind: 'blur-cross-star', filled: true },
-  // 模糊方形不再出現在清單（舊作品照常顯示）；換成模糊的弧形四角星
-  { id: 'blur-sparkle4-f', kind: 'blur-sparkle4', filled: true },
-  /* 最後一排複合實心圖形。前兩顆是雙色實心、接著兩顆挖空，最後兩顆
-     是原本愛心／星星外面再加一圈同形細線。 */
-  { id: 'square-star-dual-f', kind: 'square-star-dual', filled: true },
-  { id: 'square-heart-dual-f', kind: 'square-heart-dual', filled: true },
-  { id: 'square-star-cutout-f', kind: 'square-star-cutout', filled: true },
-  { id: 'square-heart-cutout-f', kind: 'square-heart-cutout', filled: true },
-  // 同上四顆，外框換成圓形
-  { id: 'circle-star-dual-f', kind: 'circle-star-dual', filled: true },
-  { id: 'circle-heart-dual-f', kind: 'circle-heart-dual', filled: true },
-  { id: 'circle-star-cutout-f', kind: 'circle-star-cutout', filled: true },
-  { id: 'circle-heart-cutout-f', kind: 'circle-heart-cutout', filled: true },
-  // 細框
-  { id: 'circle-o', kind: 'circle', filled: false },
-  { id: 'square-o', kind: 'square', filled: false },
-  { id: 'rounded-o', kind: 'rounded', filled: false },
-  { id: 'triangle-o', kind: 'triangle', filled: false },
-  { id: 'diamond-o', kind: 'diamond', filled: false },
-  { id: 'pentagon-o', kind: 'pentagon', filled: false },
-  { id: 'star-o', kind: 'star', filled: false },
-  { id: 'star8-o', kind: 'star8', filled: false },
-  { id: 'heart-o', kind: 'heart', filled: false, ratio: 0.93 },
-  { id: 'hexstar-o', kind: 'hexstar', filled: false },
-  { id: 'diamond-n-o', kind: 'diamond-n', filled: false },
-  { id: 'arrow-o', kind: 'arrow', filled: false },
-  { id: 'arrow-double-o', kind: 'arrow-double', filled: false, ratio: 0.5 },
-  { id: 'sparkle4-o', kind: 'sparkle4', filled: false },
-  // 藝術效果「視覺追蹤」的選中框與交叉框（星形橢圓、雲朵已從清單拿掉；舊作品照樣畫得出來）
-  { id: 'track-select-o', kind: 'track-select', filled: false },
-  { id: 'track-select8-o', kind: 'track-select8', filled: false },
-  { id: 'track-cross-o', kind: 'track-cross', filled: false },
-  // 線條
-  { id: 'line-h', kind: 'line', filled: false, rot: 0, ratio: 0.08 },
-  // 刺繡類（實心）：一新增就是橫的，長度約 8 顆
-  { id: 'line-stitch-plus', kind: 'stitch-plus', filled: false, rot: 0, ratio: 0.1417, glyphRatio: 0.206 },
-  { id: 'line-stitch-x', kind: 'stitch-x', filled: false, rot: 0, ratio: 0.1417, glyphRatio: 0.247 },
-  { id: 'line-slash', kind: 'slash', filled: false, rot: 0, ratio: 0.1417, glyphRatio: 0.222, glyphGap: 64 },
-  // 線條一律橫的生成（跟第一條一樣）
-  { id: 'line-wave', kind: 'wave', filled: false, rot: 0, ratio: 0.1417, glyphRatio: 0.17 },
-  { id: 'line-lightning-wave', kind: 'lightning-wave', filled: false, rot: 0, ratio: 0.1417, glyphRatio: 0.17 },
-  // 網格：線／點的尺寸固定；改變外框只會增減重複單位
-  { id: 'grid-horizontal', kind: 'grid-h', filled: false },
-  { id: 'grid-cross', kind: 'grid-cross', filled: false },
-  { id: 'grid-frame', kind: 'grid-frame', filled: false },
-  { id: 'grid-dots-staggered', kind: 'grid-dots-staggered', filled: true },
-  { id: 'grid-dots', kind: 'grid-dots', filled: true },
-  { id: 'grid-dots-fade', kind: 'grid-dots-fade', filled: true },
-  { id: 'grid-dots-fade-diagonal', kind: 'grid-dots-fade-diagonal', filled: true },
-  { id: 'grid-diagonal', kind: 'grid-diag', filled: false },
-  { id: 'grid-diag-cross', kind: 'grid-diag-cross', filled: false },
-  { id: 'grid-plus', kind: 'grid-plus', filled: false },
-  { id: 'grid-orbits', kind: 'grid-orbits', filled: false },
-  { id: 'grid-chevron', kind: 'grid-chevron', filled: false },
-];
-
-/** 與 insetShapePath 完全同一組幾何，供預覽的 SVG 直接使用。 */
-const insetShapeSvgTransform = (
-  kind: 'star' | 'heart', w: number, h: number, inkFraction: number, offsetYFraction = 0,
-) => {
-  const fit = SHAPE_FIT[kind];
-  const sx = (w * inkFraction) / (fit[2] * 100);
-  const sy = (h * inkFraction) / (fit[3] * 100);
-  const inkCx = (fit[0] + fit[2] / 2) * 100;
-  const inkCy = (fit[1] + fit[3] / 2) * 100;
-  return `matrix(${r3(sx)} 0 0 ${r3(sy)} ${r3(w / 2 - inkCx * sx)} ${r3(h / 2 - inkCy * sy + h * offsetYFraction)})`;
-};
-
-/** 個別圖案的加大倍率。星形是實心面積最少的一個，稍微放大一點才看得清楚。
-    1.1 ＝ 長邊從 20px 變成 22px。 */
-const GLYPH_ZOOM: Record<string, number> = { star: 1.1, star8: 1.22, 'cloud-oval': 1.3 };
-
-/**
- * 「新增圖形」按鈕上的小圖。
- *
- * 刻意不用圖示字型：專案裡的 Material Symbols 是**子集**（只打包了有用到的字），
- * pentagon、hexagon、favorite、horizontal_rule 這幾個根本不在裡面 ——
- * 用了就會直接把英文字印在按鈕上，還會撐爆格子蓋到隔壁那顆。
- * 改成用 shapePathD 自己畫：按鈕上看到的形狀、實心／細框、角度，
- * 就是按下去之後真的會加進畫面的那一個，一模一樣。
- *
- * 畫法：先照外框畫一次，再用 SHAPE_FIT 把「真正有畫到的那一塊」
- * 縮放並平移到 24×24 的正中央 —— 所以每一顆按鈕的圖案都在正中心。
- */
-/** 散落圖形邊框：多選要散在四周的圖形（至少留一種） */
-const SCATTER_SECTION_LABELS: string[] = ['實心', '空心', '星芒'];
-/** 跟「新增圖形」選單同一顆按鈕的樣子（同大小、同圖示），選中的是白底 */
-const ScatterKindBtn = React.memo(({ it, on, toggle }: { it: ShapeItem; on: boolean; toggle: (id: string) => void }) => (
-  <button aria-label={it.id} aria-pressed={on} onClick={() => toggle(it.id)}
-    className={`h-11 rounded-[10px] border active:scale-95 transition-colors flex items-center justify-center ${on ? 'bg-white border-white text-black' : 'bg-white/5 border-white/10 text-white/85'}`}>
-    {(it as any).hole ? <HoleGlyph s={(it as any).hole} filled={(it as any).filled} /> : <ShapeGlyph item={it} />}
-  </button>
-));
-export const ScatterKindsPicker: React.FC<{ value?: string[]; onChange: (k: string[]) => void; onShuffle?: () => void }> = React.memo(({ value, onChange, onShuffle }) => {
-  // 舊資料只存形狀名（star），當成實心那顆（star-f）
-  const groups = React.useMemo(() => shapePickerSections().filter(([label]) => SCATTER_SECTION_LABELS.includes(label))
-    .map(([label, items]) => [label, items as ShapeItem[]] as const), []);
-  const all = React.useMemo(() => new Set(groups.flatMap(([, items]) => items.map(i => i.id))), [groups]);
-  const kinds = (value?.length ? value : SCATTER_KINDS_DEFAULT).map(k => all.has(k) ? k : `${k}-f`);
-  // 按鈕本身不跟著滑桿重畫：點下去才讀最新的選取（存在 ref 裡）
-  const ref = React.useRef({ kinds, onChange });
-  ref.current = { kinds, onChange };
-  const toggle = React.useCallback((id: string) => {
-    const { kinds: ks, onChange: oc } = ref.current, on = ks.includes(id);
-    oc(on ? (ks.length > 1 ? ks.filter(x => x !== id) : ks) : [...ks, id]);
-  }, []);
-  return (
-    <div className="pt-1 pb-2" data-scatter-kinds>
-      {/* 跟藝術效果（遮罩頁）的「隨機分佈」同一種樣式：細框、灰字、整排寬，點下去框線亮一下再淡回去 */}
-      {onShuffle && <div className="mb-3">
-        <button data-scatter-shuffle
-          onClick={e => {
-            const el = e.currentTarget;
-            el.getAnimations().forEach(a => a.cancel());
-            el.animate([{ borderColor: '#ffffffb3' }, { borderColor: '#ffffff16' }], { duration: 260, easing: 'ease-out' });
-            onShuffle();
-          }}
-          className="w-full h-10 text-[13px] whitespace-nowrap border border-[#ffffff16] rounded-[8px] text-[#aaa] bg-transparent text-center">隨機分佈</button>
-      </div>}
-      {groups.map(([label, items]) => (
-        <div key={label} className="mb-3">
-          <div className="text-[9px] font-bold text-[#666] mb-1.5 tracking-widest">{label}（可多選）</div>
-          <div className="grid grid-cols-6 gap-2">
-            {items.map(it => <ScatterKindBtn key={it.id} it={it} on={kinds.includes(it.id)} toggle={toggle} />)}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-});
-/* 模糊類小圖的快取：同一顆只糊一次（4 倍解析度、白色，拿來當遮罩），跟 SVG 版的位置、糊的程度一樣 */
-const blurGlyphCache = new Map<string, string>();
-const blurGlyphURL = (kind: string, d: string, VB: number, k: number, rot: number, ccx: number, ccy: number, sigma: number) => {
-  const key = `${kind}|${VB}|${k}|${rot}`;
-  const hit = blurGlyphCache.get(key);
-  if (hit !== undefined) return hit;
-  let url = '';
-  try {
-    const SC = 4, S = Math.round(VB * 2 * SC);
-    const c = document.createElement('canvas'); c.width = c.height = S;
-    const g = c.getContext('2d', { willReadFrequently: true } as any) as CanvasRenderingContext2D;
-    g.translate(S / 2, S / 2); g.scale(SC * k, SC * k);
-    if (rot) g.rotate(rot * Math.PI / 180);
-    g.translate(-ccx, -ccy);
-    g.fillStyle = '#000'; g.fill(new Path2D(d));
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    // 三次盒狀模糊 ≈ 高斯：σ² ≈ r(r+1)，σ 是 SVG 的 stdDeviation 換成畫布像素
-    const sp = sigma * k * SC, rr = Math.max(1, Math.round((Math.sqrt(4 * sp * sp + 1) - 1) / 2));
-    blurAlpha(c, rr, '#FFFFFF');
-    url = c.toDataURL();
-    preDecodeIcon(url);
-  } catch { url = ''; }
-  blurGlyphCache.set(key, url);
-  return url;
-};
-/* 圖片類的小圖（星芒、模糊圖形、<333* 等）先解碼好留著：
-   Safari 對遮罩用的圖片是捲到畫面上才解碼，看起來就是「滑到哪才載到哪」 */
-const decodedIcons: HTMLImageElement[] = [];
-const decodedIconSrc = new Set<string>();
-export const preDecodeIcon = (src?: string) => {
-  if (!src || decodedIconSrc.has(src) || typeof Image === 'undefined') return;
-  decodedIconSrc.add(src);
-  const im = new Image(); im.src = src; decodedIcons.push(im);
-  im.decode?.().catch(() => {});
-};
-/** 「新增圖形」整片清單：拖動、擠壓時工具每一格都重畫，清單用 memo 包起來就不會跟著重建 */
-export const GridShapePicker = React.memo(({ onPick }: { onPick: (it: any) => void }) => (
-  <>
-    {shapePickerSections().map(([label, list]) => (
-      <div key={label} className="mb-3">
-        <div className="text-[9px] font-bold text-[#666] mb-1.5 tracking-widest">{label}</div>
-        <div className="grid grid-cols-6 gap-2">
-          {list.map(it => (
-            <button
-              key={it.id}
-              onClick={() => onPick(it)}
-              aria-label={'label' in it ? String(it.label) : it.id}
-              title={'label' in it ? String(it.label) : it.id}
-              className="h-11 rounded-[10px] bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 active:scale-95 transition-all flex items-center justify-center text-white/85"
-            >
-              {(it as any).hole
-                ? <HoleGlyph s={(it as any).hole} filled={(it as any).filled} />
-                : <ShapeGlyph item={it as any} />}
-            </button>
-          ))}
-        </div>
-      </div>
-    ))}
-  </>
-));
-export const ShapeGlyph: React.FC<{ item: ShapeItem; size?: number }> = ({ item, size = 20 }) => {
-  const maskId = React.useId().replace(/:/g, '');
-  // 樂譜：寬寬的，照比例畫成按鈕寬度的大約八成（比其他圖示大）
-  if (isScoreKind(item.kind)) { const W = 44, H = W * scoreRatio(item.kind);
-    return <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden style={{ overflow: 'visible' }}><path d={scorePathD(item.kind, W, H)} fill="currentColor" /></svg>; }
-  // 花式排列：照比例畫滿按鈕（很多顆小星星，太小看不出排法）
-  if (isFancyKind(item.kind)) { const W = 30, H = W * fancyRatio(item.kind);
-    return <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden style={{ overflow: 'visible' }}><path d={fancyPathD(item.kind, W, H)} fill="currentColor" /></svg>; }
-  // 拼圖：中間的方形每顆一樣大（不照整體外框縮放，凸比較多的才不會看起來比較小）
-  if (isPuzzleKind(item.kind)) { const g = puzzleGlyph(item.kind, 24, 15);
-    return <svg width={size} height={size} viewBox="0 0 24 24" style={{ overflow: 'visible' }} aria-hidden><path d={g.d} transform={`translate(${g.x} ${g.y})`} fill="currentColor" /></svg>; }
-  if(isBackdropMask(item.kind))return <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
-    <defs><clipPath id={`material-${maskId}`}>{maskGeometry(item.kind)==='circle'?<circle cx="12" cy="12" r="10"/>:<rect x="2" y="2" width="20" height="20"/>}</clipPath><linearGradient id={`heat-${maskId}`} x1="0" y1="1" x2="1" y2="0"><stop stopColor="#2d0e7c"/><stop offset=".5" stopColor="#ff5519"/><stop offset="1" stopColor="#ffde42"/></linearGradient></defs>
-    <g clipPath={`url(#material-${maskId})`}>
-      {item.kind==='mask-mosaic'||item.kind==='mask-bricks'?Array.from({length:25},(_,i)=><rect key={i} x={2+i%5*4} y={2+Math.floor(i/5)*4} width={item.kind==='mask-bricks'?3.2:4} height={item.kind==='mask-bricks'?3.2:4} fill="currentColor" opacity={.2+(i*7%11)/14}/> ):<>
-      <rect x="2" y="2" width="20" height="20" fill="currentColor" opacity=".18"/>
-      {item.kind==='mask-negative-mono'?<path d='M2 2H12V22H2Z' fill="currentColor"/>:item.kind==='mask-negative'||item.kind==='mask-monochrome'?<path d={item.kind==='mask-monochrome'?'M2 22L22 2V22Z':'M12 2H22V22H12Z'} fill="currentColor"/>:item.kind==='mask-thermal'?<rect x="2" y="2" width="20" height="20" fill={`url(#heat-${maskId})`}/>:<>{[5,9,13,17].map((y,i)=><path key={y} d={`M2 ${y}H22`} stroke="currentColor" strokeWidth="2" opacity={item.kind==='mask-frost-feather'?.25+i*.1:.5}/>)}</>}
-      </>}
-    </g><path d={maskGeometry(item.kind)==='circle'?'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12':'M2 2H22V22H2Z'} fill="none" stroke="currentColor" strokeWidth=".8" opacity={item.kind==='mask-frost-feather'?.4:1}/>
-  </svg>;
-  if (isFrameShape(item.kind) && !isMistFrame(item.kind)) return (
-    // 其他邊框：用同一支畫法畫一張小圖，拿來當遮罩、底色用 currentColor
-    <span aria-hidden style={{
-      display: 'block', width: size * .78, height: size * 1.04, backgroundColor: 'currentColor',
-      WebkitMaskImage: `url(${frameIconURL(item.kind)})`, maskImage: `url(${frameIconURL(item.kind)})`,
-      WebkitMaskSize: '100% 100%', maskSize: '100% 100%',
-    }} />
-  );
-  if (isMistFrame(item.kind)) return (
-    /* 霧白邊框：四邊、四角往外越來越白，中間空的。
-       外框比例與大小跟其他邊框一樣（寬 0.78×、高 1.04× 的直式 3:4，細外框貼齊邊緣），並排時三顆一致。 */
-    <svg viewBox="0 0 60 80" width={size * .78} height={size * 1.04} aria-hidden="true" style={{ display: 'block' }}>
-      <defs>
-        <filter id={`mist-${maskId}`} x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
-        <clipPath id={`mistc-${maskId}`}><rect x="0" y="0" width="60" height="80" /></clipPath>
-      </defs>
-      <g clipPath={`url(#mistc-${maskId})`}>
-        {item.kind === 'mist-frame-tb'
-          /* 上下版：只有上緣、下緣兩條霧 */
-          ? <><rect x="-10" y="-7" width="80" height="14" fill="currentColor" opacity=".85" filter={`url(#mist-${maskId})`} />
-              <rect x="-10" y="73" width="80" height="14" fill="currentColor" opacity=".85" filter={`url(#mist-${maskId})`} /></>
-          : <rect x="0" y="0" width="60" height="80" fill="none" stroke="currentColor" strokeWidth="14" opacity=".85" filter={`url(#mist-${maskId})`} />}
-      </g>
-      <rect x=".6" y=".6" width="58.8" height="78.8" fill="none" stroke="currentColor" strokeWidth="1.2" opacity=".35" />
-    </svg>
-  );
-  const isLine = item.kind === 'line';
-  const isGridGlyph = GRID_SHAPE_KINDS.has(item.kind);
-  /* viewBox 與圖案的框一樣大 —— 每一顆圖案的長邊都剛好等於 size（預設 20px），
-     所以不管哪一種形狀，看起來都一樣大。 */
-  const VB = 24;
-  const BOX = VB;
-  if (COMPOSITE_SHAPE_KINDS.has(item.kind)) {
-    const innerKind = compositeInnerKind(item.kind)!;
-    const fit = SHAPE_FIT[innerKind];
-    const tf = (fraction: number, offsetYFraction = 0) => {
-      if (compositeOuterKind(item.kind) === 'circle' && fraction < 0.9 + 1e-6 && (DUAL_COLOR_SHAPE_KINDS.has(item.kind) || CUTOUT_SHAPE_KINDS.has(item.kind)))
-        return `matrix(${circleInsetMatrix(innerKind, VB, VB, fraction).map(r3).join(' ')})`;
-      const sx = (VB * fraction) / (fit[2] * 100);
-      const sy = (VB * fraction) / (fit[3] * 100);
-      const cx = (fit[0] + fit[2] / 2) * 100;
-      const cy = (fit[1] + fit[3] / 2) * 100;
-      return `matrix(${r3(sx)} 0 0 ${r3(sy)} ${r3(VB / 2 - cx * sx)} ${r3(VB / 2 - cy * sy + VB * offsetYFraction)})`;
-    };
-    const innerD = shapePathD(innerKind, 100, 100);
-    if (DUAL_COLOR_SHAPE_KINDS.has(item.kind)) return (
-      <svg width={size} height={size} viewBox={`0 0 ${VB} ${VB}`} aria-hidden>
-        {compositeOuterKind(item.kind) === 'circle' ? <circle cx={VB / 2} cy={VB / 2} r={VB / 2} fill="#C4D1C6" /> : <rect width={VB} height={VB} fill="#C4D1C6" />}
-        <path d={innerD} transform={tf(compositeInnerDefault(item.kind) / 100, innerKind === 'heart' ? 0.01 : 0)} fill="#fff" />
-      </svg>
-    );
-    if (CUTOUT_SHAPE_KINDS.has(item.kind)) return (
-      <svg width={size} height={size} viewBox={`0 0 ${VB} ${VB}`} aria-hidden>
-        <defs><mask id={maskId}><rect width={VB} height={VB} fill="#fff" /><path d={innerD} transform={tf(compositeInnerDefault(item.kind) / 100, innerKind === 'heart' ? 0.01 : 0)} fill="#000" /></mask></defs>
-        {compositeOuterKind(item.kind) === 'circle'
-          ? <circle cx={VB / 2} cy={VB / 2} r={VB / 2} fill="currentColor" mask={`url(#${maskId})`} />
-          : <rect width={VB} height={VB} fill="currentColor" mask={`url(#${maskId})`} />}
-      </svg>
-    );
-    return (
-      <svg width={size} height={size} viewBox={`-1 -1 ${VB + 2} ${VB + 2}`}
-        style={{ overflow: 'visible', display: 'block' }} aria-hidden>
-        <path d={innerD} transform={tf(0.52, innerKind === 'star' ? 0.018 : 0)} fill="currentColor" />
-        <path d={innerD} transform={tf(0.93)} fill="none" stroke="currentColor"
-          strokeWidth={0.58} vectorEffect="non-scaling-stroke"
-          strokeLinejoin={innerKind === 'star' ? 'miter' : 'round'}
-          strokeLinecap={innerKind === 'star' ? 'butt' : 'round'} />
-      </svg>
-    );
-  }
-  /* 有指定比例的（3:4、2:3… 那種邊框、橢圓）要照比例畫，
-     不然按鈕上會全部變成正方形、看不出差別。 */
-  const ratio = isLine ? 0 : ((item as any).glyphRatio ?? (item as any).ratio ?? 0);
-  const bw = BOX;
-  const bh = isLine ? 0 : (ratio ? BOX * ratio : BOX);
-  // 圖標可以用自己的間距（斜線預設很密，圖標上元素少一點、高度跟其他線條一致）
-  const src = shapePathD(stitchKindD(item.kind, (item as any).glyphGap), bw, bh);
-  const solid = item.filled && (!isLine || GRID_DOT_KINDS.has(item.kind));
-
-  const fit = SHAPE_FIT[item.kind] || [0, 0, 1, 1];
-  // 內容的實際大小（線條的高度是 0，縮放只看寬度）
-  const cw = fit[2] * bw, ch = fit[3] * bh;
-  const k = (GLYPH_ZOOM[item.kind] || 1)
-    * Math.min(cw > 0 ? BOX / cw : Infinity, ch > 0 ? BOX / ch : Infinity);
-  // 先把內容的中心搬到原點、放大、再搬到 viewBox 的正中央
-  const ccx = (fit[0] + fit[2] / 2) * bw;
-  // 線條的路徑高度是 0（畫在 y=0 那一條），所以它的內容中心 y 就是 0
-  const ccy = isLine ? 0 : (fit[1] + fit[3] / 2) * bh;
-  /* 順序有講究：先把內容中心搬到原點 → 轉角度 → 縮放 → 搬到 viewBox 正中央。
-     （SVG 的 transform 是由左往右套用到座標系上，所以寫起來剛好是反過來的。）
-     轉角度要在「搬到原點之後」，不然斜線會繞著自己的端點轉，就歪掉了。 */
-  const tf = `translate(${r3(VB / 2)} ${r3(VB / 2)}) scale(${r3(k)})`
-    + (item.rot ? ` rotate(${item.rot})` : '')
-    + ` translate(${r3(-ccx)} ${r3(-ccy)})`;
-
-  if (item.kind === 'spinner') return (
-    <svg width={size} height={size} viewBox={`0 0 ${VB} ${VB}`} aria-hidden>
-      {radialParts('spinner').map((p, i) => <path key={i} d={radialPartD(p, VB / 2, VB / 2, VB / 2 - 1, VB / 2 - 1)} fill="currentColor" opacity={spinnerAlpha(i)} />)}
-    </svg>
-  );
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${VB} ${VB}`} style={{ overflow: 'visible' }} aria-hidden>
-      {isBlurShape(item.kind) && (() => {
-        /* 模糊類的小圖：不用 SVG 的 feGaussianBlur（Safari 捲到那裡才開始算，看起來像滑到哪才載到哪），
-           改成一開始就用畫布糊好一張圖（快取），這裡當遮罩貼上 */
-        const url = blurGlyphURL(item.kind, src, VB, k, item.rot || 0, ccx, ccy, VB * 0.3 * (5 + 0.18 * blurLookValue(item.kind)) / 100 * 0.62 * 2);
-        return <><defs><mask id={`blurm-${maskId}`} maskUnits="userSpaceOnUse" x={-VB / 2} y={-VB / 2} width={VB * 2} height={VB * 2}>
-          <image href={url} x={-VB / 2} y={-VB / 2} width={VB * 2} height={VB * 2} /></mask></defs>
-          <rect x={-VB / 2} y={-VB / 2} width={VB * 2} height={VB * 2} fill="currentColor" mask={`url(#blurm-${maskId})`} /></>;
-      })()}
-      {!isBlurShape(item.kind) && <g transform={tf}>
-        <path
-          d={src}
-          fill={solid ? 'currentColor' : 'none'}
-          stroke={solid ? 'none' : 'currentColor'}
-          strokeWidth={(item.kind === 'grid-plus' ? .7 : isGridGlyph ? 1.5 : (isLine ? 1.9 : 1.6)) / k}
-          strokeLinecap="butt"
-          strokeLinejoin={isLine ? 'round' : 'miter'}
-        />
-        {!solid && TRACK_SQUARE_KINDS.has(item.kind) && <path d={trackSquaresD(item.kind, bw, bh)} fill="currentColor" />}
-      </g>}
-    </svg>
-  );
-};
-
-/**
- * iOS 的 range 在手指移動時可能一秒送出上百筆事件。受控 input 會等 React
- * 畫完整個預覽後才把圓點推到新位置，因此圖形愈複雜，滑桿本人反而愈卡。
- * 這顆讓瀏覽器原生滑塊先即時移動，預覽更新則合併成每個螢幕幀最後一筆；
- * 放手時一定同步送出最終值，不會漏掉最後一格。
- */
-export const SmoothRange: React.FC<{
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  onValue: (value: number) => void;
-  onInteractionChange?: (active: boolean) => void;
-  className?: string;
-  style?: React.CSSProperties;
-}> = ({ value, min, max, step = 1, onValue, onInteractionChange, className = '', style }) => {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const draggingRef = useRef(false);
-  const pendingRef = useRef(value);
-  const rafRef = useRef(0);
-  const onValueRef = useRef(onValue);
-  onValueRef.current = onValue;
-  const onInteractionRef = useRef(onInteractionChange);
-  onInteractionRef.current = onInteractionChange;
-
-  useLayoutEffect(() => {
-    if (!draggingRef.current && inputRef.current) inputRef.current.value = String(value);
-  }, [value]);
-  useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
-
-  const queue = (next: number) => {
-    pendingRef.current = next;
-    if (rafRef.current) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = 0;
-      onValueRef.current(pendingRef.current);
-    });
-  };
-  const finish = () => {
-    const wasDragging = draggingRef.current;
-    draggingRef.current = false;
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    rafRef.current = 0;
-    // 上層的 pointer-up 攔截可能在這個處理之前就用舊的受控值重新 render。提交最後一次實際的輸入值，
-    // 不是那個 DOM 值
-    const next = pendingRef.current;
-    pendingRef.current = next;
-    onValueRef.current(next);
-    // 拇指是連續移動的，最後停在送出去的（有級距的）值上
-    if (inputRef.current) inputRef.current.value = String(next);
-    // 最後一次輸入值送出後才結束草稿
-    if (wasDragging) onInteractionRef.current?.(false);
-  };
-  return (
-    <input
-      ref={inputRef}
-      type="range"
-      /* 白點連續移動（step any），交給預覽的值照原本的 step 取整 ——
-         20～30 格的滑桿（數量、描邊…）不再一格一格地跳。 */
-      min={min} max={max} step="any"
-      defaultValue={value}
-      onPointerDown={() => {
-        if (!draggingRef.current) onInteractionRef.current?.(true);
-        draggingRef.current = true;
-        pendingRef.current = snapToStep(Number(inputRef.current?.value ?? value), min, max, step);
-      }}
-      onInput={e => { const next = snapToStep(Number((e.currentTarget as HTMLInputElement).value), min, max, step); if (next !== pendingRef.current) queue(next); }}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      onBlur={() => { if (draggingRef.current) finish(); }}
-      className={className}
-      style={style}
-    />
-  );
-};
-
-/* 「圖案」那幾顆借過來的圖形，按鈕上的小圖跟創意拼圖用同一份 —— 
-   兩個工具的清單長得一樣，點下去加出來的也是同一顆。 */
-/* --- 自製十字星圖標 ---
-   同一條路徑兩種畫法：filled 就填滿、不填就描邊。
-   （「新增圖形」實心那一排的第 11 顆是實心版，邊框那排是描邊版。） */
-export const CrossStarIcon = ({ size = 20, strokeWidth = 1.5, filled = false }) => (
-  <svg
-    width={size} height={size} viewBox="0 0 24 24"
-    fill={filled ? 'currentColor' : 'none'}
-    stroke={filled ? 'none' : 'currentColor'}
-    strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round"
-  >
-    {/* 跟畫面上真正畫出來的十字星（holeShapes.ts 的 drawShapePath 'cross-star'：
-        直線四角星、內圈半徑 0.25）同一個形狀。按鈕上的樣子要跟生成出來的一樣，不能是弧形的；
-        那個弧形的樣子現在是獨立的圖形 sparkle4。 */}
-    <path d="M 12 2 L 13.768 10.232 L 22 12 L 13.768 13.768 L 12 22 L 10.232 13.768 L 2 12 L 10.232 10.232 Z" />
-  </svg>
-);
-
-/** 圖案按鈕上用的線條小圖：直接拿 shapePathD 的路徑畫，所以跟生成出來的形狀一樣 */
-export const ShapeLineIcon = ({ kind, size = 18, strokeWidth = 2 }: { kind: string; size?: number; strokeWidth?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-    <path d={kind === 'heart' ? unitShapeD(HEART_MAIN, 2, 2, 20, 20) : kind === 'heart-icon' ? unitShapeD(HEART_ICON, 2, 2, 20, 20)
-      : kind === 'sparkle4' ? 'M 12 2 Q 12 12 2 12 Q 12 12 12 22 Q 12 12 22 12 Q 12 12 12 2 Z'
-      : kind === 'hexstar' ? `M ${hexStarPoints(12, 12, 10, 10).map(p => p.map(n => Math.round(n * 100) / 100).join(' ')).join(' L ')} Z`
-      : (() => { // 原本那顆愛心：路徑本身沒撐滿框，照 SHAPE_FIT 放大到 20px 置中
-        const f = SHAPE_FIT['heart-classic'], k = 20 / Math.max(f[2], f[3]);
-        return shapePathD('heart-classic', k, k); })()}
-      transform={kind === 'heart-classic' ? (() => { const f = SHAPE_FIT['heart-classic'], k = 20 / Math.max(f[2], f[3]);
-        return `translate(${12 - (f[0] + f[2] / 2) * k} ${12 - (f[1] + f[3] / 2) * k})`; })() : undefined} />
-  </svg>
-);
-export const PATTERN_LINE_ICON_KINDS = new Set(['heart', 'heart-icon', 'heart-classic', 'hexstar', 'sparkle4']);
-/** 虛線星芒、轉圈圈的圖案按鈕：實心小圖（線條版看不清楚） */
-export const RadialIcon = ({ kind, size = 24 }: { kind: string; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
-    {radialParts(kind).map((p, i) => <path key={i} d={radialPartD(p, 12, 12, 11, 11)} fill="currentColor" opacity={kind === 'spinner' ? spinnerAlpha(i) : 1} />)}
-  </svg>
-);
-
-// --- 自製單線旋渦圖標 ---
-export const VortexIcon = ({ size = 20, strokeWidth = 2.2 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round">
-    <path d="M12 2.5a9.5 9.5 0 0 1 9.5 9.5 8.5 8.5 0 0 1-8.5 8.5 7.5 7.5 0 0 1-7.5-7.5 6.5 6.5 0 0 1 6.5-6.5 5.5 5.5 0 0 1 5.5 5.5 4.5 4.5 0 0 1-4.5 4.5 3.5 3.5 0 0 1-3.5-3.5 2.5 2.5 0 0 1 2.5-2.5 1.5 1.5 0 0 1 1.5 1.5" />
-  </svg>
-);
-
-/** 一顆「圖案」的小圖（形狀分頁的選單與『新增圖形』清單共用同一份）。 */
-/* 實心版的十字星是「凹進去」的四角星，同樣 18px 畫出來的墨水比旁邊那些
-   圖示少很多、看起來小一號 —— 所以實心版單獨放大到 28px。 */
-/* 音樂符號的按鈕小圖：這些字在每台裝置上用的系統字型都不一樣，
-   字身在字框裡的位置也不一樣（iPhone 上明顯偏一邊），用固定的 dx/dy 對不準。
-   改成在這台裝置上真的量一次墨水（glyphInk），把字畫到一張以墨水為中心的
-   小圖上，再拿它當遮罩、底色用 currentColor —— 顏色規則跟旁邊的圖示一樣。 */
-const GLYPH_ICON_BOX = 26;
-/* 高音譜號又高又細，塞進 26px 的框裡看起來小一大截 —— 給它高一點的框，
-   看起來才跟旁邊的音符一樣大（線條照字本來的粗細，不另外加粗） */
-const glyphIconBox = (s: string) => s === 'music-clef' ? 34 : GLYPH_ICON_BOX;
-const glyphIconCache = new Map<string, string | null>();
-const centeredGlyphIcon = (s: string): string | null => {
-  if (glyphIconCache.has(s)) return glyphIconCache.get(s)!;
-  let url: string | null = null;
-  try {
-    const str = GLYPH_HOLES[s];
-    let fs = GLYPH_BTN[s]?.size ?? 18;
-    let ink = glyphInk(s, str, fs);
-    if (ink.ok) {
-      const BOX = glyphIconBox(s);
-      const fit = Math.min(1, (BOX - 2) / Math.max(ink.w, ink.h, 1e-6));
-      if (fit < 1) { fs *= fit; ink = glyphInk(s, str, fs); }
-      const D = 4, c = document.createElement('canvas');
-      c.width = c.height = BOX * D;
-      const g = c.getContext('2d')!;
-      g.scale(D, D);
-      g.fillStyle = '#000';
-      g.font = glyphFont(s, fs);
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.fillText(str, BOX / 2 + ink.ox, BOX / 2 + ink.oy);
-      url = c.toDataURL();
-    }
-  } catch { url = null; }
-  glyphIconCache.set(s, url);
-  return url;
-};
-/** 音樂符號的小圖要量字、畫圖、轉成圖片（幾十毫秒）—— 開場空檔先做好，點「新增圖形」時就不用等 */
-export const warmGlyphIconsWhenIdle = () => {
-  void (async () => {
-    await new Promise(r => setTimeout(r, 1500));
-    /* 第一次打開「新增圖形／新增符號」會卡一下：按鈕上的星芒小圖要逐像素畫（最花時間，排第一）、
-       邊框的小圖要先畫一次（散落圖形還要先畫好幾顆圖形）、向量圖案的小圖要先量外框，
-       全部擠在點下去的那一格。趁閒置先一顆一顆做好。 */
-    for (const spec of STAR_BURSTS) { await awaitPhotoIdle(); void ICON_IMAGES[spec.id]; }
-    // 圖片類的小圖先解碼（見 preDecodeIcon）
-    for (const key of Object.keys(ICON_IMAGES)) { const v = ICON_IMAGES[key]; if (v?.src) preDecodeIcon(v.src); }
-    for (const it of FRAME_ITEMS) { await awaitPhotoIdle(); try { frameIconURL(it.kind); } catch { /* 用到時再畫 */ } }
-    for (const s of Object.keys(GLYPH_HOLES)) if (s.startsWith('music-')) { await awaitPhotoIdle(); centeredGlyphIcon(s); }
-    // 新增符號：每一顆按鈕都要先量字寬；字型好了之後一批一批先量進快取
-    await symbolFontReady;
-    for (let i = 0; i < SYMBOLS.length; i += 40) {
-      await awaitPhotoIdle();
-      for (const sym of SYMBOLS.slice(i, i + 40)) measureSymbolAdvance(symbolTextPresentation(sym), SYMBOL_FONT, 15);
-    }
-    for (const s of new Set([...Object.keys(VECTOR_SHAPES), ...PATH_PATTERN_ICONS])) {
-      await awaitPhotoIdle();
-      try { patternPathBounds(s, 100); pathPatternIconParts(s); } catch { /* 用到時再算 */ }
-    }
-  })();
-};
-export const CenteredGlyphIcon: React.FC<{ s: string }> = ({ s }) => {
-  const url = centeredGlyphIcon(s);
-  if (!url) return <span className="font-bold font-sans leading-none inline-block whitespace-nowrap" style={{ fontSize: `${GLYPH_BTN[s]?.size ?? 18}px` }}>{GLYPH_HOLES[s]}</span>;
-  return (
-    <span aria-hidden style={{
-      display: 'block', width: glyphIconBox(s), height: glyphIconBox(s), margin: (GLYPH_ICON_BOX - glyphIconBox(s)) / 2, backgroundColor: 'currentColor',
-      WebkitMaskImage: `url(${url})`, maskImage: `url(${url})`,
-      WebkitMaskSize: 'contain', maskSize: 'contain', WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
-      WebkitMaskPosition: 'center', maskPosition: 'center',
-    }} />
-  );
-};
-export const HoleGlyph: React.FC<{ s: string; filled?: boolean }> = ({ s, filled }) => (
-  <>
-    {isVectorShape(s) && !ICON_IMAGES[s] ? <PathPatternIcon s={s} /> : s === 'circle' ? <Circle size={18} /> : s === 'square' ? <Square size={18} /> : s === 'cross-star' ? <CrossStarIcon size={filled ? 24 : 22} filled={filled} /> : PATTERN_LINE_ICON_KINDS.has(s) ? <ShapeLineIcon kind={s} /> : (s === 'burst-dash' || s === 'spinner') ? <RadialIcon kind={s} /> : s === 'star' ? <Star size={18} /> : s === 'love' ? <span className="text-xs font-black font-mono tracking-tighter leading-none">&lt;3</span> : s === 'love3' ? <span className="text-[10px] font-black font-mono tracking-tighter leading-none">&lt;333</span> : s === 'vortex' ? <VortexIcon size={18} /> : s === 'random-num' ? <span className="text-sm font-bold font-sans leading-none tracking-tight">(9)</span> : (ICON_IMAGES[s] || SHAPE_IMAGES[s]) ? (
-                        /* 去背的圖：拿它當遮罩、底色用 currentColor，
-                           顏色就跟旁邊那些圖示走同一條規則 ——
-                           沒選中時是暗的（#555），選中才變白。
-                           （不用 filter 硬染成白色，那樣會永遠亮著。） */
-                        <span
-                          aria-hidden
-                          style={{
-                            display: 'block',
-                            /* 星芒是一束光，芒尖是淡的：跟其他圖示一樣 26px 看起來只剩一小點，給 1.4 倍大 */
-                            width: s === 'abai' ? 29 : s.startsWith('sb-') ? 36 : 26,
-                            height: (s === 'abai' ? 29 : s.startsWith('sb-') ? 36 : 26) / (ICON_IMAGES[s]?.ratio ?? holeImgRatio(s)),
-                            ...(s.startsWith('sb-') ? { flexShrink: 0 } : {}),
-                            backgroundColor: 'currentColor',
-                            WebkitMaskImage: `url(${ICON_IMAGES[s]?.src ?? SHAPE_IMAGES[s]})`,
-                            maskImage: `url(${ICON_IMAGES[s]?.src ?? SHAPE_IMAGES[s]})`,
-                            WebkitMaskSize: 'contain',
-                            maskSize: 'contain',
-                            WebkitMaskRepeat: 'no-repeat',
-                            maskRepeat: 'no-repeat',
-                            WebkitMaskPosition: 'center',
-                            maskPosition: 'center',
-                          }}
-                        />
-                      ) : s.startsWith('music-') && GLYPH_HOLES[s] ? <CenteredGlyphIcon s={s} /> : GLYPH_HOLES[s] ? (
-                        <span
-                          className="font-bold font-sans leading-none inline-block whitespace-nowrap"
-                          style={{
-                            fontSize: `${GLYPH_BTN[s]?.size ?? 18}px`,
-                            ...(s === "question" ? { fontFamily: "-apple-system, \"SF Pro Text\", \"Helvetica Neue\", sans-serif", fontWeight: 500 } : {}),
-                            transform: (GLYPH_BTN[s]?.dx || GLYPH_BTN[s]?.dy)
-                              ? `translate(${GLYPH_BTN[s]?.dx ?? 0}px, ${GLYPH_BTN[s]?.dy ?? 0}px)`
-                              : undefined,
-                          }}
-                        >
-                          {GLYPH_HOLES[s]}
-                        </span>
-                      ) : <Type size={18} />}
-  </>
-);
-
-/** 字體預覽圖（public/font-previews/<分類>.png）裡每個字體在第幾格 */
-const FONT_PREVIEW_ROW: Record<string, Map<string, number>> = Object.fromEntries(
-  Object.entries(FONT_PREVIEW_INDEX).map(([cat, names]) => [cat, new Map(names.map((n, i) => [n, i]))]));
-let fontLabelMeasure: CanvasRenderingContext2D | null = null;
-/* 字體預覽圖：先在背景完整解碼好才顯示（不會看到一半、還沒載好的圖）。四張圖一起準備 */
-const spriteReady = new Set<string>();
-const spriteWait = new Map<string, Promise<void>>();
-function prepareSprite(cat: string): Promise<void> {
-  let p = spriteWait.get(cat);
-  if (!p) {
-    const im = new Image();
-    im.src = `${import.meta.env.BASE_URL}font-previews/${cat}.png`;
-    p = (im.decode ? im.decode() : new Promise<void>((res, rej) => { im.onload = () => res(); im.onerror = rej; }))
-      .then(() => { spriteReady.add(cat); }, () => { spriteReady.add(cat); });
-    spriteWait.set(cat, p);
-  }
-  return p;
-}
-/* React.memo：選字體、換分頁時只有狀態真的變了的那一兩顆重畫（不是一百多顆全部重畫） */
-const FontCard = React.memo<{
-  font: { name: string; label: string; category: FontCategory };
-  active: boolean;
-  loading?: boolean;
-  onPick: (name: string) => void;
-}>(({ font, active, loading, onPick }) => {
-  /* 範例字用「預先畫好的預覽圖」：跟 App 一起發佈，打開選單就已經是完整的樣子，不用等字體下載；
-     每個字體都照它實際畫出來的範圍（墨水）統一成一樣的視覺高度、上下左右置中 ——
-     不再有的大、有的小、整排偏上。真正選用時才下載那個字體（見 ensureFont）。 */
-  const row = FONT_PREVIEW_ROW[font.category]?.get(font.name);
-  const ref = useRef<HTMLButtonElement>(null);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    if (row !== undefined) return;
-    let alive = true;
-    prepareFontSample(font).then(() => { if (alive) setReady(true); });
-    return () => { alive = false; };
-  }, [font.name, row]);
-  const { w: PW, h: PH } = FONT_PREVIEW_CELL;
-  const [spriteOk, setSpriteOk] = useState(() => spriteReady.has(font.category));
-  useEffect(() => { if (row === undefined || spriteOk) return; let alive = true; void prepareSprite(font.category).then(() => { if (alive) setSpriteOk(true); }); return () => { alive = false; }; }, [font.category, row, spriteOk]);
-  /* 下載狀態：還沒下載＝下載圖示（跟字體名同一排）；下載中＝按鈕變暗＋轉圈；下載過＝之後都從本機讀 */
-  const [, setStoreTick] = useState(0);
-  useEffect(() => onFontStoreChange(() => setStoreTick(t => t + 1)), []);
-  const builtin = font.name === DEFAULT_FONT;
-  const busy = loading || (!builtin && isFontDownloading(font.name));
-  const needDl = !builtin && !busy && !isFontDownloaded(font.name);
-  /* 字體名稱只排一行：照按鈕實際的寬度量字寬，太長就把字級縮小（最小 6px），不換行 */
-  const [labelPx, setLabelPx] = useState(9);
-  useLayoutEffect(() => {
-    const el = ref.current; if (!el) return;
-    const avail = el.clientWidth - 12;
-    const c = fontLabelMeasure || (fontLabelMeasure = document.createElement('canvas').getContext('2d'));
-    if (!c || avail <= 0) return;
-    c.font = `700 9px ${getComputedStyle(el).fontFamily}`;
-    const w = c.measureText(font.label).width;
-    setLabelPx(w > avail ? Math.max(6, Math.floor(9 * avail / w * 10) / 10) : 9);
-  }, [font.label]);
-
-  return (
-    <button
-      ref={ref}
-      onClick={() => onPick(font.name)}
-      title={font.label}
-      className={`relative isolate flex flex-col items-center justify-center gap-1 h-[62px] px-1.5 rounded-xl border transition-all ${
-        active ? 'bg-white/10 border-white' : 'bg-white/[0.03] border-white/10 hover:border-white/25'
-      }`}
-      aria-busy={busy || undefined}
-    >
-      {needDl && (
-        <svg aria-label="下載" viewBox="0 0 24 24" className="absolute right-[5px] top-[5px] w-[10px] h-[10px] text-white/55 pointer-events-none" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />
-        </svg>
-      )}
-      {busy && (
-        <span aria-hidden className="absolute inset-0 rounded-xl bg-black/45 flex items-center justify-center pointer-events-none">
-          <span className="block w-5 h-5 rounded-full border-2 border-white/25 border-t-white animate-spin" />
-        </span>
-      )}
-      {row !== undefined ? (
-        <span aria-hidden className="block shrink-0 transition-opacity duration-150" style={{
-          width: PW, height: PH, marginTop: 4, opacity: spriteOk ? 1 : 0,
-          backgroundImage: `url(${import.meta.env.BASE_URL}font-previews/${font.category}.png)`,
-          backgroundSize: `${PW}px auto`, backgroundPosition: `0 ${-row * PH}px`, backgroundRepeat: 'no-repeat',
-        }} />
-      ) : (
-        <span
-          className="text-[19px] leading-[1.6] text-white truncate max-w-full"
-          style={{ fontFamily: fontStack(font.name), visibility: ready ? 'visible' : 'hidden' }}
-        >
-          {FONT_SAMPLE[font.category]}
-        </span>
-      )}
-      <span className="leading-[12px] h-3 block text-center font-bold text-white/40 max-w-full whitespace-nowrap overflow-hidden" style={{ fontSize: `${labelPx}px` }}>{font.label}</span>
-    </button>
-  );
-});
-
-/* ── 新增符號 ──────────────────────────────────────────────────────────
-   符號說到底就是一段文字，所以加進畫面之後就是一個文字圖層：一樣可以拖、
-   可以縮放旋轉、可以點兩下直接在畫布上改字。差別只在可以調的東西比較少
-   （顏色、大小、發光），那是 TextEditorPanel 的 symbol 模式在管。 */
-
-/**
- * 一顆符號按鈕上的圖。
- *
- * 有些符號特別長（最長的接近一百個字），照原本的字級畫一定會戳出按鈕，
- * 所以量完真正需要的寬度之後，整串等比縮小塞進去。縮的是「畫出來的大小」
- * （transform），不是字級 —— 排版、組合附加符號（疊在前一個字上面的小點、
- * 小星星）的位置都不會跑掉，而且看到的一定是完整的一整串，不會被裁掉、
- * 也不會變成「…」。字型晚一點才載好時寬度會變，所以 fonts.ready 之後
- * 再量一次；按鈕本身寬度變了（轉向）也用 ResizeObserver 重量。
- */
-export const SymbolGlyph: React.FC<{ text: string; base?: number; px?: number }> = ({ text, base = 15, px }) => {
-  /* 不再為清單中的每一顆建立 state、ResizeObserver 與 fonts.ready 回呼。
-     那套做法會讓幾百顆按鈕先用 fallback 畫一遍，再同時換字體與縮放一次，
-     正是進頁面時「整片符號抖一下」與點擊延遲的來源。Canvas advance 是同步、
-     有快取的純量測；第一次繪製前就已經得到最終尺寸。 */
-  const displayText = symbolTextPresentation(text);
-  const naturalWidth = measureSymbolAdvance(displayText, SYMBOL_FONT, base);
-  /* 長符號縮放後仍需與整排按鈕兩側保持安全距離。 */
-  const nw = Math.max(1, naturalWidth);
-  /* 螢幕比 13 Pro 窄（例如 SE、mini）時，用畫面寬度再限制一次，長符號不會戳出按鈕 */
-  /* px：排序網站上記錄下來的實際大小（見 SYMBOL_LAYOUT）—— 有的話就照它畫，跟網站上看到的一模一樣 */
-  /* 一定塞得進按鈕：左右各保留約 22px，避免長字形貼住邊框。
-     100cqw 是符號清單那一層的寬度（清單設了 container-type）—— App 和排序網站都一樣，
-     所以兩邊縮的大小完全相同。本來就放得下的符號照原本的大小，一點都不變；
-     只有比一整排還長的邊框類（以前會從左右凸出按鈕）才縮到剛好放進去。 */
-  const fit = `calc((100cqw - 44px) * ${base / nw})`;
-  const fontSize = px !== undefined
-    ? `min(${px}px, ${fit})`
-    : (nw > 200 ? `min(${base * Math.min(1, 332 / nw)}px, ${fit})` : base * Math.min(1, 332 / nw));
-  return (
-    <span
-      className="inline-flex max-w-full items-center justify-center whitespace-pre text-center"
-      style={{
-        flexShrink: 0,
-        fontFamily: fontStack(SYMBOL_FONT),
-        fontSize,
-        lineHeight: 1.9,
-        minHeight: base * 1.9,
-        overflow: 'visible',
-      }}
-    >
-      {text === "\u22b9 \u08ea \u02d6\u0359\u0358\u0361\u2605" ? (() => {
-        const [before, after] = displayText.split("\u08ea");
-        return <>{before}<span style={{ display: 'inline-block', transform: 'translateX(-0.08em)' }}>{"\u08ea"}</span>{after}</>;
-      })() : displayText}
-    </span>
-  );
-};
-/**
- * 「新增符號」那一頁：上面一顆返回，下面一長串符號，點一下就加到版面正中間。
- * 一排只放一顆 —— 長的符號要一整排的寬度才擺得完整。
- * 跟「新增圖形」一樣，點完留在這一頁、不跳去編輯，可以連著加好幾顆。
- */
-export const SymbolPicker: React.FC<{
-  onBack: () => void;
-  onPick: (s: string) => void;
-  /** 創意拼圖用：目前要交給畫筆連續生成的符號。 */
-  selected?: string | null;
-  /** 在手指放下、click 觸發以前先把這一顆的精確外框算進快取。 */
-  onPrepare?: (s: string) => void;
-  /** 「編輯」的符號分頁本身就是這一頁，不需要返回鍵 */
-  hideBack?: boolean;
-}> = ({ onBack, onPick, onPrepare, selected = null, hideBack = false }) => {
-  /* 全部選項一次建立，使用者第一次滑到底時不會再遇到分批載入或空按鈕。
-     不在背景逐顆掃 alpha；那會與 iPhone 的捲動、拖曳競爭主執行緒。 */
-  const onPickRef = useRef(onPick);
-  onPickRef.current = onPick;
-  const onPrepareRef = useRef(onPrepare);
-  onPrepareRef.current = onPrepare;
-  /* Mobile Safari 會先用 fallback 字體畫第一幀，再於正式字體完成後整片換字。
-     按鈕尺寸照常立即建立，但字形只在預熱完成後一次顯示，避免看見錯誤字身
-     跳到正確位置。通常模組載入時的預熱早已完成，所以不會增加進頁延遲。 */
-  const [symbolFaceReady, setSymbolFaceReady] = useState(symbolFontDidSettle);
-  useLayoutEffect(() => {
-    if (symbolFontDidSettle) { setSymbolFaceReady(true); return; }
-    let alive = true;
-    symbolFontReady.then(() => { if (alive) setSymbolFaceReady(true); });
-    return () => { alive = false; };
-  }, []);
-  const symbolButtons = useMemo(() => SYMBOLS.map((symbol, index) => (
-    <button
-      key={index}
-      onPointerDown={() => onPrepareRef.current?.(symbol)}
-      onClick={() => { onPickRef.current(symbol); }}
-      aria-label={symbol}
-      aria-pressed={selected === symbol}
-      className={`min-h-11 px-3 py-1 max-w-full overflow-visible rounded-[10px] bg-white/[0.012] border grow ${selected === symbol ? 'border-white' : 'border-white/10 hover:border-white/30'} hover:bg-white/10 active:scale-[0.98] transition-[border-color,background-color,transform] inline-flex items-center justify-center text-white/85`}
-    >
-      <span style={{ opacity: symbolFaceReady ? 1 : 0 }}>
-        <SymbolGlyph text={symbol} px={SYMBOL_LAYOUT?.px[symbol]} />
-      </span>
-    </button>
-  )), [selected, symbolFaceReady]);
-
-  return (
-    <div className="pt-1">
-      <div className={`flex items-center gap-2 ${hideBack ? 'mb-2 h-6' : 'mb-3'}`}>
-        {!hideBack && <button
-          onClick={onBack}
-          aria-label="返回"
-          title="返回"
-          className="shrink-0 w-9 h-9 -ml-2 flex items-center justify-center text-white/60 hover:text-white active:scale-90 transition-[color,transform]"
-        >
-          <Icon name="arrow_back" className="text-[20px]" />
-        </button>}
-        <span className="text-[10px] font-bold text-[#888] uppercase tracking-widest">新增符號</span>
-      </div>
-      {/* 一次渲染完整清單，避免往下滑到一半才等待下一批。
-          少數碼位在 iOS 沒有單色字身時仍會退回 Color Emoji；選單統一轉成白色（跟新增到畫布後一致）。
-          濾鏡只套在整片清單這一層：每一顆符號各自一個濾鏡的話，幾百層濾鏡會讓 Safari 捲到哪才畫到哪。
-          這一層裡面本來就全是白色（底色、外框都是半透明白），套上去不會變。 */}
-      {SYMBOL_LAYOUT ? (
-        /* 有排序網站記錄的排版：一排一個不換行的容器，每排放的就是記錄的那幾顆 ——
-           就算這台手機的字寬差了零點幾點，也不會被擠到下一排（不會再出現「一排只剩一顆」） */
-        <div className="flex flex-col gap-1.5 pb-4" style={{ filter: 'grayscale(1) brightness(0) invert(1)', containerType: 'inline-size' }}>
-          {SYMBOL_LAYOUT.rows.map((start, r) => (
-            <div key={start} className={`flex flex-nowrap gap-1.5 ${start === 63 || start === 94 ? 'mt-2' : ''}`}>
-              {symbolButtons.slice(start, SYMBOL_LAYOUT!.rows[r + 1] ?? symbolButtons.length)}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-1.5 pb-4" style={{ filter: 'grayscale(1) brightness(0) invert(1)', containerType: 'inline-size' }}>
-          {symbolButtons}
-        </div>
-      )}
-    </div>
-  );
-};
-
-/**
- * 空格提示必須屬於它所在的佈局圖層。
- *
- * 提示直接留在佈局 wrapper 內，因此會和格子一起參與 59/60/61… 的交錯層級：
- * 在它上面的照片、文字、圖形或符號會自然蓋住它，不再由 document.body 上的
- * 全畫面 Portal 無條件壓在最前面。
- *
- * 提示使用同一個 SVG 世界座標，和格子一起連續縮放。字體不逐幀重排，
- * 也沒有第二個反向縮放層，避免 WebKit 的兩套取整規則互相拉扯。
- */
-/** 空格提示的大小（佈局單位）：用「畫面上真正的格子大小」（＝佈局單位 × 縮放手勢中的倍率）決定，再換回佈局單位。
-    手勢中由 applyLiveLayoutDom 每一格直接重算（那時不經過 React），所以提示是即時變的，不會等放開才跳。 */
-const emptyPromptFit = (w: number, h: number, visualK = 1) => {
-  const V = Math.max(1e-4, visualK);
-  return Math.max(.18, Math.min(1, w * V / 92, h * V / 60)) / V;
-};
-/** 把「虛線＋新增圖片」那一層設成某個倍率 k 的樣子（手勢中每一格、以及 React 每次重畫後都呼叫，
-    兩邊寫的是同一套值，不會留下手勢中寫進去的舊樣式） */
-const applyLayoutOverlay = (el: HTMLElement, lw: number, lh: number, k: number) => {
-  el.style.width = `${lw * k}px`; el.style.height = `${lh * k}px`;
-  el.style.transform = Math.abs(k - 1) > 1e-9 ? `scale(${1 / k})` : '';
-  el.querySelectorAll<SVGElement>('[data-grid-dash]').forEach(p => {
-    const base = +(p.getAttribute('data-grid-dash') || 3);
-    p.setAttribute('stroke-dasharray', `${base / k} ${base / k}`);
-    p.style.strokeWidth = `calc(var(--layout-grid-stroke, 1px) / ${k})`;
-  });
-  el.querySelectorAll<SVGGElement>('[data-layout-empty-prompt]').forEach(g => {
-    const cx = +(g.dataset.cx || 0), cy = +(g.dataset.cy || 0), w = +(g.dataset.w || 0), h = +(g.dataset.h || 0);
-    g.setAttribute('transform', `translate(${cx} ${cy}) scale(${emptyPromptFit(w, h, k)})`);
-  });
-};
-const LayoutEmptyPromptLayer: React.FC<{
-  cells: { x: number; y: number; w: number; h: number }[];
-  width:number;
-  height:number;
-  hidden?: boolean;
-  /** 縮放手勢中整組佈局用 transform 放大縮小的倍率（見 holdLayoutVisual）。提示要扣掉它，
-      才會在手勢途中就是「放開後」該有的大小，不會等放開才突然變。 */
-  visualK?: number;
-}> = ({ cells, width, height, hidden = false, visualK = 1 }) => (
-  <svg data-layout-empty-prompts="1" aria-hidden
-    viewBox={`0 0 ${width} ${height}`}
-    className="absolute inset-0 w-full h-full pointer-events-none z-[6]"
-    style={{visibility:hidden?'hidden':'visible'}}>
-    {cells.map((cell,idx)=>{
-      const fit=emptyPromptFit(cell.w,cell.h,visualK);
-      /* 上下置中：加號的墨水在 y −15.5～−1.5、字的墨水約在 7.5～15.5（實測 Chromium／WebKit），
-         整組剛好以格子中心上下對稱。以前整組偏上 2.5 個單位。 */
-      return <g key={idx} data-layout-empty-prompt="1"
-        data-cx={cell.x+cell.w/2} data-cy={cell.y+cell.h/2} data-w={cell.w} data-h={cell.h}
-        transform={`translate(${cell.x+cell.w/2} ${cell.y+cell.h/2}) scale(${fit})`}
-        fill="white" opacity=".2">
-        <path data-layout-empty-plus="1" d={SOLID_PLUS_PATH} transform="translate(-8 -16.5)"/>
-        <text data-layout-empty-label="1" x="0" y="14.5" textAnchor="middle"
-          fontSize="8" fontWeight="700" fontFamily={fontStack(DEFAULT_FONT)}>新增圖片</text>
-      </g>;
-    })}
-  </svg>
-);
-
-/**
- * 兩段式的顏色欄：平常只是一列（標題＋色號＋一小塊顏色），
- * 點一下才把色票攤開來 —— 這樣它可以跟滑桿並排，不會把版面撐開。
- * 兩個拼圖工具的描邊／發光／點點顏色都用這一顆，長相與操作完全一致。
- */
-export const ColorPick: React.FC<{
-  label: string;
-  value: string;
-  colors?: string[];
-  onPick: (c: string) => void;
-  /** 有給就不再原地攤開色票，改成叫呼叫端切到獨立的顏色頁 */
-  onOpen?: () => void;
-  /** 只留最右邊那一顆色塊：不畫外框、不寫「顏色」、也不寫色號。
-      跟滑桿並排時就是這一種 —— 左邊那個標題（發光／描邊）已經說明了它是誰的顏色，
-      色號沒有人會去讀，而那張卡片本來吃掉了一半的寬度，滑桿只剩一半可以拖。 */
-  compact?: boolean;
-}> = ({ label, value, colors, onPick, onOpen, compact }) => {
-  const [open, setOpen] = useState(false);
-  if (compact) {
-    return (
-      <button
-        type="button"
-        title={label}
-        aria-label={label}
-        onClick={() => (onOpen ? onOpen() : setOpen(o => !o))}
-        /* 垂直位置交給外層那一列的 items-center：色塊會自己對齊
-           「標題那一行 ＋ 軌道」整塊的垂直中心，不必寫死任何位移，
-           標題換行或滑桿高度改了也不會跑掉。 */
-        className={`shrink-0 w-8 h-6 rounded-[4px] shadow-inner hover:border-white/40 transition-colors ${swatchEdge(value, 'border border-white/10')}`}
-        style={{ backgroundColor: value }}
-      />
-    );
-  }
-  return (
-    <div className="space-y-1.5">
-      <div
-        className="h-[38px] flex items-center justify-between bg-[#111] px-3 border border-[#222] rounded-[8px] cursor-pointer hover:bg-[#151515] transition-colors"
-        onClick={() => (onOpen ? onOpen() : setOpen(o => !o))}
-      >
-        <span className="text-[10px] font-bold text-[#888] shrink-0">{label}</span>
-        <div className="flex items-center gap-2 shrink-0">
-          <div className={`w-5 h-4 rounded-[4px] shadow-inner ${swatchEdge(value, 'border border-white/10')}`} style={{ backgroundColor: value }} />
-        </div>
-      </div>
-      {open && !onOpen && (
-        <div className="animate-in fade-in duration-150">
-          {swatchStrip(value, colors || SOFT_COLORS, c => onPick(c), true)}
-        </div>
-      )}
-    </div>
-  );
-};
-
-/** 文字編輯頁：選中文字時從下面冒出來的一大塊（會蓋住一部分預覽，換來夠大、好操作的編輯空間）。
-    右上角的 ✓ 收起：先往下滑出去，再交給 onDone（取消選中）。兩個拼圖共用。 */
-export const TextEditSheet: React.FC<{ onDone: () => void; children: React.ReactNode }> = ({ onDone, children }) => {
-  const [closing, setClosing] = useState(false);
-  /* 進場跟退場同一種動作、同樣 220ms：一開始在螢幕外（往下推 100%），下一格才滑上來 */
-  const [shown, setShown] = useState(false);
-  useEffect(() => { const r = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true))); return () => cancelAnimationFrame(r); }, []);
-  const close = () => { if (closing) return; setClosing(true); window.setTimeout(onDone, 220); };
-  return createPortal(
-    <div data-text-sheet
-      className="fixed inset-x-0 bottom-0 z-[90] flex flex-col bg-[#0b0b0b] rounded-t-[18px] border-t border-white/10 shadow-[0_-12px_32px_rgba(0,0,0,0.55)]"
-      style={{ height: 'min(43dvh, 400px)',
-        transform: closing || !shown ? 'translateY(100%)' : 'translateY(0)',
-        transition: `transform 220ms ${closing ? 'cubic-bezier(0.4, 0, 1, 1)' : 'cubic-bezier(0, 0, 0.2, 1)'}` }}
-      onPointerDown={e => e.stopPropagation()}>
-      <div className="shrink-0 h-12 flex items-center justify-end pl-5 pr-3">
-        <button aria-label="完成" onClick={close}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-white active:scale-90 transition-transform">
-          <Check size={22} strokeWidth={2.4} />
-        </button>
-      </div>
-      {/* 內容一路捲到螢幕最下面（不在底部留一條黑邊）；最後一排下面再留出 iPhone 橫條的高度 */}
-      <div className="flex-1 min-h-0 px-3 [&_[data-text-editor-scroll]]:pb-[env(safe-area-inset-bottom)]">{children}</div>
-    </div>,
-    document.body,
-  );
-};
-type TextTab = 'card' | 'font' | 'color' | 'stroke' | 'glow' | 'shadow' | 'weight' | 'bg' | 'layout';
-let lastTextTab: TextTab = 'font';
-/** 文字的行距（字級的幾倍），沒設過的舊文字都是這個 */
-export const TEXT_LINE_HEIGHT = 1.12;
-const TEXT_ARRANGE = [
-  { vertical: false, align: 'left', label: '靠左' }, { vertical: false, align: 'center', label: '置中' }, { vertical: false, align: 'right', label: '靠右' },
-  { vertical: true, align: 'top', label: '直排靠上' }, { vertical: true, align: 'center', label: '直排置中' }, { vertical: true, align: 'bottom', label: '直排靠下' },
-];
-export const TextEditorPanel: React.FC<{
-  layer: FloatingImage;
-  onChange: (patch: Partial<FloatingImage>) => void;
-  /** 有給的話，描邊／發光的顏色就改成「點一下開調色盤」那種一列（跟連線顏色一樣） */
-  onPickColor?: (which: 'stroke' | 'glow') => void;
-  /** 這一層是「符號」：可以調的東西比一般文字少，只留顏色、大小、發光 */
-  symbol?: boolean;
-  /** 滑桿正在連續拖動；經典拼圖用它暫停昂貴的最終快照編碼。 */
-  onTuningChange?: (active: boolean) => void;
-  /** 這邊的文字只有一行（創意拼圖）：排列頁不放行距 */
-  singleLine?: boolean;
-}> = ({ layer: committedLayer, onChange: commitChange, onPickColor, symbol, onTuningChange, singleLine }) => {
-  const [layer, setLayer] = useState(committedLayer);
-  const tuningRef = useRef(false);
-  useEffect(() => {
-    if (!tuningRef.current) setLayer(committedLayer);
-  }, [committedLayer]);
-  const onChange = useCallback((patch0: Partial<FloatingImage>) => {
-    /* 換文字顏色時發光顏色跟著換（之後一樣可以在發光那邊單獨挑別的顏色，挑發光顏色不會動到文字顏色） */
-    const patch = patch0.color !== undefined && patch0.glowColor === undefined ? { ...patch0, glowColor: patch0.color } : patch0;
-    setLayer(prev => ({ ...prev, ...patch }));
-    commitChange(patch);
-  }, [commitChange]);
-  const setTuning = (active: boolean) => {
-    tuningRef.current = active;
-    onTuningChange?.(active);
-  };
-  /* 文字的分頁（在最上面一排）：字體／顏色／描邊／陰影／粗斜體／背景／排列。
-     記住上一次停在哪一頁（換一段文字時不會跳回第一頁） */
-  const [sub, setSubState] = useState<TextTab>(() => lastTextTab);
-  const setSub = (t: TextTab) => { lastTextTab = t; setSubState(t); };
-  /* 以前這裡會把「目前這段字」在全部四百多種字體裡都先下載一遍（每改一個字又來一次）：
-     打開文字頁的 10 秒內發出近千個請求，每載到一份整個畫面就重算一次 —— 新增文字後拖動、縮放都很卡。
-     現在點字體時才下載（按鈕轉圈），這段預熱拿掉 */
-  const fontPickVersion = useRef(0);
-  useEffect(() => () => { fontPickVersion.current++; }, [layer.id]);
-  // 簡繁轉換的字典：打開文字面板就先在背景載好，點字體時立刻轉
-  /* 簡繁字典（約 1MB）、字體預覽圖：等打開面板的動畫和第一下操作過了才在背景準備（不跟拖文字搶時間）。
-     點字體時字典還沒好的話，會等它（按鈕轉圈） */
-  useEffect(() => {
-    if (symbol) return;
-    const t = window.setTimeout(() => { void preloadHanConvert(); }, 1500);
-    return () => clearTimeout(t);
-  }, [symbol]);
-  const pickRef = useRef<(name: string) => Promise<void>>(async () => {});
-  const onPickFont = useCallback((name: string) => { void pickRef.current(name).catch(() => {}); }, []);
-  /* 正在準備的字體（按鈕變暗＋轉圈）：簡繁轉換、字型下載都好了才一次換上 */
-  const [loadingFont, setLoadingFont] = useState<string | null>(null);
-  const pickFont = async (name: string) => {
-    const version = ++fontPickVersion.current;
-    setLoadingFont(name);
-    try {
-      /* 選「（簡）」字體 → 整段轉簡體；選其他中文字體 → 轉繁體。
-         轉好的字、字體一起換（不會先換字體、字晚一點才變） */
-      let text = layer.text || '';
-      if (!symbol && text) {
-        text = convertForFontSync(name, text) ?? await convertForFont(name, text);
-        if (version !== fontPickVersion.current) return;
-      }
-      // 還沒下載過：整個字體下載到本機（之後打開 App 都不用再等）
-      if (name !== DEFAULT_FONT && !isFontDownloaded(name)) await downloadFontFully(name);
-      if (version !== fontPickVersion.current) return;
-      await ensureFont(name);
-      if (layer.italic) await ensureItalic(name);
-      await document.fonts.load(`${layer.italic ? 'italic ' : ''}${layer.bold ? 700 : 400} 40px "${name}"`, text || ' ');
-      if (version !== fontPickVersion.current) return;
-      onChange(text !== (layer.text || '') ? { fontFamily: name, text } : { fontFamily: name });
-    } finally {
-      if (version === fontPickVersion.current) setLoadingFont(null);
-    }
-  };
-  pickRef.current = pickFont;
-  /* 顏色改成「點進去有一頁」：這裡存的是那一頁要調哪個顏色。 */
-  const [colorPage, setColorPage] = useState<
-    { value: string; colors?: string[]; onPick: (c: string) => void } | null
-  >(null);
-  const [cat, setCat] = useState<FontCategory>('zh');
-
-  const list = FONTS.filter(f => f.category === cat);
-
-  /* 這個字體有沒有真正的斜體？沒有的話就不給斜體鈕（瀏覽器會自己歪一個
-     假斜體出來，那個不好看也不是這個字體本來的樣子）。答案問到之前先當成
-     沒有，才不會閃一下又消失。換字體時如果新的字體沒有斜體，順手把已經
-     打開的斜體關掉，不然會留下一個看不到開關的假斜體。 */
-  const family = layer.fontFamily || DEFAULT_FONT;
-  const [hasItalic, setHasItalic] = useState(() => knownItalic(family) === true);
-  useEffect(() => {
-    let alive = true;
-    setHasItalic(knownItalic(family) === true);
-    ensureItalic(family).then(ok => {
-      if (!alive) return;
-      setHasItalic(ok);
-      if (!ok && layer.italic) onChange({ italic: false });
-    });
-    return () => { alive = false; };
-  }, [family]);
-
-  /** 可以點開調色盤的那一列（樣式跟創意拼圖的「連線顏色」逐項相同） */
-  const colorRow = (label: string, value: string, onOpen: () => void) => (
-    <div
-      className="h-[47px] flex items-center justify-between bg-[#111] px-3 border border-[#222] rounded-[6px] cursor-pointer hover:bg-[#151515] transition-colors"
-      onClick={onOpen}
-    >
-      <span className="text-[10px] font-bold text-[#888]">{label}</span>
-      <div className="flex items-center gap-2">
-        <div className={`w-6 h-5 rounded-[4px] shadow-inner ${swatchEdge(value, 'border border-white/10')}`} style={{ backgroundColor: value }} />
-      </div>
-    </div>
-  );
-
-  const swatchRow = (value: string | undefined, onPick: (c: string) => void, colors = symbol ? DEFAULT_COLORS : TEXT_COLORS) => (
-    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-0.5 py-0.5">
-      {/* 第一顆固定是自訂顏色 */}
-      <CustomColorButton value={value || '#FFFFFF'} onPick={onPick} />
-      {colors.map(c => (
-        <button
-          key={c}
-          onClick={() => onPick(c)}
-          title={c}
-          className={`shrink-0 w-8 h-8 rounded-[7px] transition-all active:scale-90 ${
-            (value || '').toUpperCase() === c ? 'border-2 border-white' : swatchEdge(c, 'border border-white/20')
-          }`}
-          style={{ backgroundColor: c }}
-        />
-      ))}
-    </div>
-  );
-
-  /* step 可以是小數：給邊緣發光那種「格數要多、拖起來才不會一格一格跳」的滑桿用。
-     小數的時候要用 parseFloat（parseInt 會把 0.1 讀成 0），顯示也要跟著補到
-     對應的小數位，不然 2.5 會顯示成 2.5000000000000004。 */
-  const slider = (
-    label: string, value: number, min: number, max: number,
-    onVal: (v: number) => void, suffix = '', step = 1,
-  ) => {
-    const digits = step < 1 ? String(step).split('.')[1].length : 0;
-    return (
-      <div className="space-y-1.5">
-        <div className="flex justify-between items-center">
-          <span className="text-[11px] font-bold text-white/70">{label}</span>
-          <span className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded text-white">{value.toFixed(digits)}{suffix}</span>
-        </div>
-        <div className="slider-wrap" style={{ height: 16 }}>
-          <SmoothRange
-            min={min} max={max} step={step} value={value}
-            onValue={v => onVal(digits ? v : Math.round(v))}
-            className="premium-slider w-full"
-          />
-        </div>
-      </div>
-    );
-  };
-
-  const strokeRow = (
-    <div className="flex items-center gap-3 px-2">
-      <div className="flex-1 min-w-0">
-        {slider('描邊', layer.strokeWidth || 0, 0, 2, v => onChange({ strokeWidth: v }), 'px', 0.04)}
-      </div>
-      <ColorPick compact label="顏色" value={layer.strokeColor || '#000000'} colors={STROKE_COLORS}
-        onPick={c => onChange({ strokeColor: c })}
-        onOpen={() => onPickColor ? onPickColor('stroke') : setColorPage({
-          value: layer.strokeColor || '#000000', colors: STROKE_COLORS, onPick: c => onChange({ strokeColor: c }),
-        })} />
-    </div>
-  );
-  /* 文字發光上限＝原本滑桿 30 的位置（原本滿格是 15），滑桿照樣 0～100 */
-  const glowRow = (max: number) => (
-    <div className="flex items-center gap-3 px-2">
-      <div className="flex-1 min-w-0">
-        {slider('發光', Math.round(Math.min(100, ((layer.glow || 0) / max) * 100)), 0, 100,
-          v => onChange({ glow: (v / 100) * max }), '', 1)}
-      </div>
-      <ColorPick compact label="顏色" value={layer.glowColor || '#FFFFFF'} colors={GLOW_COLORS}
-        onPick={c => onChange({ glowColor: c })}
-        onOpen={() => onPickColor ? onPickColor('glow') : setColorPage({
-          value: layer.glowColor || '#FFFFFF', colors: GLOW_COLORS, onPick: c => onChange({ glowColor: c }),
-        })} />
-    </div>
-  );
-  const tabs: [TextTab, string][] = [['font', '字體'], ['color', '顏色'], ['stroke', '描邊'], ['glow', '發光'], ['shadow', '陰影'], ['weight', '粗斜體'], ['layout', '排列']];
-  const tab = symbol ? 'color' : sub === 'bg' || sub === 'card' ? 'font' : sub;
-  const [fontTabSeen, setFontTabSeen] = useState(false);
-  if (!fontTabSeen && !symbol && tab === 'font' && !colorPage) setFontTabSeen(true);
-  // 進到字體頁才準備四張預覽圖（解碼好才顯示）
-  useEffect(() => { if (!symbol && tab === 'font') for (const c of FONT_CATEGORIES) void prepareSprite(c.id); }, [symbol, tab]);
-
-  return (
-    <div
-      data-text-editor="1" className="max-w-md mx-auto h-full flex flex-col animate-in fade-in duration-300"
-      onPointerDownCapture={e => {
-        if ((e.target as HTMLElement).matches?.('input[type="range"]')) setTuning(true);
-      }}
-      onPointerUpCapture={() => setTuning(false)}
-      onPointerCancelCapture={() => setTuning(false)}
-    >
-      {/* 分頁在最上面一排：細細一條、可以左右滑，不佔左右的寬度，也只用掉很少的高度。
-          符號沒有分頁（只有顏色與發光）。 */}
-      {!symbol && !colorPage && (
-        /* 七個分頁固定一排、平均分寬 */
-        <div className="shrink-0 mt-1 mb-3 flex select-none" data-text-tabs>
-          {tabs.map(([id, label]) => (
-            /* 選中的那一頁只是字變亮（不加底色） */
-            <button key={id} onClick={() => setSub(id)}
-              className={`flex-1 min-w-0 whitespace-nowrap h-7 px-0 text-[12px] font-bold tracking-wider transition-colors ${
-                tab === id ? 'text-white' : 'text-[#6b6b6b]'}`}>
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div data-text-editor-scroll className={`flex-1 min-h-0 no-scrollbar ${colorPage ? 'overflow-hidden' : 'overflow-y-auto'} overflow-x-hidden px-2`}>
-        {colorPage && (
-          <ColorPickerPage
-            value={colorPage.value}
-            colors={colorPage.colors}
-            onPick={colorPage.onPick}
-            onBack={() => setColorPage(null)}
-          />
-        )}
-        {/* 字體頁打開過一次就留著（切到別頁只是藏起來）：一百多顆字體按鈕不用每次重建，切分頁不延遲 */}
-        {fontTabSeen && (
-          <div className="space-y-2.5 pb-6" style={!colorPage && tab === 'font' ? undefined : { display: 'none' }}>
-            {/* 語言按鈕固定在上面：字體列表上下捲動時它不跟著跑 */}
-            <div className="sticky top-0 z-10 bg-[#0a0a0a] pt-2 pb-1">
-            <div className="flex items-center gap-1 bg-white/[0.06] rounded-full p-0.5">
-              {FONT_CATEGORIES.map(c => (
-                <button
-                  key={c.id}
-                  onClick={e => {
-                    setCat(c.id);
-                    // 換語言：回到這個語言列表的最上面（不是停在原本捲到的相對位置）
-                    let el: HTMLElement | null = e.currentTarget.parentElement;
-                    while (el && !(el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
-                    if (el) el.scrollTop = 0;
-                  }}
-                  className={`flex-1 h-7 rounded-full text-[11px] font-bold tracking-widest transition-all ${
-                    cat === c.id ? 'bg-white text-black' : 'text-white/60'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {list.map(f => (
-                <FontCard
-                  key={f.name + f.category}
-                  font={f}
-                  active={(layer.fontFamily || DEFAULT_FONT) === f.name}
-                  loading={loadingFont === f.name}
-                  onPick={onPickFont}
-                />
-              ))}
-            </div>
-            {/* 捲到最底才看得到的小提示 */}
-            <p className="pt-3 text-center text-[9px] tracking-wider text-white/25">字體僅供個人非商業用途使用</p>
-          </div>
-        )}
-        {!colorPage && tab !== 'font' && tab !== 'card' && (
-          /* 每一頁只放兩三樣東西，上下空間夠用，不必捲動 */
-          <div className={`space-y-3.5 pt-2 ${tab === 'shadow' ? 'pb-20' : 'pb-8'}`}>
-            {tab === 'color' && <>
-              {swatchRow(layer.color, c => onChange({ color: c }))}
-              {!symbol && <div className="px-2">{slider('透明度', layer.opacity ?? 100, 0, 100, v => onChange({ opacity: v }))}</div>}
-
-              {/* 符號：顏色下面就是發光（符號只有這兩樣）。符號的發光最大值是文字的一半 */}
-              {symbol && glowRow(SYMBOL_GLOW_MAX)}
-            </>}
-            {tab === 'stroke' && <>
-              {strokeRow}
-            </>}
-            {tab === 'glow' && glowRow(TEXT_GLOW_MAX)}
-            {tab === 'shadow' && <>
-              {/* 陰影：強度 0＝沒有陰影；拉起來才出現模糊、距離、角度 */}
-              <div className="flex items-center gap-3 px-2">
-                <div className="flex-1 min-w-0">
-                  {slider('強度', layer.shadowAmt || 0, 0, 100, v => onChange({ shadowAmt: v }))}
-                </div>
-                <ColorPick compact label="顏色" value={layer.shadowColor || TEXT_SHADOW_DEFAULTS.shadowColor} colors={STROKE_COLORS}
-                  onPick={c => onChange({ shadowColor: c })}
-                  onOpen={() => setColorPage({
-                    value: layer.shadowColor || TEXT_SHADOW_DEFAULTS.shadowColor, colors: STROKE_COLORS,
-                    onPick: c => onChange({ shadowColor: c }),
-                  })} />
-              </div>
-              <div className={`space-y-3.5 px-2 transition-opacity ${(layer.shadowAmt || 0) > 0 ? '' : 'opacity-35 pointer-events-none'}`}>
-                {slider('模糊', layer.shadowBlur ?? TEXT_SHADOW_DEFAULTS.shadowBlur, 0, 100, v => onChange({ shadowBlur: v }))}
-                {slider('距離', layer.shadowDist ?? TEXT_SHADOW_DEFAULTS.shadowDist, 0, 100, v => onChange({ shadowDist: v }))}
-                {slider('角度', layer.shadowAngle ?? TEXT_SHADOW_DEFAULTS.shadowAngle, 0, 360, v => onChange({ shadowAngle: v }), '°')}
-              </div>
-            </>}
-            {tab === 'weight' && (
-              /* 三顆一直都在；這個字體沒有真斜體時斜體鈕變暗、不能按（已經是斜體的話照樣可以按掉）。
-                 選中＝字和框變白，不是整顆變白 */
-              <div className="flex items-center gap-2 px-2">
-                {([['bold', '粗體', <Bold size={15} strokeWidth={2.7} />, true], ['italic', '斜體', <Italic size={14} />, hasItalic || !!layer.italic],
-                  ['underline', '底線', <Underline size={14} />, true]] as [keyof FloatingImage, string, React.ReactNode, boolean][]).map(([k, label, icon, ok]) => (
-                  <button key={k as string} disabled={!ok}
-                    onClick={() => onChange({ [k]: !layer[k] } as any)}
-                    className={`flex-1 h-10 rounded-xl border flex items-center justify-center gap-1.5 text-[12px] font-bold tracking-widest transition-all ${
-                      !ok ? 'border-[#1f1f1f] text-[#3a3a3a]' : layer[k] ? 'border-white text-white' : 'border-[#2e2e2e] text-[#8c8c8c]'
-                    }`}
-                  >
-                    {icon}{label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {tab === 'bg' && <>
-              {/* 色票在上面：點一個顏色就加上背景；最前面那顆「無」拿掉背景 */}
-              <div className="flex items-center gap-2">
-                {/* 「無」：禁止圖標，跟最左那顆自訂顏色一樣大；按下去只亮一下 */}
-                <button onClick={() => onChange({ bgOn: false })} aria-label="無背景"
-                  className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-[#9a9a9a] active:text-white active:scale-90 transition-all">
-                  <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6">
-                    <circle cx="13" cy="13" r="11" /><line x1="5.2" y1="20.8" x2="20.8" y2="5.2" />
-                  </svg>
-                </button>
-                <div className="flex-1 min-w-0">
-                  {swatchRow(layer.bgOn ? (layer.bgColor || TEXT_BG_DEFAULT) : undefined, c => onChange({ bgColor: c, bgOn: true }), TEXT_COLORS)}
-                </div>
-              </div>
-              {/* 透明度：還沒選背景顏色之前是暗的、不能拉 */}
-              <div className={`px-2 transition-opacity ${layer.bgOn ? '' : 'opacity-35 pointer-events-none'}`}>
-                {slider('透明度', 100 - (layer.bgAlpha ?? 100), 0, 100, v => onChange({ bgAlpha: 100 - v }))}
-              </div>
-            </>}
-            {tab === 'layout' && (
-              <div className="space-y-3 px-2">
-                {/* 六種排列：橫排靠左／置中／靠右，直排靠上／置中／靠下 */}
-                <div className="grid grid-cols-6 gap-1.5">
-                  {TEXT_ARRANGE.map(a => {
-                    const on = a.vertical ? !!layer.vertical && (layer.vAlign || 'center') === a.align
-                      : !layer.vertical && (layer.textAlign || 'center') === a.align;
-                    return (
-                      <button key={(a.vertical ? 'v' : 'h') + a.align} aria-label={a.label} aria-pressed={on}
-                        onClick={() => onChange(a.vertical ? { vertical: true, vAlign: a.align as any } : { vertical: false, textAlign: a.align as any })}
-                        className={`h-7 flex items-center justify-center transition-colors ${on ? 'text-white' : 'text-[#5c5c5c]'}`}>
-                        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                          {a.vertical
-                            ? [[5, a.align === 'top' ? 3 : a.align === 'bottom' ? 12 : 7.5, 7], [11, 3, 16], [17, 3, 16]].map(([x, y, l], i) =>
-                              <line key={i} x1={x} y1={y} x2={x} y2={y + l} />)
-                            /* 短的那條：靠左從 3、靠右貼齊 21、置中以 12 為中心（8.5～15.5） */
-                            : [[3, 18], [3, 18], [a.align === 'left' ? 3 : a.align === 'right' ? 14 : 8.5, 7]].map(([x, l], i) =>
-                              <line key={i} x1={x} y1={5 + i * 6} x2={x + l} y2={5 + i * 6} />)}
-                        </svg>
-                      </button>
-                    );
-                  })}
-                </div>
-                {slider('字距', layer.letterSpacing || 0, -10, 40, v => onChange({ letterSpacing: v }), 'px')}
-                {slider('行距', layer.lineHeight ?? TEXT_LINE_HEIGHT, 0.8, 2.4, v => onChange({ lineHeight: v }), '', 0.01)}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-};
-
-/**
- * 圖形圖層的參數面板（顏色／粗細／虛線）。
- *
- * 顏色用的是 swatchStrip ＋ SOFT_COLORS —— 跟「文字顏色」「描邊顏色」
- * 同一個元件、同一組色，不是另外設計一套。
- * 實心的圖形沒有框，所以粗細與虛線只在細框／線條的時候才出現。
- */
-export const ShapeEditorPanel: React.FC<{
-  layer: FloatingImage;
-  onChange: (patch: Partial<FloatingImage>) => void;
-  /** 滑桿正在連續拖動；經典拼圖用它暫停昂貴的最終快照編碼。 */
-  onTuningChange?: (active: boolean) => void;
-}> = ({ layer: committedLayer, onChange: commitChange, onTuningChange }) => {
-  const [layer, setLayer] = useState(committedLayer);
-  const tuningRef = useRef(false);
-  useEffect(() => {
-    if (!tuningRef.current) setLayer(committedLayer);
-  }, [committedLayer]);
-  const onChange = useCallback((patch0: Partial<FloatingImage>) => {
-    /* 換文字顏色時發光顏色跟著換（之後一樣可以在發光那邊單獨挑別的顏色，挑發光顏色不會動到文字顏色） */
-    const patch = patch0.color !== undefined && patch0.glowColor === undefined ? { ...patch0, glowColor: patch0.color } : patch0;
-    setLayer(prev => ({ ...prev, ...patch }));
-    commitChange(patch);
-  }, [commitChange]);
-  const setTuning = (active: boolean) => {
-    tuningRef.current = active;
-    onTuningChange?.(active);
-  };
-  const isLine = SPECIAL_LINE_KINDS.has(layer.shape || '');
-  const isGridShape = GRID_SHAPE_KINDS.has(layer.shape || '');
-  const isDoubleContour = DOUBLE_CONTOUR_SHAPE_KINDS.has(layer.shape || '');
-  /* 空心對話框：只給顏色、發光 */
-  const bubbleO = !layer.shapeFilled && BUBBLE_KINDS.includes(layer.shape || '');
-  const hasOutline = (!layer.shapeFilled || isLine) && !isGridShape && !bubbleO;
-  const hasWidth = hasOutline || isGridShape;
-  const hasDash = !bubbleO && !layer.shapeFilled && (!isLine || layer.shape === 'line') && layer.shape !== 'grid-plus' && !shapeHasNoDash(layer.shape);
-  const outlineShape = isOutlineShape(layer.shape === 'hole' ? 'hole' : layer.shape, !!layer.shapeFilled);
-  const texChoices = shapeTexOptions(layer.shape, !!layer.shapeFilled);
-  /* 星芒是一束光，描邊、紋理都不合理，不給調 */
-  const isGlint = layer.shape === 'hole' && String(layer.holeType || '').startsWith('sb-');
-  // 霧白邊框也沒有描邊、紋理、發光
-  const noDecor = isGlint || isFrameShape(layer.shape);
-  const canFeather = shapeSupportsFeather(layer.shape, layer.shapeFilled, layer.holeType);
-  /* 顏色改成「點進去有一頁」（跟文字那一頁同一顆元件） */
-  const [colorPage, setColorPage] = useState<
-    { value: string; colors?: string[]; onPick: (c: string) => void } | null
-  >(null);
-
-  const slider = (label: string, value: number, min: number, max: number, onVal: (v: number) => void) => (
-    <div className="space-y-1.5">
-      <div className="flex justify-between items-center">
-        <span className="text-[11px] font-bold text-white/70">{label}</span>
-        <span className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded text-white">{value}</span>
-      </div>
-      <div className="slider-wrap" style={{ height: 16 }}>
-        <SmoothRange
-          min={min} max={max} step={1} value={value}
-          onValue={v => onVal(Math.round(v))}
-          onInteractionChange={setTuning}
-          className="premium-slider w-full"
-        />
-      </div>
-    </div>
-  );
-
-  if(isBackdropMask(layer.shape))return <BackdropMaskControls kind={layer.shape!} settings={layer} onChange={onChange} onInteraction={setTuning}/>;
-  return (
-    <div
-      className="max-w-md mx-auto h-full animate-in fade-in duration-300"
-    >
-      <div className={`edge-scroll ${colorPage || isBlurShape(layer.shape) ? 'overflow-hidden' : 'overflow-y-auto'} overflow-x-hidden no-scrollbar px-2`}>
-        {colorPage && (
-          <ColorPickerPage
-            value={colorPage.value}
-            colors={colorPage.colors}
-            onPick={colorPage.onPick}
-            onBack={() => setColorPage(null)}
-          />
-        )}
-        {!colorPage && (
-        /* 底部留一段：捲到最底時最後一根滑桿不會貼著邊 */
-        <div className="flex flex-col gap-3.5 -mt-1 pb-14">
-          {/* 最上面就是圖形自己的顏色，色票直接攤開（不再放「顏色」標題）。
-              換圖形顏色時發光也一起換成同一個色 —— 發光本來就是圖形自己的光暈。
-              反過來不成立：單獨挑發光的顏色時，圖形的顏色不會被動到。 */}
-          {swatchStrip(layer.color, SOFT_COLORS, c => onChange({ color: c, shapeGlowColor: c }), true)}
-          {(DUAL_COLOR_SHAPE_KINDS.has(layer.shape || '') || CUTOUT_SHAPE_KINDS.has(layer.shape || '')) && (
-            <div className="flex items-center gap-3 px-2">
-              <div className="flex-1 min-w-0">{slider('圖案大小', layer.shapeInnerSize ?? compositeInnerDefault(layer.shape || ''), 10, 90,
-                v => onChange({ shapeInnerSize: v }))}</div>
-              {DUAL_COLOR_SHAPE_KINDS.has(layer.shape || '') && <button
-                title="圖案顏色" className="w-8 h-6 rounded-[4px] shrink-0 border border-white/10"
-                style={{ backgroundColor: layer.shapeInnerColor || '#FFFFFF' }}
-                onClick={() => setColorPage({value:layer.shapeInnerColor || '#FFFFFF', colors:TEX_SWATCHES,
-                  onPick:c=>onChange({shapeInnerColor:c})})} />}
-            </div>
-          )}
-          {hasWidth && <div className={`grid ${hasDash || STITCH_LINE_KINDS.has(layer.shape || '') ? 'grid-cols-2' : 'grid-cols-1'} gap-5 px-2`}>
-            {isGridShape ? slider(GRID_DOT_KINDS.has(layer.shape!) ? '大小' : '粗細', Math.round(((layer.shapeLineW ?? 6) - 6) / 12 * 100), 0, 100,
-              v => onChange({ shapeLineW: 6 + v * .12 }))
-              : isLine
-                /* 線條：最細只到原本的 10，滑桿照樣 0～100（跟創意拼圖同一套） */
-                ? slider('粗細', lineWToUi(layer.shapeLineW ?? 4), 0, 100, v => onChange({ shapeLineW: lineWFromUi(v) }))
-                : slider('粗細', Math.round((layer.shapeLineW ?? 6) * 10), 1, 100, v => onChange({ shapeLineW: v / 10 }))}
-            {hasDash && slider('虛線', layer.shapeDash || 0, 0, 100, v => onChange({ shapeDash: v }))}
-            {STITCH_LINE_KINDS.has(layer.shape || '') && <GapSlider value={layer.shapeLineGap ?? stitchGapDefault(layer.shape)} onInteraction={setTuning}
-              onValue={v => {
-                // 元素數量不變，框的寬度跟著間距變，中心不動
-                const g0 = layer.shapeLineGap ?? stitchGapDefault(layer.shape);
-                const nw = stitchWidthForGap(layer.shape!, layer.width, layer.height, g0, v);
-                onChange({ shapeLineGap: v, width: nw, x: layer.x + (layer.width - nw) / 2,
-                  ...(layer.shapeTextureBaseW ? { shapeTextureBaseW: layer.shapeTextureBaseW * nw / layer.width } : {}) });
-              }} />}
-          </div>}
-          {/* 發光、描邊各自跟自己的顏色並排；顏色是兩段式的（點一下才攤開色票） */}
-          {!isBlurShape(layer.shape) && !noDecor && <div className="flex items-center gap-3 px-2 order-1 w-full">
-            <div className="flex-1 min-w-0">
-              {/* 滑桿 100 ＝ 發光強度 3（glowToUi）；已放好的圖形外觀不變 */}
-              {/* 線條類：上限是原本的 40%；網格類：原本的 10%（滑桿照樣 0～100）—— 跟創意拼圖同一套 */}
-              {(() => {
-                const glowFlag = outlineShape || isLine;
-                // 樂譜：發光上限是一般圖形的一成（滑桿照樣 0～100）
-                const cap = isLine ? LINE_GLOW_CAP : isGridShape ? GRID_GLOW_CAP : isScoreKind(layer.shape) ? 0.1 : isFancyKind(layer.shape) ? 0.1 : 1;  // 花式排列：一成
-                const perUi = shapeGlowFromUi(1, glowFlag) * cap;
-                const ui = cap < 1 ? Math.min(100, Math.round(glowAmount(layer.shapeGlow as any) * 100 / perUi)) : shapeGlowToUi(layer.shapeGlow as any, glowFlag);
-                return slider('發光', ui, 0, 100, v => onChange({ shapeGlow: shapeGlowFromUi(v * cap, glowFlag) } as any));
-              })()}
-            </div>
-            <ColorPick compact label="顏色" value={layer.shapeGlowColor || layer.color || SHAPE_DEFAULT_COLOR}
-              colors={GLOW_COLORS} onPick={c => onChange({ shapeGlowColor: c })}
-              onOpen={() => setColorPage({
-                value: layer.shapeGlowColor || layer.color || SHAPE_DEFAULT_COLOR, colors: GLOW_COLORS,
-                onPick: c => onChange({ shapeGlowColor: c }),
-              })} />
-          </div>}
-          {/* 霧白邊框：範圍（全白往內多少）與羽化（淡出那段多寬）並排，下面一排是圓角 */}
-          {/* 拍立得：選規格（真實比例，框跟著換成那個比例、中心不動）、導入照片與調整、透明度 */}
-          {layer.shape === 'frame-polaroid' && <div className="px-2 order-1 w-full space-y-4">
-            <PolaroidFormatPicker value={layer.shapeFrameOpts?.fmt} onPick={fmt => {
-              const r = polaroidResize(layer.width, layer.height, fmt);
-              onChange({ shapeFrameOpts: { ...layer.shapeFrameOpts, fmt }, width: r.w, height: r.h,
-                x: layer.x + (layer.width - r.w) / 2, y: layer.y + (layer.height - r.h) / 2, shapeTextureBaseW: r.w, shapeTextureBaseH: r.h });
-            }} />
-            <PolaroidPhotoControls opts={layer.shapeFrameOpts} onChange={d => onChange({ shapeFrameOpts: { ...layer.shapeFrameOpts, ...d } })}
-              slider={(l, v, mn, mx, f) => slider(l, v, mn, mx, f)} />
-          </div>}
-          {isFrameShape(layer.shape) && !isMistFrame(layer.shape) && layer.shape !== 'frame-polaroid' && <div className="px-2 order-1 w-full grid grid-cols-2 gap-x-6">
-            {slider('範圍', Math.round(layer.shapeFrameRange ?? frameRangeDefault(layer.shape)), 0, 100, v => onChange({ shapeFrameRange: Math.round(v) }))}
-            {(FRAME_SLIDERS[layer.shape!] || []).filter(sl => sl.key !== 'glow').map(sl => <React.Fragment key={sl.key}>
-              {slider(sl.label, Math.round(layer.shapeFrameOpts?.[sl.key] ?? sl.def), 0, 100, v => onChange({ shapeFrameOpts: { ...layer.shapeFrameOpts, [sl.key]: Math.round(v) } }))}
-            </React.Fragment>)}
-          </div>}
-          {/* 發光自己一整排（長的滑桿） */}
-          {isScatterFrame(layer.shape) && <div className={`px-2 order-1 w-full ${scatterAllNoGlow(layer.shapeFrameOpts?.kinds) ? 'opacity-35 pointer-events-none' : ''}`}
-            aria-disabled={scatterAllNoGlow(layer.shapeFrameOpts?.kinds) || undefined}>
-            {slider('發光', Math.round(layer.shapeFrameOpts?.glow ?? 0), 0, 100, v => onChange({ shapeFrameOpts: { ...layer.shapeFrameOpts, glow: Math.round(v) } }))}
-          </div>}
-          {isScatterFrame(layer.shape) && <div className="px-2 order-1 w-full">
-            <ScatterKindsPicker value={layer.shapeFrameOpts?.kinds} onChange={kinds => onChange({ shapeFrameOpts: { ...layer.shapeFrameOpts, kinds } })}
-              onShuffle={() => onChange({ shapeFrameOpts: { ...layer.shapeFrameOpts, seed: Math.floor(Math.random() * 1e6) } })} />
-          </div>}
-          {isMistFrame(layer.shape) && <div className="px-2 order-1 w-full grid grid-cols-2 gap-x-6">
-            {slider('範圍', mistRangeToUi(layer.shapeFrameRange ?? MIST_RANGE_DEFAULT), 0, 100, v => onChange({ shapeFrameRange: mistRangeFromUi(v) }))}
-            {slider('羽化', Math.round(layer.shapeFrameFeather ?? MIST_FEATHER_DEFAULT), 0, 100, v => onChange({ shapeFrameFeather: Math.round(v) }))}
-          </div>}
-          {isMistFrame(layer.shape) && <div className={`px-2 order-1 w-full grid ${layer.shape === 'mist-frame-tb' ? 'grid-cols-1' : 'grid-cols-2'} gap-x-6`}>
-            {/* 上下版只有上下兩條霧，沒有轉角，所以不給圓角 */}
-            {layer.shape !== 'mist-frame-tb' && slider('圓角', Math.round(layer.shapeFrameRound ?? MIST_ROUND_DEFAULT), 0, 100, v => onChange({ shapeFrameRound: Math.round(v) }))}
-            {slider('透明度', Math.round(layer.opacity ?? 100), 0, 100, v => onChange({ opacity: Math.round(v) }))}
-          </div>}
-          {/* 星芒只有這一個「發光」：排序工具裡叫「柔光範圍」，同一個數（0～80）。
-              一般圖形那種陰影式的發光不給星芒用 */}
-          {isGlint && <div className="px-2 order-1 w-full">
-            {slider('發光', Math.round(layer.shapeGlintGlow ?? glintDefaultGlow(layer.holeType || '')), 0, 80,
-              v => onChange({ shapeGlintGlow: Math.round(v) }))}
-          </div>}
-          {/* 樂譜：點一下就照樂理重新排一組音符（五線譜、譜號不變） */}
-          {(fancyCanRandom(layer.shape) || fancyHasParams(layer.shape)) && (() => {
-                            /* 花式排列：色票（最上面）→ 隨機排列按鈕 → 數量 → 其他滑桿 */
-                            const kind = layer.shape as string, P = FANCY_PARAM[kind], ob: any = layer;
-                            const box = kind === 'fancy-boxrandom', hasJit = fancyHasJit(kind);   // 魔法棒也有「隨機大小」
-                            const cnt = ob.fancyCount ?? P?.count[2], gp = ob.fancyGap ?? P?.gap, sd = ob.fancySeed ?? 0;
-                            const jit = ob.fancyJit ?? fancyJitDefault(kind), sz = ob.fancySize ?? FANCY_SIZE_DEFAULT;
-                            const set = (q: { seed?: number; count?: number; jit?: number; size?: number }) => {
-                              const seed = q.seed ?? sd, count = q.count ?? cnt, j2 = q.jit ?? jit, s2 = q.size ?? sz;
-                              onChange({ fancySeed: seed, fancyCount: count, fancyGap: gp, ...(hasJit ? { fancyJit: j2, fancySize: s2 } : {}),
-                                scoreSeed: P ? fancyPack(seed, count, gp, hasJit ? { jit: j2, size: s2 } : undefined) : seed } as any);
-                            };
-                            return <div className="px-2 w-full space-y-4" style={{ order: 0 }}>
-                              {fancyCanRandom(kind) && <button onClick={(e) => { scoreRandomFeedback(e.currentTarget); set({ seed: 1 + Math.floor(Math.random() * (P ? 999998 : 1e9)) }); }}
-                                className={SCORE_RANDOM_BTN}>隨機排列</button>}
-                              {P && slider('數量', cnt, P.count[0], P.count[1], (v: number) => set({ count: Math.round(v) }))}
-                              {box && slider('大小', sz, 0, 100, (v: number) => set({ size: Math.round(v) }))}
-                              {hasJit && slider('隨機大小', jit, 0, 100, (v: number) => set({ jit: Math.round(v) }))}
-                            </div>;
-                          })()}
-                          {scoreCanRandom(layer.shape) && <div className="px-2 order-1 w-full">
-            <button onClick={(e) => { scoreRandomFeedback(e.currentTarget); onChange({ scoreSeed: 1 + Math.floor(Math.random() * 1e9) } as any); }}
-              className={SCORE_RANDOM_BTN}>
-              隨機音符
-            </button>
-          </div>}
-          {/* 樂譜不給描邊 */}
-          {!isDoubleContour && !isGridShape && !noDecor && !bubbleO && !isBlurShape(layer.shape) && !isScoreKind(layer.shape) && <div className="flex items-center gap-3 px-2 order-2 w-full">
-            <div className="flex-1 min-w-0">
-              {slider('描邊', Math.round(Math.min(strokeCapOf(layer.shape), layer.shapeStrokeW ?? 0) / strokeCapOf(layer.shape) * 100), 0, 100,
-                v => onChange({ shapeStrokeW: v / 100 * strokeCapOf(layer.shape) }))}
-            </div>
-            <ColorPick compact label="顏色" value={layer.shapeStrokeColor || '#000000'}
-              colors={STROKE_COLORS}
-              onPick={c => onChange({ shapeStrokeColor: c })}
-              onOpen={() => setColorPage({
-                value: layer.shapeStrokeColor || '#000000',
-                colors: STROKE_COLORS,
-                onPick: c => onChange({ shapeStrokeColor: c }),
-              })} />
-          </div>}
-          {isDoubleContour && (
-            <div className="px-2 order-2 w-full">
-              {slider('外框粗細', layer.shapeOutlineWidth ?? 0, 0, 100, v => onChange({ shapeOutlineWidth: v }))}
-            </div>
-          )}
-          {/* 紋理整組收在同一格：種類、顏色、滑桿全部在同一個框裡
-              （跟「背景紋理」那一格同一種排法）。顏色常駐，關著也能先挑好。
-              點點是一個顏色＋大小／間距；條紋是兩個顏色＋粗細／方向。 */}
-          {!isLine && !isGlint && !isGridShape && !bubbleO && !isBlurShape(layer.shape) && texChoices.length > 0 && !shapeTexDisabled(layer.shape, !!layer.shapeFilled, layer.holeType) && (() => {
-            const tex0 = texOf({ tex: layer.shapeTex, dots: layer.shapeDots });
-            const tex = texChoices.some(([id]) => id === tex0) ? tex0 : 'none';
-            return (
-          <div className="bg-[#111] border border-[#222] rounded-[6px] overflow-hidden order-3 w-full">
-            <div className="h-[47px] flex items-center justify-between px-3">
-              <span className="text-[10px] font-bold text-[#888]">紋理</span>
-              <div className="flex items-center gap-2">
-                <div className="flex bg-[#0a0a0a] border border-[#222] p-0.5 rounded-[4px]">
-                  {texChoices.map(([id, label]) => (
-                    <button
-                      key={id}
-                      onClick={() => onChange({ shapeTex: id, shapeDots: id === 'dot', ...(id === 'gingham' && tex !== 'gingham' ? { shapeStripeN: ginghamDefaultFor(layer.shape) } : {}),
-                        // 樂譜：格紋預設 25、條紋 30，點點／星星／愛心的間距預設 0
-                        ...(isScoreKind(layer.shape) && tex !== id ? (id === 'gingham' ? { shapeStripeN: 25 } : id === 'stripe' ? { shapeStripeN: 30 } : ['dot', 'star', 'heart'].includes(id) ? { shapeDotGap: 0 } : {}) : {}) } as any)}
-                      className={`px-2 h-6 text-[10px] font-bold rounded-[2px] transition-all ${
-                        tex === id ? 'bg-[#333] text-white shadow-sm' : 'text-[#555] hover:text-[#888]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {/* 條紋有兩個顏色，所以放兩塊色票；點點只有一塊 */}
-                {isStripeLikeTex(tex) ? (
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => setColorPage({
-                        value: layer.shapeStripeA || STRIPE_A, colors: TEX_SWATCHES,
-                        onPick: c => onChange({ shapeStripeA: c }),
-                      })}
-                      title="條紋顏色一"
-                      className="w-6 h-6 rounded-[4px] shrink-0 border border-white/10 shadow-inner hover:border-white/40 transition-colors"
-                      style={{ backgroundColor: layer.shapeStripeA || STRIPE_A }}
-                    />
-                    <button
-                      onClick={() => setColorPage({
-                        value: layer.shapeStripeB || '#FFFFFF', colors: TEX_SWATCHES,
-                        onPick: c => onChange({ shapeStripeB: c }),
-                      })}
-                      title="條紋顏色二"
-                      className="w-6 h-6 rounded-[4px] shrink-0 border border-white/10 shadow-inner hover:border-white/40 transition-colors"
-                      style={{ backgroundColor: layer.shapeStripeB || '#FFFFFF' }}
-                    />
-                  </div>
-                ) : (
-                  <button
-                    onClick={() => setColorPage({
-                      value: layer.shapeDotColor || SHAPE_TEX_COLOR, colors: TEX_SWATCHES,
-                      onPick: c => onChange({ shapeDotColor: c }),
-                    })}
-                    title="紋理顏色"
-                    className="w-8 h-6 rounded-[4px] shrink-0 border border-white/10 shadow-inner hover:border-white/40 transition-colors"
-                    style={{ backgroundColor: layer.shapeDotColor || SHAPE_TEX_COLOR }}
-                  />
-                )}
-              </div>
-            </div>
-            {isStripeLikeTex(tex) ? (
-              /* 條紋沒有間距可以調（一條接著一條），只有條數。
-                 右邊那一格放直式／橫式，跟滑桿並排。
-                 左右各留 8px：滑桿本人比外框寬 14px（見 styles.css 的 .slider-wrap），
-                 不留的話畫出來的線會比自己那一欄長、伸進隔壁的間隙。 */
-              <div className="grid grid-cols-2 gap-x-7 gap-y-4 px-3 pt-2 pb-3 border-t border-[#1c1c1c] items-end">
-                <div className="px-2">
-                  {isClefTex(layer.holeType)
-                    ? slider('數量', clefStripeToUi(layer.shapeStripeN ?? CLEF_TEX_DEFAULTS.stripeN), 0, CLEF_STRIPE_MAX - CLEF_STRIPE_MIN, v => onChange({ shapeStripeN: clefStripeFromUi(v) }))
-                    : layer.shape === 'frame-polaroid' && tex === 'gingham'
-                      /* 拍立得格紋：最少 10 格，滑桿照樣 0～100 */
-                      ? slider('數量', polaGingToUi(layer.shapeStripeN ?? POLA_GING_DEFAULT), 0, 100, v => onChange({ shapeStripeN: polaGingFromUi(v) }))
-                      : slider('數量', layer.shapeStripeN ?? STRIPE_N_DEFAULT, 0, tex === 'gingham' ? GINGHAM_N_MAX : STRIPE_N_MAX, v => onChange({ shapeStripeN: v }))}
-                </div>
-                {/* 格紋沒有方向，這一格換成角度（整格一起換） */}
-                {tex === 'gingham' ? (
-                  <div className="px-2">{slider('角度', gingAngleUi(layer.shapeStripeDir), 0, 100, v => onChange({ shapeStripeDir: gingDirOf(v) as any }))}</div>
-                ) : <div className="space-y-1.5">
-                  <span className="text-[11px] font-bold text-white/70">方向</span>
-                  <div className="flex bg-[#0a0a0a] border border-[#222] p-0.5 rounded-[4px]">
-                    {STRIPE_DIRS.map(([d, label]) => (
-                      <button
-                        key={d}
-                        onClick={() => onChange({ shapeStripeDir: d })}
-                        className={`flex-1 h-6 text-[10px] font-bold rounded-[2px] transition-all ${
-                          (layer.shapeStripeDir === 'h' ? 'h' : 'v') === d ? 'bg-[#333] text-white shadow-sm' : 'text-[#555] hover:text-[#888]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-x-7 gap-y-4 px-3 pt-2 pb-3 border-t border-[#1c1c1c]">
-                {isClefTex(layer.holeType)
-                  ? slider('大小', clefSizeToUi(layer.shapeDotSize ?? CLEF_TEX_DEFAULTS.size), 0, 100, v => onChange({ shapeDotSize: clefSizeFromUi(v) }))
-                  : isFrameShape(layer.shape)
-                  ? slider('大小', mistSizeToUi(layer.shapeDotSize ?? MIST_TEX_SIZE_DEFAULT), 0, 100, v => onChange({ shapeDotSize: mistSizeFromUi(v) }))
-                  : slider('大小', layer.shapeDotSize ?? 50, 0, 100, v => onChange({ shapeDotSize: v }))}
-                {isClefTex(layer.holeType)
-                  ? slider('間距', clefGapToUi(layer.shapeDotGap ?? CLEF_TEX_DEFAULTS.gap), 0, 100, v => onChange({ shapeDotGap: clefGapFromUi(v) }))
-                  : isFrameShape(layer.shape)
-                  ? slider('間距', mistGapToUi(layer.shapeDotGap ?? MIST_TEX_GAP_DEFAULT), 0, 100, v => onChange({ shapeDotGap: mistGapFromUi(v) }))
-                  : slider('間距', layer.shapeDotGap ?? 20, 0, 100, v => onChange({ shapeDotGap: v }))}
-                {isGridTex(tex) && <div className="col-span-2">{slider('擠壓', maskTextureSquashToUi(layer.shapeDotSquash ?? 50), 0, 100, v => onChange({ shapeDotSquash: maskTextureSquashFromUi(v) }))}</div>}
-              </div>
-            )}
-          </div>
-            );
-          })()}
-          {canFeather && (
-            <div className="px-2 order-5 w-full">
-              {slider('羽化', layer.shapeFeather || 0, 0, 100, v => onChange({ shapeFeather: v }))}
-            </div>
-          )}
-          {isBlurShape(layer.shape) && (
-            <div className="px-2 order-1 w-full">
-              {slider('模糊', layer.shapeFeather ?? blurShapeDefault(layer.shape), 0, 100, v => onChange({ shapeFeather: v }))}
-            </div>
-          )}
-          {/* 箭身長度放在發光上面（order-0 排在發光的 order-1 前面） */}
-          {isArrowShape(layer.shape) && (
-            <div className="px-2 order-0 w-full">
-              {slider('箭身長度', arrowShaftUi(layer.width, layer.height, layer.shape, layer.shapeTextureBaseW || layer.width, layer.shapeTextureBaseH || layer.height), 0, 400, v => {
-                const r = arrowResize(layer.width, layer.height, v, layer.shape, layer.shapeTextureBaseW || layer.width, layer.shapeTextureBaseH || layer.height);
-                onChange({ width: r.w, x: layer.x + (layer.width - r.w) / 2, shapeTextureBaseW: r.baseW, shapeTextureBaseH: layer.shapeTextureBaseH || layer.height });
-              })}
-            </div>
-          )}
-          {/* 粗細與虛線只有細框／線條才有，放在最後面 */}
-        </div>
-        )}
-      </div>
-    </div>
-  );
-};
-
-/**
- * 圖片調整面板。
- *
- * 這一段原本寫死在 GridLayoutTool 裡面，創意拼圖要用同一套介面就只能複製一份，
- * 兩邊遲早會走鐘。所以整段原封不動搬出來變成共用元件 ——
- * **裡面一行邏輯都沒有改**，經典拼圖只是改成把原本的區域變數當 props 傳進來。
- *
- * 為什麼 props 這麼多：那些 UI 狀態（現在停在哪個子分頁、選了哪張特效卡…）
- * 本來就住在各自的工具裡，留在外面才不會影響經典拼圖現有的行為。
- */
-export type ImageAdjustPanelProps = {
-  img: any;
-  set: (patch: any) => void;
-  lutList: { id: string; name: string; url: string }[];
-  loadingLut: string | null;
-  setLoadingLut: (v: any) => void;
-  lutRevision: number;
-  setLutRevision: (v: any) => void;
-  adjustSub: 'shape' | 'tune' | 'filter' | 'effect';
-  setAdjustSub: (v: any) => void;
-  effectCard: string | null;
-  setEffectCard: (v: any) => void;
-  effectDetail: boolean;
-  setEffectDetail: (v: any) => void;
-  shapeMenu: string;
-  setShapeMenu: (v: any) => void;
-  shapeTool: string;
-  setShapeTool: (v: any) => void;
-  tuneTool: string;
-  setTuneTool: (v: any) => void;
-  setTuningEdge: (v: any) => void;
-  openComposeFor: (id: string) => void;
-  /** 構圖介面正開著（圖標要亮起來） */
-  composeOpen?: boolean;
-  /** 在構圖介面時切到別的分類：先把當下的構圖套用掉再切 */
-  onLeaveCompose?: () => void;
-  /* 開著的時候：切到「調節」「形狀」不預先選好第一個工具 —— 滑桿要等
-     真的點下某顆工具鈕才出現，而且是帶動畫出現的。經典拼圖不傳這個，
-     維持原本「一切過去滑桿就在那」的手感。 */
-  deferSlider?: boolean;
-  /** 回報「這一格有沒有滑桿在上面那一段」——創意拼圖用它決定工具欄要不要長高 */
-  onSliderOpenChange?: (open: boolean) => void;
-  /** 佈局裡的格子沒有「形狀」那一組，傳 true 就把它藏起來 */
-  hideShape?: boolean;
-  /** 影片物件沒有「構圖」——構圖是把裁切的結果烤成一張圖，烤完就不是影片了 */
-  hideCompose?: boolean;
-  /** 只留「濾鏡」「調節」「特效」三個分類（簡易拼圖：沒有造型、構圖） */
-  onlyFilterTune?: boolean;
-  /** 滑桿排成一排：名稱、軌道、數值全部同一列，上面不再有一排字 */
-  inlineSlider?: boolean;
-  /** 區域編輯從 ref 畫；調整時只有這個小面板會更新 */
-  isolateFxUpdates?: boolean;
-  /** 呼叫端已經知道是不是去背圖（畫面上那張已解碼）：直接用，面板第一格就對 */
-  alphaHint?: boolean | null;
-  /** 在這張圖實際算特效的那張 GPU 畫布上預熱某個特效（打開特效頁時，閒置空檔一個一個做） */
-  warmFxFor?: (fxId: string) => void;
-  onAdjustmentStart?: () => void;
-  onAdjustmentCommit?: () => void;
-};
-
-/* 這張圖是去背圖嗎（有透明像素）。圖還沒解碼就先當不是，解好後重畫一次。 */
-/* 這張是不是去背圖：true／false＝確定，null＝還不知道（圖還沒解碼）。
-   先查快取、再試著同步判斷（畫面上已經在用的圖通常已經解碼好），都不行才等載入。
-   「還不知道」時面板先畫空白，不能先畫一般面板 —— 那就是「先閃出濾鏡頁」。 */
-const alphaBySrc = new Map<string, boolean>();
-const alphaNow = (src: string): boolean | null => {
-  const known = alphaBySrc.get(src);
-  if (known !== undefined) return known;
-  const im = new Image(); im.src = src;
-  if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); alphaBySrc.set(src, v); return v; }
-  return null;
-};
-const useImgIsAlpha = (src: string | undefined, hint?: boolean | null): boolean | null => {
-  const [, bump] = useState(0);
-  if (src && typeof hint === 'boolean' && !alphaBySrc.has(src)) alphaBySrc.set(src, hint);
-  const now = !src ? false : typeof hint === 'boolean' ? hint : alphaNow(src);
-  useEffect(() => {
-    if (!src || now !== null) return;
-    let alive = true;
-    const im = new Image();
-    im.onload = () => { void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { alphaBySrc.set(src, sourceHasAlpha(im)); if (alive) bump(v => v + 1); }); };
-    im.onerror = () => { alphaBySrc.set(src, false); if (alive) bump(v => v + 1); };
-    im.src = src;
-    return () => { alive = false; };
-  }, [src, now]);
-  return now;
-};
 
 export const ImageAdjustPanel: React.FC<ImageAdjustPanelProps> = ({
   img, set, lutList, loadingLut, setLoadingLut, lutRevision, setLutRevision,
@@ -3129,7 +288,7 @@ const fx = isolateFxUpdates ? liveFx.current : (img.fx || {});
    照片的效果下一格才套。不在同一個點擊裡先把效果整個算完、面板才跟著重畫 ——
    手指一按卡片的按壓動畫就出來了，滑桿卻要等效果算完才換，看起來就是「慢一拍」。 */
 // 排程時記下當時那一張的 set：換選別張照片時也只會寫回原本那一張
-const deferredFx = useRef<{ raf: number; wait?: any; next: PhotoFx; set: (d: any) => void } | null>(null);
+const deferredFx = useRef<{ raf: number; wait?: any; next: PhotoFx; owner: string; set: ImageAdjustPanelProps["set"] } | null>(null);
 /* 連按特效排隊（12/7 實機：App 剛開第一輪快速換特效，網頁程序當機，WebKit 回報原因是當機不是記憶體）：
    第一次用某個特效要編譯、配置大貼圖，GPU 還在做上一顆就又丟下一顆。這裡量「交出去之後那一格花多久」，
    很久（第一次準備）就等同樣長的時間再交下一顆；中間按的只留最後一顆。平常（已準備好）一格 16ms，不會等 */
@@ -3138,7 +297,7 @@ const deliverDeferredFx = () => {
   const d = deferredFx.current; if (!d) return;
   cancelAnimationFrame(d.raf); clearTimeout(d.wait); deferredFx.current = null;
   const at = performance.now();
-  d.set({fx:d.next});
+  d.set({fx:d.next}, {deferred:true});
   requestAnimationFrame(() => requestAnimationFrame(() => { const dt = performance.now() - at; if (dt > 80) fxCoolUntil.current = performance.now() + Math.min(dt, 1200); }));
 };
 useEffect(() => () => deliverDeferredFx(), []);
@@ -3152,8 +311,13 @@ const setFx = (patch: Partial<PhotoFx>, deferApply = false) => {
     pendingCommit.current=setTimeout(()=>{if(!sliderHeld.current){deliverDeferredFx();finishAdjustment();}},180);
     if(deferApply){
       // 兩格之後：第一格讓 React 把面板畫出來，第二格再算效果
-      if(deferredFx.current)cancelAnimationFrame(deferredFx.current.raf);
-      const job={raf:0,wait:0 as any,next,set};
+      // 排隊中的卡片只能被「同一張」的新卡片取代；換了別張先把舊的送出去
+      if (deferredFx.current && deferredFx.current.owner !== img.id) deliverDeferredFx();
+      if (deferredFx.current) {
+        cancelAnimationFrame(deferredFx.current.raf);
+        clearTimeout(deferredFx.current.wait);
+      }
+      const job={raf:0,wait:0 as any,next,set,owner:img.id};
       const go=()=>{if(deferredFx.current!==job)return;const left=fxCoolUntil.current-performance.now();if(left>0){job.wait=setTimeout(go,left);return;}deliverDeferredFx();};
       job.raf=requestAnimationFrame(()=>{job.raf=requestAnimationFrame(go);});
       deferredFx.current=job;
@@ -3161,7 +325,7 @@ const setFx = (patch: Partial<PhotoFx>, deferApply = false) => {
     }
   }
   deliverDeferredFx();
-  set({fx:next});
+  set({fx:next}, {deferred:false,delta:patch});
 };
 const fxVal = (key: string, dflt: number) => (fx as any)[key] ?? dflt;
 /* 卡片牆的縮圖來源。
@@ -3314,7 +478,7 @@ const editorSlider = (
       /* 換濾鏡＝換一根新的滑桿（白點直接在新的強度）。key 裡要有濾鏡：不然同一根滑桿會沿用，
          而點卡片時剛排了寫回的計時，下面那行 ref 不會去更新白點 —— 白點要等寫回之後才跳過去。 */
       key={`${img.id}|${adjustSub}|${tuneTool}|${shapeTool}|${effectCard}|${detailTool}|${adjustSub === 'filter' ? (fx.lut || '') : ''}`}
-      type="range" aria-label={label} min={min} max={max} step="any"
+      type="range" aria-label={label || (adjustSub === 'tune' ? TUNE_TOOLS.find(t => t[0] === tuneTool)?.[1] ?? TUNE_TOOLS[0][1] : undefined)} min={min} max={max} step="any"
       data-default={dflt === undefined ? undefined : String(dflt)}
       defaultValue={value}
       ref={el=>{if(el && !editorDrag.current && (!isolateFxUpdates || pendingCommit.current===null))el.value=String(value);}}
@@ -3507,7 +671,7 @@ if (isAlphaImg) {
 }
 
 return (
-  <div className="h-full flex flex-col justify-end"
+  <div data-cross-image-editor className="h-full flex flex-col justify-end"
     onClickCapture={e=>{if((e.target as Element).closest('button'))deferHeavyWork();}}
     onPointerDownCapture={isolateFxUpdates ? e=>{
       deferHeavyWork();
@@ -3519,7 +683,7 @@ return (
 
     {/* 固定 5rem 滑桿與 6rem 細項列，不改變預覽空間。 */}
     <div
-      className={`flex flex-col justify-center shrink-0 overflow-hidden bg-[#111] px-8`}
+      data-cross-photo-slider={sliderArea?"shown":"empty"} className={`flex flex-col justify-center shrink-0 overflow-hidden bg-[#111] px-8`}
       style={{ height: '5rem', borderBottom: '1px solid rgba(255,255,255,0.05)' }}
     >
       {deferSlider && sliderArea ? (
@@ -3787,767 +951,18 @@ return (
 );
 };
 
-const ColorPickerEmbedded: React.FC<ColorPickerProps> = ({ color, onChange, onClose, headerLeft, colors }) => {
-  const [hsv, setHsv] = useState(() => hexToHsv(color));
-  const [hexInput, setHexInput] = useState(color);
-
-  /* 拖色相／飽和度／明度時，白點只看自己的狀態，顏色一幀交給編輯器一次 ——
-     如果每動一下就讓整個編輯器重畫一次，白點要等它畫完才前進。
-     編輯器晚一幀回傳的舊顏色不能把白點拉回去：自己送出去的顏色一律略過。 */
-  const colorFrame = useRef(0), colorPending = useRef<string | null>(null), sentColors = useRef<string[]>([]);
-  const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
-  const queueColor = (hex: string) => {
-    sentColors.current = [...sentColors.current.slice(-7), hex.toUpperCase()];
-    colorPending.current = hex;
-    if (!colorFrame.current) colorFrame.current = requestAnimationFrame(() => {
-      colorFrame.current = 0; const h = colorPending.current; colorPending.current = null; if (h) onChangeRef.current(h);
-    });
-  };
-  useEffect(() => () => { if (colorFrame.current) { cancelAnimationFrame(colorFrame.current); const h = colorPending.current; if (h) onChangeRef.current(h); } }, []);
-
-  useEffect(() => { 
-    if (sentColors.current.includes(color.toUpperCase())) return;
-    setHexInput((prev) => {
-      if (color.toUpperCase() !== prev.toUpperCase()) {
-        setHsv(hexToHsv(color));
-        return color.toUpperCase();
-      }
-      return prev;
-    });
-  }, [color]);
-
-  const handleHsvChange = (key: string, val: string) => {
-    const newHsv = { ...hsv, [key]: Number(val) };
-    setHsv(newHsv as any);
-    const newHex = hsvToHex(newHsv.h, newHsv.s, newHsv.v);
-    setHexInput(newHex);
-    queueColor(newHex);
-  };
-
-  // 跟發光同一條漸層，明度提到 90%；第一顆是純白
-  const PRESETS = colors || [...DEFAULT_COLORS];
-
-  return (
-    <div className="h-full flex flex-col animate-in fade-in slide-in-from-bottom-2 duration-300">
-      {headerLeft && (
-        <div className="h-[38px] flex items-center gap-1 px-0.5 shrink-0">
-          {headerLeft}
-        </div>
-      )}
-      <div className="flex items-center gap-2 mb-3">
-        {/* 韓系拼貼常用色：一點就換。
-            內距是留給選取外框的，否則第一顆與外框上緣會被捲動容器裁掉。 */}
-        <div className="flex-1 flex items-center gap-2 overflow-x-auto no-scrollbar min-w-0 px-0.5 py-0.5">
-          {/* 第一顆固定是自訂顏色 */}
-          <CustomColorButton
-            value={/^#[0-9A-F]{6}$/i.test(hexInput) ? hexInput : color}
-            onPick={c => { setHsv(hexToHsv(c)); setHexInput(c.toUpperCase()); onChange(c); }}
-          />
-          {PRESETS.map(c => {
-            const active = c.toUpperCase() === (color || '').toUpperCase();
-            return (
-              <button
-                key={c}
-                onClick={() => { setHsv(hexToHsv(c)); setHexInput(c.toUpperCase()); onChange(c); }}
-                title={c}
-                className={`shrink-0 w-8 h-8 rounded-[7px] transition-all active:scale-90 ${
-                  active ? 'border-2 border-white' : swatchEdge(c, 'border border-white/20')
-                }`}
-                style={{ backgroundColor: c }}
-              />
-            );
-          })}
-        </div>
-      </div>
-      
-      <div className="flex-1 flex flex-col space-y-3">
-        <div className="space-y-3">
-          <div className="flex flex-col gap-1.5">
-            <div className="flex justify-between items-center text-[9px] font-bold text-[#666] tracking-tighter uppercase">
-              <span>色相</span>
-              <span className="text-white/40">{Math.round(hsv.h)}°</span>
-            </div>
-            <div className="slider-wrap" style={{ height: 6 }}><input type="range" min="0" max="360" value={hsv.h} onInput={e => handleHsvChange('h', (e.target as HTMLInputElement).value)} className="designer-color-slider w-full" style={{ ['--bar' as any]: 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }} /></div>
-          </div>
-          <div className="grid grid-cols-2 gap-x-7 gap-y-4">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex justify-between items-center text-[9px] font-bold text-[#666] tracking-tighter uppercase">
-                <span>飽和度</span>
-                <span className="text-white/40">{Math.round(hsv.s)}%</span>
-              </div>
-              <div className="slider-wrap" style={{ height: 6 }}><input type="range" min="0" max="100" value={hsv.s} onInput={e => handleHsvChange('s', (e.target as HTMLInputElement).value)} className="designer-color-slider w-full" style={{ ['--bar' as any]: `linear-gradient(to right, #808080, ${hsvToHex(hsv.h, 100, 100)})` }} /></div>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <div className="flex justify-between items-center text-[9px] font-bold text-[#666] tracking-tighter uppercase">
-                <span>明度</span>
-                <span className="text-white/40">{Math.round(hsv.v)}%</span>
-              </div>
-              <div className="slider-wrap" style={{ height: 6 }}><input type="range" min="0" max="100" value={hsv.v} onInput={e => handleHsvChange('v', (e.target as HTMLInputElement).value)} className="designer-color-slider w-full" style={{ ['--bar' as any]: `linear-gradient(to right, #000, ${hsvToHex(hsv.h, hsv.s, 100)})` }} /></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-interface AlignmentGuideline {
-  type: 'vertical' | 'horizontal';
-  coord: number;
-  /** 橫線只畫在這一頁的左右範圍內（內容座標）。沒填就畫滿整排（舊行為）。 */
-  x0?: number;
-  x1?: number;
-}
-
-/* ── 圖片的外形（形狀）───────────────────────────────────────────────
- *
- * 圖片本來只有「方形＋圓角」一種外形。這一組讓它可以換成圓形、星型、愛心。
- *
- * 路徑直接借用「新增圖形」那一份（shapePathD）—— 兩邊畫出來的圓形、星星、
- * 愛心因此是同一顆，不會出現「圖形的星星跟圖片的星星長得不一樣」。
- *
- * 最要緊的一條規矩：**沒設形狀時，這幾支的行為要跟一般矩形完全一樣。**
- * 所有既有的圖片都沒有 imgShape，一律走 isImgShaped() 為 false 的那條路，
- * 也就是原本的 roundRectPath／drawImage，一個像素都不會變。
- */
-
-/** 圖片可以選的外形。'rect' ＝ 原本的方形（還是可以再套圓角）。 */
-export const IMG_SHAPES: { id: string; label: string; glyph: string }[] = [
-  // glyph ＝ 按鈕上要畫哪一顆（用 shapePathD 的向量，不靠圖示字型）
-  { id: 'rect', label: '方形', glyph: 'square' },
-  { id: 'circle', label: '圓形', glyph: 'circle' },
-  { id: 'star', label: '星型', glyph: 'star' },
-  { id: 'heart', label: '愛心', glyph: 'heart' },
-];
-
-/**
- * 「形狀」那一顆的圖標。
- *
- * 固定長這樣，不跟著目前選的形狀變 —— 分類鈕要一直是同一張臉，
- * 變來變去反而認不出來（要知道現在選了哪一個，點進去那一排就看得到）。
- * 一個方框疊一個圓，是「形狀」最好認的畫法；空心跟裡面那排一致。
- */
-export const ImgShapeIcon: React.FC<{ size?: number }> = ({ size = 19 }) => (
-  /* 方形、圓形與三角形用清楚的留白分隔，直覺表達「選擇形狀」。
-     三個封閉輪廓合併成一次 SVG 描邊，透明狀態也不會在接點疊白。 */
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke="currentColor" strokeWidth={1.35}
-    strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M3.5 3.5h6.25v6.25H3.5z M20.5 6.625a3.125 3.125 0 1 1-6.25 0 3.125 3.125 0 1 1 6.25 0 M3.5 20.5h7l-3.5-6z" />
-  </svg>
-);
-
-/** 這個點落在圖片「看得見的那一塊」裡面嗎？（形狀之外的角落不算） */
-let hitCtx: CanvasRenderingContext2D | null = null;
-export const isPointInImgShape = (
-  kind: string | undefined, w: number, h: number, lx: number, ly: number,
-): boolean => {
-  if (w <= 0 || h <= 0) return false;
-  if (!isImgShaped(kind)) return lx >= 0 && lx <= w && ly >= 0 && ly <= h;
-  if (!hitCtx) {
-    const c = document.createElement('canvas'); c.width = c.height = 1;
-    hitCtx = c.getContext('2d');
-  }
-  if (!hitCtx) return lx >= 0 && lx <= w && ly >= 0 && ly <= h;
-  const t = imgShapeXform(kind!, w, h);
-  try {
-    return hitCtx.isPointInPath(new Path2D(shapePathD(kind!, t.S, t.S)), lx - t.tx, ly - t.ty);
-  } catch {
-    return lx >= 0 && lx <= w && ly >= 0 && ly <= h;
-  }
-};
-
-/** 圖片在形狀裡最多能放到幾倍（跟佈局的格子同一個上限） */
-export const IMG_SHAPE_MAX_ZOOM = 5;
-
-export const clampImgZoom = (z: any) =>
-  Math.max(1, Math.min(IMG_SHAPE_MAX_ZOOM, Number(z) || 1));
-
-/**
- * 圖片在形狀裡還能往各方向挪多遠（單位跟 w／h 一樣，回傳的是半徑）。
- *
- * 看得見的只有中間那個正方形，所以只要「圖片蓋得住那個正方形」就不會露出空隙：
- *   橫向可拖 = (圖片寬 × 倍率 − 正方形邊長) / 2
- * 因此橫的照片在倍率 1 時就已經可以左右拖了（寬比正方形寬），
- * 上下要拖則得先放大一點 —— 跟佈局裡調整格子內照片是同一種手感。
- */
-/**
- * 兩指放大／縮小時，位移要怎麼跟著變，才會像是「以形狀的中心為基準」在縮放。
- *
- * imgShapeX／Y 存的是「佔可拖範圍的幾成」。可拖範圍會隨倍率一起變大，
- * 所以倍率一動、同樣的比例換算出來的實際位移就變了 —— 畫面上看起來就是
- * 一邊放大一邊往旁邊滑，基準點跑掉。
- *
- * 要讓形狀中心底下的那一個點固定不動，實際位移必須跟倍率成正比
- * （位移 / 圖片寬度 不變）。所以這裡先還原成實際位移、乘上倍率的變化，
- * 再換算回新的比例，最後夾回範圍內。
- */
-export const zoomAboutShapeCenter = (
-  w: number, h: number, z0: number, z1: number, x0: any, y0: any,
-) => {
-  const a = imgShapePan(w, h, z0), b = imgShapePan(w, h, z1);
-  const cl = (v: number) => Math.max(-1, Math.min(1, v));
-  const k = (Number(z0) || 1) > 0 ? (z1 / (Number(z0) || 1)) : 1;
-  const offX = (Number(x0) || 0) * a.rx * k;
-  const offY = (Number(y0) || 0) * a.ry * k;
-  return {
-    x: b.rx > 0.5 ? cl(offX / b.rx) : 0,
-    y: b.ry > 0.5 ? cl(offY / b.ry) : 0,
-  };
-};
-
-export const imgShapePan = (w: number, h: number, zoom: any) => {
-  const b = imgShapeBox(w, h);
-  const z = clampImgZoom(zoom);
-  return { rx: Math.max(0, (w * z - b.s) / 2), ry: Math.max(0, (h * z - b.s) / 2) };
-};
-
-/**
- * 把圖片畫進外框裡。
- *
- * **預設不放大**（imgShapeZoom 沒設就是 1）—— 選了形狀之後圖片的大小、
- * 看到的範圍都跟原本一模一樣，只是被裁成那個形狀而已。要放大是使用者
- * 自己兩指捏出來的，不是我們偷偷幫他放大。
- *
- * 倍率 1、沒有位移時，這一行等同於原本的 drawImage(base, x, y, w, h)。
- */
-export const drawImgBase = (
-  g: CanvasRenderingContext2D, base: CanvasImageSource,
-  x: number, y: number, w: number, h: number, o: any,
-) => {
-  if (!isImgShaped(o?.imgShape)) { g.drawImage(base, x, y, w, h); return; }
-  const z = clampImgZoom(o.imgShapeZoom);
-  const dw = w * z, dh = h * z;
-  const { rx, ry } = imgShapePan(w, h, z);
-  const cl = (v: any) => Math.max(-1, Math.min(1, Number(v) || 0));
-  g.drawImage(
-    base,
-    x + (w - dw) / 2 + cl(o.imgShapeX) * rx,
-    y + (h - dh) / 2 + cl(o.imgShapeY) * ry,
-    dw, dh,
-  );
-};
-
-/** 單次盒狀模糊（滑動視窗，邊界夾住）。三次疊起來就很接近高斯。 */
-const boxBlurH = (src: Float32Array, dst: Float32Array, w: number, h: number, r: number) => {
-  const norm = 1 / (r * 2 + 1);
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    let acc = 0;
-    for (let i = -r; i <= r; i++) acc += src[row + Math.min(w - 1, Math.max(0, i))];
-    for (let x = 0; x < w; x++) {
-      dst[row + x] = acc * norm;
-      acc += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
-    }
-  }
-};
-
-const boxBlurV = (src: Float32Array, dst: Float32Array, w: number, h: number, r: number) => {
-  const norm = 1 / (r * 2 + 1);
-  for (let x = 0; x < w; x++) {
-    let acc = 0;
-    for (let i = -r; i <= r; i++) acc += src[Math.min(h - 1, Math.max(0, i)) * w + x];
-    for (let y = 0; y < h; y++) {
-      dst[y * w + x] = acc * norm;
-      acc += src[Math.min(h - 1, y + r + 1) * w + x] - src[Math.max(0, y - r) * w + x];
-    }
-  }
-};
-
-/* 三次盒狀模糊（半徑 r）合起來就是一顆長 6r+1 的卷積核。 */
-const tripleBoxKernel = (r: number) => {
-  let k = [1];
-  /* r 可以是小數：中間 floor(r) 格權重 1，最外面那一格權重是小數部分 —— 盒子的寬度
-     就連續地等於 2r+1（在縮小的那張上算時，半徑幾乎都不是整數）。 */
-  const ri = Math.floor(r), fr = r - ri;
-  const box = fr > 1e-6
-    ? [fr, ...new Array(2 * ri + 1).fill(1), fr].map(v => v / (2 * r + 1))
-    : new Array(2 * ri + 1).fill(1 / (2 * ri + 1));
-  for (let pass = 0; pass < 3; pass++) {
-    const out = new Array(k.length + box.length - 1).fill(0);
-    for (let i = 0; i < k.length; i++) for (let j = 0; j < box.length; j++) out[i + j] += k[i] * box[j];
-    k = out;
-  }
-  return Float32Array.from(k);
-};
-/* 只在「值有變化」的地方附近做卷積：離任何一個變化點超過 3r 的像素，
-   模糊前後一模一樣（整段都是同一個值），直接照抄。羽化的遮罩只有邊緣那一圈
-   在變，所以低羽化值時要算的像素從整張變成邊上薄薄一圈（不然拖到接近 0
-   反而最卡：每一格都把一百萬個像素整張模糊六次）。結果跟逐格做三次是同一個數學式
-   （形狀往內縮了 3r+1，四邊永遠是 0，橫直的先後順序不影響結果）。
-   兩個方向都照列（row-major）順著記憶體走，不跳著讀。 */
-/** 把 ImageData 的 alpha 做三次盒狀模糊（半徑 r），有覆蓋到的地方 RGB 填白。 */
-const featherBlurPixels = (px: ImageData, w: number, h: number, r: number) => {
-  const K = tripleBoxKernel(r), L = K.length, R = (L - 1) >> 1;
-  const n = w * h;
-  const u = new Uint32Array(px.data.buffer, px.data.byteOffset, n);
-  const b = new Float32Array(n);
-  // ── 橫向：整列先照抄，再把變化點附近那幾段重算 ──
-  const spans = new Int32Array(Math.max(16, w * 2));
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    let ns = 0, lo = -1, hi = -2;
-    let prev = u[row] >>> 24;
-    b[row] = prev;
-    for (let x = 1; x < w; x++) {
-      const cur = u[row + x] >>> 24;
-      b[row + x] = cur;
-      if (cur !== prev) {
-        const s0 = x - R > 0 ? x - R : 0, s1 = x - 1 + R < w - 1 ? x - 1 + R : w - 1;
-        if (s0 <= hi + 1) { if (s1 > hi) hi = s1; }
-        else { if (hi >= lo && lo >= 0) { spans[ns++] = lo; spans[ns++] = hi; } lo = s0; hi = s1; }
-        prev = cur;
-      }
-    }
-    if (hi >= lo && lo >= 0) { spans[ns++] = lo; spans[ns++] = hi; }
-    for (let i = 0; i < ns; i += 2) {
-      for (let j = spans[i], e = spans[i + 1]; j <= e; j++) {
-        let acc = 0;
-        for (let k = 0; k < L; k++) {
-          const q = j - R + k;
-          acc += K[k] * (u[row + (q < 0 ? 0 : q >= w ? w - 1 : q)] >>> 24);
-        }
-        b[row + j] = acc;
-      }
-    }
-    /* 橫向改過的那幾段先寫回 u：直向那一趟只重算「上下有變化」的點，其他點保持 u 現在的值，
-       所以 u 必須已經是橫向模糊後的結果。整列的卷積都算完了才寫（卷積讀的是原本的 u）。 */
-    for (let i = 0; i < ns; i += 2) {
-      for (let j = spans[i], e = spans[i + 1]; j <= e; j++) {
-        const v = b[row + j], al = v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0;
-        u[row + j] = al ? ((al << 24) | 0xFFFFFF) >>> 0 : 0;
-      }
-    }
-  }
-  // ── 直向 ──
-  /* cnt[x] ＞ 0 ＝ 第 x 欄在這一列上下 R 之內有變化，要重算；用滑動計數，整趟照列走。
-     dif 是「這一列跟上一列在第 x 欄不一樣」（0／1）。 */
-  const dif = new Uint8Array(n);
-  for (let i = w; i < n; i++) dif[i] = b[i] !== b[i - w] ? 1 : 0;
-  const cnt = new Int32Array(w);
-  for (let y = 1; y <= Math.min(h - 1, R); y++) { const o = y * w; for (let x = 0; x < w; x++) cnt[x] += dif[o + x]; }
-  for (let y = 0; y < h; y++) {
-    const row = y * w;
-    for (let x = 0; x < w; x++) {
-      if (cnt[x] === 0) continue;   // 這一點上下都一樣：保持原樣（u 裡就是原本的值）
-      let acc = 0;
-      for (let k = 0; k < L; k++) {
-        const q = y - R + k;
-        acc += K[k] * b[(q < 0 ? 0 : q >= h ? h - 1 : q) * w + x];
-      }
-      const al = acc <= 0 ? 0 : acc >= 255 ? 255 : (acc + 0.5) | 0;
-      u[row + x] = al ? ((al << 24) | 0xFFFFFF) >>> 0 : 0;
-    }
-    // 視窗往下移一列：加進 y+1+R 那一條差、拿掉 y+1−R 那一條
-    const add = y + 1 + R, sub = y + 1 - R;
-    if (add < h) { const o = add * w; for (let x = 0; x < w; x++) cnt[x] += dif[o + x]; }
-    if (sub > 0) { const o = sub * w; for (let x = 0; x < w; x++) cnt[x] -= dif[o + x]; }
-  }
-};
-
-
-/**
- * 產生一張遮罩（白色、alpha 就是可見度）。
- * radiusPct 是圓角，佔短邊的百分比 0~50。
- *
- * featherPct（0~100）＝ 羽化要從圖片邊緣往中心走多遠：
- *    0 ＝ 不羽化，邊緣是硬的
- *   50 ＝ 淡出帶佔短邊的四分之一（邊緣走到「邊緣與中心的正中間」）
- *  100 ＝ 淡出帶一路走到圖片中心，整張圖都在漸層裡
- * 不管調多少，最外緣一定是完全透明、帶子的內側一定是完全不透明。
- */
-export const makeShapeMask = (
-  w: number, h: number, radiusPct: number, featherPct: number,
-  /** 圖片的外形。沒給就是原本的圓角矩形 */
-  kind?: string,
-  /** 一律在原尺寸上算模糊（比對用） */
-  exact = false,
-  /* 畫進這張（呼叫端馬上就用掉、不留著的時候傳）。拖羽化滑桿每一格都要一張新遮罩：
-     每次開新畫布，iOS 回收畫布記憶體又很慢，連續拖一陣子分頁就被系統砍掉重開。 */
-  into?: HTMLCanvasElement,
-) => {
-  const c = into || document.createElement('canvas');
-  c.width = Math.max(4, Math.round(w));
-  c.height = Math.max(4, Math.round(h));
-  const g = c.getContext('2d', { willReadFrequently: featherPct > 0 })!;
-  g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
-  g.clearRect(0, 0, c.width, c.height);
-  const fp = Math.max(0, Math.min(100, featherPct));
-  const rp = Math.max(0, Math.min(50, radiusPct));
-  /* 淡出帶要多寬。
-     以「短邊的一半」當滿分：fp = 100 時帶寬就是短邊的一半，
-     也就是從邊緣一路淡到圖片中心。
-
-     模糊是三次盒狀模糊：半徑 r 疊三次會把一條硬邊抹開到 ±3r，
-     所以帶寬 = 2 × 3r；形狀再往內縮 3r，最外緣才會剛好收斂到 0。
-     反推就是 r = 帶寬 / 6。 */
-  const w0 = c.width, h0 = c.height;
-  const half = Math.min(c.width, c.height) / 2;
-  /* 滑桿的數字＝「淡出帶從邊緣往內走多少」，直接對應、不加任何曲線：
-       10  → 走到「邊緣到中心」的 10%
-       50  → 走一半
-       100 → 一路走到中心
-     這樣滑桿上看到的數字就是實際的效果，調起來心裡有底。 */
-  const bandW = (fp / 100) * half;
-  const r = fp > 0 ? Math.max(1, Math.round(bandW / 6)) : 0;
-  // 讓出 3r（+1 是因為離散的盒狀模糊在邊界還會留一點點）
-  const inset = r > 0 ? r * 3 + 1 : 0;
-  g.fillStyle = '#fff';
-  const R = Math.max(0, cornerR(rp, c.width, c.height) - inset);
-  /* 羽化帶寬一點的時候，模糊在縮小 d 倍的那一張上算，而且**直接把那張小的交回去**，
-     由呼叫端畫上去時讓 GPU 一次放大（呼叫端本來就是照目標尺寸 drawImage）。
-     不在 CPU 上把小張用高品質平滑放大回原尺寸 —— iPhone 上那一步本身就要幾十毫秒，
-     羽化越大越常走這條，就是「接近 100 特別卡」。
-     縮小後的半徑通常不是整數，用小數半徑的盒狀模糊（tripleBoxKernel），模糊寬度連續；
-     再扣掉「縮小時的平均」與「放大時的雙線性內插」本身帶來的那一點點模糊
-     （變異數各 d²/12、d²/6），整體跟原尺寸算的同一個寬度。 */
-  let d = 1;
-  if (!exact && r >= 6) d = Math.max(1, Math.floor(r / 3));
-  if (d > 1) {
-    const sw = Math.max(4, Math.ceil(c.width / d)), sh = Math.max(4, Math.ceil(c.height / d));
-    const kx = sw / c.width, ky = sh / c.height, dd = 1 / Math.min(kx, ky);
-    // 原尺寸的三次盒狀模糊變異數 = r(r+1)；減去縮放本身的 d²/4，再換回縮小後的半徑 ρ（ρ(ρ+1)=σ²/d²）
-    const target = Math.max(1, r * (r + 1) - dd * dd / 4) / (dd * dd);
-    const rho = (-1 + Math.sqrt(1 + 4 * target)) / 2;
-    c.width = sw; c.height = sh;
-    const sg = c.getContext('2d', { willReadFrequently: true })!;
-    sg.setTransform(kx, 0, 0, ky, 0, 0);
-    sg.fillStyle = '#fff';
-    withImgOutline(
-      sg, inset, inset, w0 - inset * 2, h0 - inset * 2, kind, R, R,
-      p => { p ? sg.fill(p) : sg.fill(); },
-    );
-    sg.setTransform(1, 0, 0, 1, 0, 0);
-    const px = sg.getImageData(0, 0, sw, sh);
-    featherBlurPixels(px, sw, sh, rho);
-    sg.putImageData(px, 0, 0);
-    return c;
-  }
-  withImgOutline(
-    g, inset, inset, c.width - inset * 2, c.height - inset * 2, kind, R, R,
-    p => { p ? g.fill(p) : g.fill(); },
-  );
-
-  if (r >= 1) {
-    const px = g.getImageData(0, 0, c.width, c.height);
-    featherBlurPixels(px, c.width, c.height, r);
-    g.putImageData(px, 0, 0);
-  }
-  return c;
-};
-
-/** 新增文字時的預設內容；點進去打字會自動清掉，沒打東西再放回來 */
-const TEXT_PLACEHOLDER = '輸入文字';
-
-/**
- * 把顏色往黑色壓一點，做出「不透明」的接縫顏色。
- * 排頁面時接縫一定要不透明：半透明的話，底下的深色工作區會從次像素的縫裡
- * 透出來，透多少完全看那條縫剛好落在像素格的哪個位置 —— 每條的深淺就不一樣。
- */
-const shadeHex = (hex: string | undefined, amount: number) => {
-  const m = /^#?([0-9a-fA-F]{6})$/.exec((hex || '').trim());
-  if (!m) return hex || '#ffffff';
-  const n = parseInt(m[1], 16);
-  const f = (v: number) => Math.round(v * (1 - amount));
-  return `rgb(${f((n >> 16) & 255)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
-};
-
-/** 工作區的底色。一般模式下頁與頁之間露出來的就是它。 */
-const WORKSPACE_BG = '#070707';
-/**
- * 頁與頁之間那條分隔線。
- *
- * 一般模式是 1px 的 bg-black/15，而它底下是工作區的深色 —— 所以看到的其實是
- * 一條**深色**細線（#070707 再壓深 15%），不是灰線。
- *
- * 排頁面時跟著整排一起等比例縮小（1px → 0.4px），只有顏色改成「不透明」的
- * 同一個深色：半透明的話，相鄰兩頁各自做次像素抗鋸齒，底下透出來多少會看
- * 那條縫剛好落在像素格的哪 —— 每條深淺就不一樣了。不透明之後，不管落在哪
- * 一格，畫出來的墨水量都固定是「0.4px × 這個深色」。
- */
-const PAGE_SEAM_INK = 0.15;
-
-/** 發光的單位模糊：跟文字一樣是 (強度/20) × 14，再疊 ×1、×2、×3 三層 */
-export const GLOW_BLUR_UNIT = 14;
-/** 三層裡最寬的那層是 1.5 個單位，散到 3.2σ 就看不見了 → 單位的 4.8 倍 */
-export const GLOW_EXTENT = 4.8;
-
-/** erfc 近似（Abramowitz & Stegun 7.1.26，誤差 < 1.5e-7），只用在 x ≥ 0 */
-const erfc = (x: number) => {
-  const t = 1 / (1 + 0.3275911 * x);
-  const y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741
-    + t * (-1.453152027 + t * 1.061405429))));
-  return y * Math.exp(-x * x);
-};
-
-/**
- * 光暈：跟文字的發光同一套 —— 同一個形狀疊三層陰影，
- * 模糊半徑是「單位 ×1、×2、×3」，所以貼著邊很亮、往外拖一條長長的淡尾巴。
- *
- * 文字是直接讓 canvas 畫三次 shadow。但對一張矩形照片這樣做，
- * 四個角只會被兩個方向各照到一半，濃度天生是邊的一半（角落的光比較少）。
- * 所以這裡改成：先算每一格「離輪廓多遠」，再用三層高斯疊起來的亮度公式
- * 1 − Π(1 − erfc(d/σ√2)/2) 去換算（canvas 的 shadowBlur b 相當於 σ = b/2）。
- * 直邊上算出來的濃淡跟文字那三層一模一樣，而距離跟方向無關，
- * 四個角就自然跟邊一樣濃。
- */
-export const makeGlowCanvas = (
-  shape: CanvasImageSource,
-  w: number, h: number,
-  sx: number, sy: number, sw: number, sh: number,
-  blurPx: number,
-  color: string,
-) => {
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
-  const g = c.getContext('2d', { willReadFrequently: true });
-  if (!g) return c;
-  g.drawImage(shape, sx, sy, sw, sh);
-
-  const W = c.width, H = c.height;
-  const px = g.getImageData(0, 0, W, H);
-  const n = W * H;
-  const unit = Math.max(0.5, blurPx);
-  // 三層的 σ：shadowBlur = unit × k，而 shadowBlur b 相當於 σ = b/2
-  const sigma = [1, 2, 3].map(k => (unit * k) / 2);
-  const extent = unit * GLOW_EXTENT;
-
-  // 距離場（兩次掃描的 chamfer 近似）：圖片裡面是 0，外面是離輪廓的距離
-  const FAR = extent + 2;
-  const d = new Float32Array(n);
-  for (let i = 0; i < n; i++) d[i] = px.data[i * 4 + 3] >= 128 ? 0 : FAR;
-  const D1 = 1, D2 = Math.SQRT2;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      let v = d[i];
-      if (v === 0) continue;
-      if (x > 0) v = Math.min(v, d[i - 1] + D1);
-      if (y > 0) {
-        v = Math.min(v, d[i - W] + D1);
-        if (x > 0) v = Math.min(v, d[i - W - 1] + D2);
-        if (x < W - 1) v = Math.min(v, d[i - W + 1] + D2);
-      }
-      d[i] = v;
-    }
-  }
-  for (let y = H - 1; y >= 0; y--) {
-    for (let x = W - 1; x >= 0; x--) {
-      const i = y * W + x;
-      let v = d[i];
-      if (v === 0) continue;
-      if (x < W - 1) v = Math.min(v, d[i + 1] + D1);
-      if (y < H - 1) {
-        v = Math.min(v, d[i + W] + D1);
-        if (x < W - 1) v = Math.min(v, d[i + W + 1] + D2);
-        if (x > 0) v = Math.min(v, d[i + W - 1] + D2);
-      }
-      d[i] = v;
-    }
-  }
-
-  // 距離 → 亮度：三層高斯疊起來（跟文字疊三層 shadow 的結果相同）。
-  // 每 0.5px 建一次查表，省掉每個像素算三次 erfc。
-  const STEP = 0.5;
-  const lutN = Math.ceil(extent / STEP) + 2;
-  const lut = new Float32Array(lutN);
-  for (let i = 0; i < lutN; i++) {
-    let keep = 1;
-    for (const s of sigma) keep *= 1 - 0.5 * erfc((i * STEP) / (s * Math.SQRT2));
-    lut[i] = 255 * (1 - keep);
-  }
-  let a = new Float32Array(n);
-  let b = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const t = d[i] / STEP;
-    const j = t | 0;
-    a[i] = j >= lutN - 1 ? 0 : lut[j] + (lut[j + 1] - lut[j]) * (t - j);
-  }
-  // 距離是一格一格算出來的，補一次小模糊把 chamfer 的稜角磨平
-  const r = Math.max(1, Math.round(sigma[0] * 0.6));
-  for (let pass = 0; pass < 2; pass++) {
-    boxBlurH(a, b, W, H, r); [a, b] = [b, a];
-    boxBlurV(a, b, W, H, r); [a, b] = [b, a];
-  }
-
-  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color.replace('#', '#'));
-  const cr = m ? parseInt(m[1], 16) : 255;
-  const cg = m ? parseInt(m[2], 16) : 255;
-  const cb = m ? parseInt(m[3], 16) : 255;
-  for (let i = 0; i < n; i++) {
-    px.data[i * 4] = cr;
-    px.data[i * 4 + 1] = cg;
-    px.data[i * 4 + 2] = cb;
-    px.data[i * 4 + 3] = a[i];
-  }
-  g.putImageData(px, 0, 0);
-  return c;
-};
-
-/**
- * 預覽用的遮罩。只依「長寬比 + 圓角 + 羽化」快取，縮放圖片時不用重算；
- * 遮罩本來就是平滑的，拉伸貼上看不出差別。
- */
-const maskCanvasCache = new Map<string, HTMLCanvasElement>();
-const previewMask = (aspect: number, radiusPct: number, featherPct: number, kind?: string) => {
-  const key = `${aspect.toFixed(2)}|${radiusPct}|${featherPct}|${kind || ''}`;
-  const hit = maskCanvasCache.get(key);
-  if (hit) return hit;
-  /* 有羽化的遮罩用比較小的邊長。
-     這一張的成本幾乎全在「模糊」那一步，而模糊是隨面積成長的 ——
-     實測 400×267 要 13.6 毫秒、240×160 只要 4.2 毫秒（PNG 編碼本身
-     只有 0.6 毫秒，因為這張圖就是一片平滑的漸層、壓完才 4KB）。
-     拖羽化滑桿時每換一個數字就要做一次，那 13.6 毫秒正是「很卡」。
-     羽化本來就是一片平滑的過渡，放大貼上看不出任何差別；
-     沒有羽化的（純外形／圓角）邊緣是硬的，維持 400 不動。
-     匯出走的是另一條全解析度的路（makeShapeMask），成品一個像素都沒變。 */
-  const MAX = featherPct > 0 ? 240 : 400;
-  const w = aspect >= 1 ? MAX : Math.max(16, Math.round(MAX * aspect));
-  const h = aspect >= 1 ? Math.max(16, Math.round(MAX / aspect)) : MAX;
-  const c = makeShapeMask(w, h, radiusPct, featherPct, kind);
-  if (maskCanvasCache.size > 60) maskCanvasCache.clear();
-  maskCanvasCache.set(key, c);
-  return c;
-};
-
-/**
- * 一個圖層「看得到的那一塊形狀」，換成 CSS 講得出來的東西。
- *
- * 單純圓角 → border-radius。值就是 cornerR（(比例/100)×短邊），跟匯出一模一樣，
- *   而且合成器直接畫，**不用解碼任何圖** —— 拖圓角滑桿因此不會閃。
- * 羽化或非矩形的外形 → 遮罩圖，來源是跟匯出同一支 makeShapeMask。
- *
- * 影片圖層與「拖曳互換時那層變暗」用的是這同一支，所以暗下去的形狀
- * 一定跟圖層現在的形狀一致。
- */
-const maskUrlCache = new Map<string, string>();
-const shapeParts = (image: any, boxW: number, boxH: number) => {
-  const kind = image?.imgShape as string | undefined;
-  const radiusPct = image?.imgRadius || 0;
-  const featherPct = image?.feather || 0;
-  const needMaskImg = !!(featherPct || isImgShaped(kind));
-  if (!needMaskImg) {
-    return {
-      needMaskImg: false,
-      cssRadius: radiusPct > 0 && boxW && boxH ? `${cornerR(radiusPct, boxW, boxH)}px` : undefined,
-      maskUrl: '',
-    };
-  }
-  if (!boxW || !boxH) return { needMaskImg: true, cssRadius: undefined, maskUrl: '' };
-  /* 網址照「長寬比＋圓角＋羽化＋外形」快取：兩邊拿到的是同一個字串，
-     瀏覽器也就只解碼一次。 */
-  /* 圓角與羽化吸到 2% 的格子上。
-     拖羽化滑桿時每一格都是一個新數字，而每一個新數字都要重新編一張 PNG
-     （toDataURL）再解碼一次 —— 實測拖曳中掉到 40 格。吸到 2% 之後，
-     整段 0→100 最多只會編 50 張，而且來回拖時全部命中快取。
-     1% 的差別肉眼看不出來，**匯出用的仍然是原始數值**，成品一點都沒變。 */
-  const q = (v: number) => Math.round(v / 2) * 2;
-  const ar = boxW / boxH;
-  const qr = q(radiusPct), qf = q(featherPct);
-  const key = `${ar.toFixed(2)}|${qr}|${qf}|${kind || ''}`;
-  let url = maskUrlCache.get(key);
-  if (!url) {
-    url = buildMaskUrl(ar, qr, qf, kind);
-    /* 慢慢拖的時候，下一個值幾乎一定是現在這個 ±2。
-       趁空檔先把左右各兩格做好放進快取，手指移過去就完全不用再做一張 ——
-       實測一張要 4~14 毫秒，那正是「拖起來一頓一頓」的來源。 */
-    if (featherPct > 0) warmMasks(ar, qr, qf, kind);
-  }
-  return { needMaskImg: true, cssRadius: undefined, maskUrl: url };
-};
-
-/** 做一張遮罩網址（失敗就回空字串，呼叫端會當成「這一格先不套遮罩」） */
-const buildMaskUrl = (ar: number, radiusPct: number, featherPct: number, kind?: string): string => {
-  const key = `${ar.toFixed(2)}|${radiusPct}|${featherPct}|${kind || ''}`;
-  const hit = maskUrlCache.get(key);
-  if (hit !== undefined) return hit;
-  let url = '';
-  try { url = previewMask(ar, radiusPct, featherPct, kind).toDataURL('image/png'); }
-  catch { url = ''; }
-  if (maskUrlCache.size > 80) maskUrlCache.clear();
-  maskUrlCache.set(key, url);
-  return url;
-};
-
-/* 預熱：把「現在這個羽化值的左右各兩格」在空檔時先做好。
-   一次只做一張，而且是在 requestIdleCallback 裡做 —— 有別的事要忙就讓開，
-   絕對不會跟畫面搶時間。 */
-const maskWarmQueue: [number, number, number, string | undefined][] = [];
-let maskWarmScheduled = false;
-const runMaskWarm = () => {
-  maskWarmScheduled = false;
-  const job = maskWarmQueue.shift();
-  if (job) {
-    const [ar, r, f, k] = job;
-    const u = buildMaskUrl(ar, r, f, k);
-    // 順手解碼好，真的換上去時就不用再等
-    if (u) { try { const im = new Image(); im.src = u; } catch { /* ignore */ } }
-  }
-  if (maskWarmQueue.length) scheduleMaskWarm();
-};
-const scheduleMaskWarm = () => {
-  if (maskWarmScheduled || typeof window === 'undefined') return;
-  maskWarmScheduled = true;
-  const ric = (window as any).requestIdleCallback;
-  if (typeof ric === 'function') ric(runMaskWarm, { timeout: 300 });
-  else window.setTimeout(runMaskWarm, 60);
-};
-const warmMasks = (ar: number, radiusPct: number, featherPct: number, kind?: string) => {
-  for (const d of [2, -2, 4, -4]) {
-    const f = featherPct + d;
-    if (f < 0 || f > 100) continue;
-    const key = `${ar.toFixed(2)}|${radiusPct}|${f}|${kind || ''}`;
-    if (maskUrlCache.has(key)) continue;
-    if (maskWarmQueue.some(j => j[0] === ar && j[1] === radiusPct && j[2] === f && j[3] === kind)) continue;
-    maskWarmQueue.push([ar, radiusPct, f, kind]);
-  }
-  if (maskWarmQueue.length > 12) maskWarmQueue.splice(0, maskWarmQueue.length - 12);
-  scheduleMaskWarm();
-};
-
-/* ── 濾鏡／特效按鈕的縮圖 ────────────────────────────────────────────
-   跟「編輯」那邊同一個做法：直接畫在 canvas 上（不轉 data URL，
-   省掉 PNG 編碼與解碼那一段，按鈕才會馬上有圖）。
-   算好的留在模組層，換分頁、換圖層都不用重算。 */
-const CARD_W = 64, CARD_H = 76;
-/** 縮圖用的實際像素密度，2～3 之間 —— 太低會糊，太高只是白算 */
-const CARD_DPR = Math.max(2, Math.min(3, Math.round(typeof window !== 'undefined' ? (window.devicePixelRatio || 2) : 2)));
-const cardThumbCache = new Map<string, HTMLCanvasElement>();
-const putCardThumb=(key:string,canvas:HTMLCanvasElement)=>{
-  if(cardThumbCache.size>=200){const oldKey=cardThumbCache.keys().next().value!;const old=cardThumbCache.get(oldKey)!;if(!old.isConnected)old.width=old.height=1;cardThumbCache.delete(oldKey);}
-  cardThumbCache.set(key,canvas);
-};
-const cardSourceThumbCache=new Map<string,HTMLCanvasElement>();
-/** 卡片底圖：原圖（動輒 4000 點）一次縮成兩百多點，iPhone 的瀏覽器會縮得糊糊的、邊緣有鋸齒。
-    改成每次縮一半、用高品質取樣，最後一步才縮到卡片大小（等比例填滿、置中裁切） */
-/** 只有簡易拼圖用分段高品質縮小（其他工具維持原本那一次縮小：省計算，也是刻意設計的） */
-let cardHighQuality=false;
-export const setCardHighQuality=(on:boolean)=>{cardHighQuality=on;};
-const drawCardCover=(dst:HTMLCanvasElement,img:HTMLImageElement)=>{
-  /* 卡片小圖套效果時直接從這張畫布傳上 GPU，不用 getImageData 讀回 CPU：讀回要排在 GPU 正在做的事後面，
-     剛拖完無縫／調整滑桿時 GPU 還在忙，主執行緒就整個卡住等（「剛開始卡一下」） */
-  markDirectSource(dst);
-  if(!cardHighQuality){
-    const w=dst.width,h=dst.height,s=Math.max(w/img.naturalWidth,h/img.naturalHeight),dw=img.naturalWidth*s,dh=img.naturalHeight*s;
-    dst.getContext('2d')!.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh);return;
-  }
-  const w=dst.width,h=dst.height,scale=Math.max(w/img.naturalWidth,h/img.naturalHeight);
-  // 整張縮到最後的大小（等比例填滿卡片）
-  const tw=img.naturalWidth*scale,th=img.naturalHeight*scale;
-  let src:CanvasImageSource=img,sw=img.naturalWidth,sh=img.naturalHeight;
-  const temps:HTMLCanvasElement[]=[];
-  // 還能再縮一半而且不會小於最後的大小：先縮一半
-  while(sw/2>=tw&&sh/2>=th){
-    const nw=Math.max(1,Math.round(sw/2)),nh=Math.max(1,Math.round(sh/2));
-    const t=document.createElement('canvas');t.width=nw;t.height=nh;
-    const tg=t.getContext('2d')!;tg.imageSmoothingEnabled=true;tg.imageSmoothingQuality='high';tg.drawImage(src,0,0,nw,nh);
-    temps.push(t);src=t;sw=nw;sh=nh;
-  }
-  const g=dst.getContext('2d')!;g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
-  g.drawImage(src,(w-tw)/2,(h-th)/2,tw,th);
-  for(const t of temps)t.width=t.height=1;
-};
+import { boxBlurH, boxBlurV, featherBlurPixels } from '../utils/featherBlur';
+import { videoPlainSeam, isVideoFile, playableMediaUrl, pendingVideoPosters, getVideoDimensions, previewVideos, getPreviewVideo, releasePreviewVideos, getImageDimensions, alphaBySrc, alphaNow, droppedPreviewImgs, madePreviewImgs } from '../utils/layoutMedia';
+import { imageBreathAmpToUi, imageBreathAmpFromUi, imageBreathSpeedToUi, imageBreathSpeedFromUi, classicFxInputs, warmedFx, classicFxInput, TUNE_TOOLS, fxAmountId, FX_ON_AMOUNT, FX_ROOT_PARAM, FX_CARD_KEYS } from '../utils/layoutFx';
+import { TEXT_GLOW_MAX, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, LINE_GLOW_CAP, GRID_GLOW_CAP, shapeGlowToUi, shapeGlowFromUi, shadeHex, GLOW_BLUR_UNIT, GLOW_EXTENT, makeGlowCanvas } from '../utils/layoutGlow';
+import { imgStrokePad, IMG_SHAPES, clampImgZoom, zoomAboutShapeCenter, imgShapePan, drawImgBase, makeShapeMask, previewMask, maskUrlCache, buildMaskUrl, maskWarmQueue } from '../utils/layoutImageShape';
+import { SHAPE_TOOLS, SHAPE_SUB_TOOLS, WAVE_LIKE_KINDS, stitchWidthForGap, lineOutlineW, strokeLineOutline, lineWFromUi, lineWToUi, SHAPE_DEFAULT_LINEW, shapeSupportsStretch, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, texKey, PATTERN_NONE, strokeCapOf, shapeHasNoDash, arrowShaftUi, arrowResize, type ShapeItem, shapePickerSections, ADD_SHAPE_ITEMS, SCATTER_SECTION_LABELS, SHAPE_PATTERNS, shapePatternUrl, PATH_PATTERN_ICONS, pathPatternIconParts, PATH_PATTERN_ICON_FIT, scatterShapeItems, scatterIconCache } from '../utils/layoutShapes';
+import { releaseSprites, classicSymbolPlacementCache, prepareClassicSymbolPlacement, resolveLayoutRect, isInsetLayout, type ImageCell, EMPTY_CELLS, MIN_LAYOUT_SCALE, floatingAlphaKnown, classicPage, floatingScaleFloor, floatingScaleCeil, NEW_LAYOUT_SCALE, RATIOS, layoutBox, LONG_PRESS_MS, type LiveDraw, type LivePage, r3, polaScreenGeo, polaToLocal, polaToScreen, GLYPH_ZOOM, blurGlyphURL, preDecodeIcon, PATTERN_LINE_ICON_KINDS, GLYPH_ICON_BOX, glyphIconBox, centeredGlyphIcon, FONT_PREVIEW_ROW, spriteReady, prepareSprite, emptyPromptFit, applyLayoutOverlay, type TextTab, TEXT_LINE_HEIGHT, TEXT_ARRANGE, type ImageAdjustPanelProps, type AlignmentGuideline, TEXT_PLACEHOLDER, WORKSPACE_BG, PAGE_SEAM_INK, CARD_W, CARD_H, CARD_DPR, cardThumbCache, putCardThumb, cardSourceThumbCache, BLANK_CARD_SRC, type FloatingImage, classicVectorDraft, publishClassicVectorDraft, clearClassicVectorDraft, subscribeClassicVectorDraft, type ClassicBrushKind, type ClassicBrushPoint, type ClassicBrushStroke, type SwapSource, type SwapTarget, videoDeco, classicScoreKd, classicScenePathD, classicScenePath, makeShapeItem, makeSymbolItem, classicSpriteCache, spriteCache, markArchivedLayoutOutput } from '../utils/layoutLogic';
+import { ReplayIcon, CompactSlider, CustomColorButton, swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, PolaPhotoLayer, GapSlider, ScatterKindsPicker, GridShapePicker, ShapeGlyph, SmoothRange, VortexIcon, SymbolGlyph, LayoutEmptyPromptLayer, ColorPick, TextEditSheet, useImgIsAlpha, ColorPickerEmbedded, type FloatingImageComponentProps, DecoCanvas, useVideoFxGl, GlCanvasHost, LayoutGeomSlider } from './layoutParts.tsx';
+import { makeLayout, warmGlyphIconsWhenIdle, SymbolPicker, TextEditorPanel, ShapeEditorPanel, isPointInImgShape, shapeParts, drawCardCover, queueCardThumb, VideoLayer, scatterItemOf } from './layoutPanels.tsx';
+export { symbolFontReady, shapeTexDisabled, warmGlyphIconsWhenIdle, SymbolPicker, TextEditorPanel, ShapeEditorPanel, isPointInImgShape, setCardHighQuality } from './layoutPanels.tsx';
+export { swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, GapSlider, ScatterKindsPicker, GridShapePicker, ShapeGlyph, SmoothRange, CrossStarIcon, ShapeLineIcon, RadialIcon, VortexIcon, CenteredGlyphIcon, HoleGlyph, SymbolGlyph, ColorPick, TextEditSheet, ImgShapeIcon, PathPatternIcon } from './layoutParts.tsx';
+export { TEXT_GLOW_MAX, type ImageCell, getPreviewVideo, effectStrengthKey, GLOW_COLORS, SOFT_COLORS, shapeLineWidth, WAVE_LIKE_KINDS, stitchWidthForGap, lineOutlineW, strokeLineOutline, LINE_GLOW_CAP, GRID_GLOW_CAP, lineWFromUi, lineWToUi, SHAPE_DEFAULT_LINEW, SHAPE_DEFAULT_RATIO, shapeDefaultColorFor, shapeSupportsStretch, OUTLINE_GLOW_SCALE, shapeGlowToUi, shapeGlowFromUi, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, strokeCapOf, shapeTexAvailable, shapeHasNoDash, arrowShaftUi, arrowResize, type ShapeItem, shapePickerSections, PUZZLE_ITEMS, BUBBLE_ITEMS, SCORE_ITEMS, FANCY_ITEMS, ADD_SHAPE_ITEMS, preDecodeIcon, PATTERN_LINE_ICON_KINDS, TEXT_LINE_HEIGHT, type ImageAdjustPanelProps, IMG_SHAPES, IMG_SHAPE_MAX_ZOOM, clampImgZoom, zoomAboutShapeCenter, imgShapePan, drawImgBase, makeShapeMask, GLOW_BLUR_UNIT, GLOW_EXTENT, makeGlowCanvas, type FloatingImage, shapeDotGrid, drawShapeDotsCanvas, makeShapeItem, makeSymbolItem, SHAPE_PATTERNS, SHAPE_PATTERN_ICON_SIZE, shapePatternIconItem, PATH_PATTERN_ICONS, scatterShapeItems } from '../utils/layoutLogic';
 const CardSourceThumb:React.FC<{src:string}>=({src})=>{
   const ref=useRef<HTMLCanvasElement|null>(null);
   useLayoutEffect(()=>{
@@ -4572,17 +987,6 @@ const CardSourceThumb:React.FC<{src:string}>=({src})=>{
   },[src]);
   return <canvas ref={ref} width={CARD_W*CARD_DPR} height={CARD_H*CARD_DPR} className="absolute inset-0 w-full h-full object-cover"/>;
 };
-// 一個面板有幾十張還沒算的卡片。各自的閒置回呼會一起醒來，在下一次輸入前把所有縮圖編譯完，所以要排隊
-let cardThumbWork:Promise<void>=Promise.resolve();
-function queueCardThumb(work:()=>void,cancelled:()=>boolean):Promise<void>{
-  const task=cardThumbWork.then(async()=>{
-    if(cancelled())return;
-    await new Promise<void>(r=>requestAnimationFrame(()=>r()));
-    if(cancelled())return;
-    await awaitPhotoIdle();if(!cancelled())work();
-  });
-  cardThumbWork=task.catch(()=>{});return task;
-}
 
 /**
  * 先把一張照片的濾鏡／特效卡片縮圖算好放進快取（跟編輯頁一樣：使用者還在別處時趁空檔算，點進濾鏡、特效頁時縮圖已經在了）。
@@ -4620,10 +1024,6 @@ const makeCardThumb = (img: HTMLImageElement, fx: PhotoFx): HTMLCanvasElement | 
   }
   return applyPhotoFx(cut, w, h, fx);
 };
-
-/** 濾鏡／特效卡片上的那張縮圖。算好之前先畫底圖，不會有空洞。 */
-/** 影片第一格還沒烤好時卡片用的空白圖（1×1 黑） */
-const BLANK_CARD_SRC = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
 const CardThumb: React.FC<{ src: string; cacheKey: string; fx: PhotoFx; delay?: number }> = ({ src, cacheKey, fx, delay = 0 }) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const [paintedKey, setPaintedKey] = useState(()=>cardThumbCache.has(cacheKey)?cacheKey:'');
@@ -4697,7 +1097,7 @@ export const releaseGridPreviewCaches = (dropImages = false) => {
   /* 12/8 實機：回主頁後還留一張卡片用的原圖（36MB）—— 被快取清掉之後、預備縮圖的工作手上還拿著的那張。
      自己開過的每一張都記著（弱參照），離開時一律放掉 */
   if (dropImages) { for (const r of madePreviewImgs) r.deref()?.removeAttribute('src'); madePreviewImgs.clear(); }
-  if (dropImages) gridPreviewsClosed = true;
+  if (dropImages) { gridPreviewsClosed = true; releaseSprites(); }
   /* 12/13 實機：回主頁後還留 60MB —— 離開那一刻之後，還在跑的預覽工作又開了幾張原圖（卸載後才排到的那幾格）。
      1.5 秒後再掃一次：拼圖畫面都已經不在了才放（又進工具的話新開的照片不動） */
   if (dropImages) for (const ms of [300, 1500]) window.setTimeout(() => {
@@ -4741,13 +1141,6 @@ const CellFxImage: React.FC<{id:string;url:string;fx:PhotoFx;style:React.CSSProp
   useLayoutEffect(schedule,[fx]);
   return <div ref={host} style={style}/>;
 };
-
-/** 卡片縮圖做好了：大張的來源（原圖）就不必留在快取裡了。卡片才幾十個點寬，每張照片的原圖
-    為了做卡片一直解開著（一張 1200 萬像素約 48MB），編輯幾張照片之後就把記憶體吃光。
-    還有人在用的那個元素不受影響（只是這裡不再替它留著） */
-/* 12/8 深夜：拿出快取的大圖還解開著（要等回收，網頁程序不一定會回收；實機回主頁後還留 47MB）→ 記下來，離開工具時一定放掉 */
-const droppedPreviewImgs = new Set<HTMLImageElement>();
-const madePreviewImgs = new Set<WeakRef<HTMLImageElement>>();
 const dropBigPreviewImg = (img: HTMLImageElement) => {
   if (img.naturalWidth * img.naturalHeight > 4_000_000 && previewImgCache.get(img.src) === img) { previewImgCache.delete(img.src); droppedPreviewImgs.add(img); }
 };
@@ -4779,975 +1172,7 @@ const predecodePreviews = (urls: string[]) => Promise.race([
   new Promise<void>(res => setTimeout(res, 2000)),
 ]);
 
-export interface FloatingImage {
-  maskAmount?:number;
-  maskShape?:'square'|'circle'|'star';
-  maskCells?:number;
-  maskRefract?:number;
-  maskFeather?:number;
-  id: string;
-  src: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scale: number;
-  rotation: number;
-  /** 圖片／圖形透明度，0～100；舊專案未設定時視為 100。 */
-  opacity?: number;
-  /** 有 text 就是文字圖層。位置、縮放、旋轉、圖層順序全部沿用圖片那一套。 */
-  text?: string;
-  /**
-   * 有值就代表這一層是「符號」而不是一般文字，內容是加進來時挑的那一顆。
-   * 兩個用途：① 面板要換成符號那一組（顏色、大小、發光）；
-   * ② 在畫布上把字全部刪光時，放回去的是這顆符號本身，
-   *    而不是文字用的「輸入文字」。
-   */
-  sym?: string;
-  fontFamily?: string;
-  /** 未縮放狀態下的字級（px），實際大小再乘上 scale */
-  fontSize?: number;
-  /** 四邊擠壓文字時的原始排版盒；字級不變，只改兩軸幾何比例。 */
-  textStretchBaseW?: number;
-  textStretchBaseH?: number;
-  color?: string;
-  bold?: boolean;
-  /** 斜體。只有該字體真的有斜體字身時才會被打開 */
-  italic?: boolean;
-  /** 字距（px，未縮放） */
-  letterSpacing?: number;
-  /** 邊緣發光強度 0~20，0 = 關閉 */
-  glow?: number;
-  glowColor?: string;
-  /** 文字陰影（強度 0＝沒有）、背景（見 utils/textDeco） */
-  shadowAmt?: number; shadowColor?: string; shadowBlur?: number; shadowDist?: number; shadowAngle?: number;
-  bgOn?: boolean; bgColor?: string; bgAlpha?: number; underline?: boolean;
-  stroke2Width?: number; stroke2Color?: string; color2?: string; depth?: number; depthColor?: string; deco?: 'none' | 'lines';
-  textAlign?: 'left' | 'center' | 'right'; vertical?: boolean; vAlign?: 'top' | 'center' | 'bottom';
-  /** 行距（字級的幾倍，預設 TEXT_LINE_HEIGHT） */
-  lineHeight?: number;
-  /** 文字描邊寬度（px，未縮放），0 = 不描邊 */
-  strokeWidth?: number;
-  strokeColor?: string;
-  /** 以下是「圖片調整」分頁的參數，只有圖片圖層會用到 */
-  /** 圓角，佔短邊的百分比 0~50（50 = 橢圓） */
-  imgRadius?: number;
-  /* ── 圖片外形（形狀）──────────────────────────────────────────
-     沒有這個欄位＝原本的方形（配上面那根圓角滑桿），行為完全不變。
-     設成 circle／star／heart 就改用「新增圖形」那份路徑去裁，
-     描邊與發光也會跟著同一條路徑走。 */
-  imgShape?: string;
-  /** 圖片在形狀裡的位移，-1~1（0＝置中）。只有選了形狀才用得到 */
-  imgShapeX?: number;
-  imgShapeY?: number;
-  /** 圖片在形狀裡的放大倍率，1~5（1＝原大小，也是預設） */
-  imgShapeZoom?: number;
-  /** 邊緣羽化，佔短邊的百分比 0~50 */
-  feather?: number;
-  /** 圖片邊緣發光強度 0~20 */
-  /** 這一層是影片（預覽用 <video> 播、匯出取當下那一格） */
-  isVideo?: boolean;
-  poster?: string;
-  imgGlow?: number;
-  imgGlowColor?: string;
-  /** 濾鏡與調節，跟「編輯」共用同一套像素管線 */
-  fx?: PhotoFx;
-  /** 圖片描邊（相框線）寬度 px（未縮放）與顏色 */
-  imgStrokeWidth?: number;
-  imgStrokeColor?: string;
-  /** 描邊的虛線長度（0＝實線，1~100 是「一段有幾倍線寬」的比例） */
-  imgStrokeDash?: number;
-  /** 描邊與圖片輪廓之間的距離 px（未縮放），介面以 0～100 對應 0～10。 */
-  imgStrokeGap?: number;
-  /** 構圖（裁切／旋轉／翻轉）：baked 之前的原圖與參數，重開構圖時從這裡接續 */
-  origSrc?: string;
-  geo?: GeoParams;
-  /* ── 圖形圖層（新增圖形）─────────────────────────────────────────
-     有 shape 就是圖形層：沒有照片、沒有文字，內容就是一條路徑。
-     顏色沿用上面的 color（跟文字同一個欄位，色票也是同一組）。 */
-  shape?: string;
-  /** 新增面板中的來源項目；舊草稿仍可由 shape／filled／holeType 判斷 */
-  shapeItemId?: string;
-  /** 實心（填色）還是細框（只描邊） */
-  shapeFilled?: boolean;
-  /** 雙色複合圖形的內層顏色；未設定時固定為純白。 */
-  shapeInnerColor?: string;
-  shapeInnerSize?: number;
-  shapeOutlineWidth?: number;
-  /** shape === 'hole' 時，真正要畫哪一顆圖案（跟創意拼圖同一份清單） */
-  holeType?: string;
-  /** 線寬，1 個單位 = 外框長邊的 1/160（滑桿顯示成 1~100，存進來是 ÷10） */
-  shapeLineW?: number;
-  /** 刺繡線條的間距（0～100） */
-  shapeLineGap?: number;
-  /** 新增／首次擠壓時的線寬基準，擠壓只改變輪廓比例、不改變筆畫粗細 */
-  shapeLineBase?: number;
-  /** 點點／星星／愛心紋理的原始座標系；擠壓時整層隨寬高變形 */
-  shapeTextureBaseW?: number;
-  shapeTextureBaseH?: number;
-  /** 描邊的虛線長度（0＝實線，1~100 是「一段有幾倍線寬」的比例，跟圖片描邊同一套） */
-  shapeDash?: number;
-  /** 圖形發光強度 0~100（0＝關）。舊資料存的是 true／false，glowAmount 會相容 */
-  shapeGlow?: number | boolean;
-  /** 圖形發光的顏色。沒設就用圖形自己的顏色 */
-  shapeGlowColor?: string;
-  /** 實心基礎圖形的邊緣羽化 0～100。 */
-  shapeFeather?: number;
-  /** 發光顏色是不是已經給過預設值了（只在第一次打開發光時帶入圖層自己的顏色） */
-  glowInit?: boolean;
-  /** 圖形的外描邊寬度（跟粗細同一種刻度：存 0~10，滑桿顯示 0~100），0＝不描邊 */
-  shapeStrokeW?: number;
-  /** 星芒的「中心發光」（0～80，排序工具的「柔光範圍」）；沒給就用星芒原本的 */
-  shapeGlintGlow?: number;
-  /** 霧白邊框的「範圍」（0～100） */
-  shapeFrameRange?: number;
-  /** 集中線／散落圖形的額外旋鈕 */
-  shapeFrameOpts?: FrameOpts;
-  /** 霧白邊框中間透明那塊的形狀（0 圓角方形、100 橢圓） */
-  shapeFrameRound?: number;
-  /** 霧白邊框的「羽化」（0～100） */
-  shapeFrameFeather?: number;
-  /** 外描邊的顏色，預設黑 */
-  shapeStrokeColor?: string;
-  /* 圖形上的「點點」。跟創意拼圖那邊同一組參數、同一套網格，
-     所以兩個工具調同樣的值，看到的密度與大小是一樣的。 */
-  shapeDots?: boolean;
-  /** 點點大小 0~100（預設 50） */
-  shapeDotSize?: number;
-  /** 點點間距 0~100（預設 20） */
-  shapeDotGap?: number;
-  shapeDotSquash?: number;
-  /** 點點顏色（預設白） */
-  shapeDotColor?: string;
-  /** 紋理種類：'none' | 'dot' | 'stripe'。沒給就照舊看 shapeDots。 */
-  shapeTex?: string;
-  /** 條紋粗細 0~100（預設 50） */
-  shapeStripeN?: number;
-  /** 條紋方向：'h' 橫式（預設）／'v' 直式 */
-  shapeStripeDir?: string;
-  /** 條紋的兩個顏色 */
-  shapeStripeA?: string;
-  shapeStripeB?: string;
-  /** 經典與創意拼圖共用同一組進場／常駐動畫參數。 */
-  mo?: ObjectMotionConfig;
-}
-
-/* 經典拼圖的向量參數即時預覽。
- *
- * 滑桿拖動時若每一格都改 floatingImages，會令包含所有頁面、分割線、圖層與
- * 操作框的 GridLayoutTool 整棵重新 render；iPhone 上即使 input 本身已經用
- * rAF 合併，仍然會明顯掉幀。這個小型 external store 只通知正在調整的那一顆
- * FloatingImageComponent。放手才一次提交正式資料，因此不降低畫質，也不會
- * 讓未選中的物件或整張畫布陪著重畫。 */
-const classicVectorDrafts = new Map<string, Partial<FloatingImage>>();
-const classicVectorListeners = new Map<string, Set<() => void>>();
-const classicVectorDraft = (id: string) => classicVectorDrafts.get(id) || null;
-const publishClassicVectorDraft = (id: string, patch: Partial<FloatingImage>) => {
-  classicVectorDrafts.set(id, { ...(classicVectorDrafts.get(id) || {}), ...patch });
-  classicVectorListeners.get(id)?.forEach(notify => notify());
-};
-const clearClassicVectorDraft = (id: string) => {
-  if (!classicVectorDrafts.delete(id)) return;
-  classicVectorListeners.get(id)?.forEach(notify => notify());
-};
-const subscribeClassicVectorDraft = (id: string, notify: () => void) => {
-  let listeners = classicVectorListeners.get(id);
-  if (!listeners) classicVectorListeners.set(id, (listeners = new Set()));
-  listeners.add(notify);
-  return () => {
-    listeners!.delete(notify);
-    if (!listeners!.size) classicVectorListeners.delete(id);
-  };
-};
-
-type ClassicBrushKind = 'normal' | 'pencil' | 'crayon' | 'dash' | 'highlight';
-type ClassicBrushPoint = { x: number; y: number };
-interface ClassicBrushStroke {
-  id: string;
-  kind: ClassicBrushKind;
-  points: ClassicBrushPoint[];
-  color: string;
-  width: number;
-  hardness: number;
-  z: number;
-}
-
-/**
- * 圖形上「點點」的網格參數。預覽（SVG pattern）與匯出（canvas）吃同一支，
- * 兩邊才不可能對不起來；創意拼圖那邊也是同一組式子。
- *   dsz  = (5 + 大小/100 × 15) × 單位
- *   dgap = (40 + 間距) × 單位          單位 = 長邊 / 600
- * 網格是交錯的三角格：偶數列不位移、奇數列往右半格，列距 = 間距 × √3/2。
- */
-export const shapeDotGrid = (w: number, h: number, l: {
-  shapeDotSize?: number; shapeDotGap?: number; shapeDotColor?: string;
-}) => {
-  const unit = Math.max(w, h) / 600;
-  const dsz = (5 + ((l.shapeDotSize ?? 50) / 100) * 15) * unit;
-  const dgap = (40 + (l.shapeDotGap ?? 20)) * unit;
-  return { r: dsz / 2, dx: dgap, dy: dgap * Math.sqrt(3) / 2, color: l.shapeDotColor || SHAPE_TEX_COLOR };
-};
-
-/** 匯出時把點點畫上去（原點在圖形中心）。呼叫端負責先剪裁在圖形裡面。 */
-export const drawShapeDotsCanvas = (
-  c: CanvasRenderingContext2D, w: number, h: number, l: any,
-) => {
-  const { r, dx, dy, color } = shapeDotGrid(w, h, l);
-  c.fillStyle = color;
-  const rx = Math.ceil(w / dx) + 2, ry = Math.ceil(h / dy) + 2;
-  for (let j = -ry; j <= ry; j++) {
-    const shiftX = Math.abs(j) % 2 === 1 ? dx / 2 : 0;
-    for (let i = -rx; i <= rx; i++) {
-      c.beginPath();
-      c.arc(i * dx + shiftX, j * dy, r, 0, Math.PI * 2);
-      c.fill();
-    }
-  }
-};
-
-/** pola＝拍立得（含拍貼機）裡的第 cell 格 */
-type SwapSource = { kind: 'cell'; idx: number; src: string } | { kind: 'floating'; id: string; src: string } | { kind: 'pola'; id: string; cell: number; src: string };
-type SwapTarget = { kind: 'cell'; idx: number; layoutId?: string } | { kind: 'floating'; id: string } | { kind: 'pola'; id: string; cell: number };
-
-interface FloatingImageComponentProps {
-  /** 動畫頁：只能點選，不能拖動、縮放、旋轉、擠壓 */
-  motionLock?: boolean;
-  scene?: ClassicVectorScene;
-  sceneMotionFrame?: (image: FloatingImage, index: number) => ObjectMotionFrame | null;
-  image: FloatingImage;
-  isSelected: boolean;
-  /** 第二段選取：選中的是「形狀」而不是整張圖片（外框改成貼著形狀、角球收起來） */
-  shapeSelected?: boolean;
-  /** 滑鼠按在這張圖上（觸控走畫布層級那條，不會叫這支）。座標交給外面判斷在不在形狀裡 */
-  onShapeTap?: (clientX: number, clientY: number) => void;
-  onSelect: () => void;
-  onChange: (updated: Partial<FloatingImage>) => void;
-  onDelete: () => void;
-  pagesContainerRef: React.RefObject<HTMLDivElement | null>;
-  /** 畫布目前真正套用的縮放倍率（使用者雙指縮放預覽用的那個）。
-      手指走的是螢幕像素、物件的座標是未縮放的內容單位，兩者要靠它換算。 */
-  canvasKRef?: React.RefObject<number>;
-  /** 已提交的預覽倍率；只用來在縮放手勢結束後重建高清 Canvas backing store。 */
-  canvasScale?: number;
-  hasActiveGuidelines?: boolean;
-  onDragStart?: () => void;
-  onDragMove?: (rawX: number, rawY: number) => void;
-  onDragEnd?: () => void;
-  onScaleStart?: () => void;
-  onScaleMove?: (
-    newX: number,
-    newY: number,
-    newScale: number,
-    corner?: 'tl' | 'tr' | 'bl' | 'br',
-    pivotContainerX?: number,
-    pivotContainerY?: number,
-    K_x?: number,
-    K_y?: number,
-    oppositeLocalX?: number,
-    oppositeLocalY?: number
-  ) => void;
-  /** 四邊擠壓的候選幾何；外層負責吸附並回寫，固定對邊的基準一併傳出。 */
-  onStretchMove?: (
-    next: Partial<FloatingImage>,
-    side: 't' | 'r' | 'b' | 'l',
-    base: { x: number; y: number; width: number; height: number; rotationRad: number }
-  ) => void;
-  onScaleEnd?: () => void;
-  isSwapTarget?: boolean;
-  isSwapSource?: boolean;
-  stackIndex?: number;
-  onLayerAction?: (action: 'up' | 'down' | 'delete' | 'copy' | 'edit') => void;
-  canLayerUp?: boolean;
-  canLayerDown?: boolean;
-  /** 下方空間不夠時把工具列翻到物件上方 */
-  toolbarAbove?: boolean;
-  /** 文字圖層自動貼合寬度時的上限（未縮放像素） */
-  maxTextWidth?: number;
-  /** 固定向量畫布需要的頁面高度（與 maxTextWidth 同為內容座標）。 */
-  canvasHeight?: number;
-  /** 直接在畫布上打字：選中後再點一次就進入這個狀態 */
-  isTextEditing?: boolean;
-  onTextEditEnd?: () => void;
-  /** 雙指縮放／旋轉進行中：工具列先收起來 */
-  hideToolbar?: boolean;
-  /** 文字／符號／圖形正在雙指縮放：改用固定畫布、逐幀重畫內容。 */
-  gestureRendering?: boolean;
-  /** 遮罩：這段手勢期間它底下的東西不會變（沿用同一張底圖） */
-  backdropFrozen?: boolean;
-  /** 編輯滑桿正在拖動：即時預覽維持螢幕級高清，放手才建立最終超取樣快照。 */
-  liveTuning?: boolean;
-  /** 正在拖形狀的滑桿：選取框、四角圓球、工具列全部收起來，邊緣的效果才看得清楚 */
-  hideChrome?: boolean;
-  /** 濾鏡載完會 +1，用來讓已經套用濾鏡的圖層重畫 */
-  lutRevision?: number;
-  /** 沒有選取任何東西時交回 pan-x，橫向捲動就由瀏覽器處理，手感跟空白處一致 */
-  touchMode?: 'none' | 'pan-x';
-  /**
-   * 排頁面拖曳中，這一層要跟著自己那一頁一起移動（順便跟著那一頁整組縮小）。
-   * live = 正在被手指拖的那一頁（不加動畫），其餘是讓開的頁面（200ms 滑過去）。
-   */
-  dragShift?: { tx: number; ty: number; s: number; live: boolean } | null;
-  sortPage?: { index: number; width: number; height: number; totalWidth: number; clipLeft: number; clipContents: boolean } | null;
-  onSwapTouchStart?: (e: React.TouchEvent) => void;
-  onSwapTouchMove?: (e: React.TouchEvent) => void;
-  onSwapTouchEnd?: (e: React.TouchEvent) => void;
-  /**
-   * 選取框、四角圓球、工具列要改掛到這一層去畫。
-   * 這一層是「頁面容器的兄弟」，不在那個 overflow-hidden 底下，
-   * 所以物件被拖出畫布邊緣時，框跟按鈕不會被邊緣的黑色切掉 ——
-   * 但物件本身仍然留在原本會被裁切的那一層，超出畫布的部分照樣看不到。
-   * 拿不到這一層時就退回原本的畫法（掛在自己身上），行為完全不變。
-   */
-  chromeLayer?: HTMLElement | null;
-  /** 動畫頁當下這一格；選中框不吃這個變形，避免跟著動畫跳動。 */
-  motionFrame?: ObjectMotionFrame | null;
-  /** 動畫頁只允許點選目標，不允許移動、縮放、旋轉或換位。 */
-  motionPickOnly?: boolean;
-  /** 切換動畫目標時短暫顯示的虛線提示框。 */
-  motionTargetFlash?: number | null;
-  /** 經典動畫頁暫停時，同步暫停可見的影片節點。 */
-  videoPaused?: boolean;
-}
-
 let globalDragPointerId: number | null = null;
-
-/* ── 影片的描邊與發光 ────────────────────────────────────────────────
-   這兩樣**完全不需要影片的畫素**：
-     描邊 —— 沿著形狀的輪廓描一圈線，只跟形狀有關；
-     發光 —— 光暈只看「輪廓外面多遠」，makeGlowCanvas 讀的也只有 alpha。
-   所以兩張都可以在「形狀／粗細／顏色」變動時各算一次就留著，
-   之後每一格影格都不用再碰它們 —— 逐格成本是 0。
-
-   為什麼不能像照片那樣直接畫進那張 2D 形狀畫布：那條路的第一個動作是
-   drawImage(影片來源)，1080p 一次 20.9 毫秒；套了濾鏡的話來源還是 GPU 畫布，
-   一次 104 毫秒（等於把畫面從顯示卡讀回 CPU）。這裡改成「影片照舊交給
-   瀏覽器合成，描邊與發光是兩張靜態畫布疊在它前後」，
-   算式（withImgOutline／makeGlowCanvas）跟照片與匯出用的是同一份。 */
-const videoDeco = (
-  image: any, boxW: number, boxH: number, dpr: number,
-): { glow: HTMLCanvasElement | null; stroke: HTMLCanvasElement | null; pad: number } => {
-  const empty = { glow: null, stroke: null, pad: 0 };
-  if (!boxW || !boxH) return empty;
-  /* 版面已經縮放過的地方（IG 預覽、頁面縮圖）傳進來的 boxW 是縮過的，
-     所以粗細與光暈也要跟著同一個倍率，不然縮圖上的線會比較粗。 */
-  const kk = (image.width && image.scale) ? boxW / (image.width * image.scale) : 1;
-  const sc = (image.scale || 1) * kk;
-  const strokeW = (image.imgStrokeWidth || 0) * sc;
-  const glowAmt = image.imgGlow || 0;
-  if (!strokeW && !glowAmt) return empty;
-  const pad = Math.round(((glowAmt ? Math.ceil(GLOW_BLUR_UNIT * GLOW_EXTENT) : 0)
-    + imgStrokePad(image)) * sc);
-  const W = Math.max(1, Math.round((boxW + pad * 2) * dpr));
-  const H = Math.max(1, Math.round((boxH + pad * 2) * dpr));
-  const iw = Math.max(1, Math.round(boxW * dpr));
-  const ih = Math.max(1, Math.round(boxH * dpr));
-  const lw = strokeW * dpr;
-  const strokeGap = (image.imgStrokeGap || 0) * sc * dpr;
-  const sw = iw + (lw + strokeGap) * 2, sh = ih + (lw + strokeGap) * 2;
-  const ox = (W - sw) / 2, oy = (H - sh) / 2;
-  const kind = image.imgShape as string | undefined;
-  const dashV = image.imgStrokeDash || 0;
-
-  /** 描邊那一圈（照片那條路是畫在 lw/2 的框上，線整條長在圖片外面） */
-  const paintStroke = (g: CanvasRenderingContext2D, dx: number, dy: number) => {
-    if (lw <= 0) return;
-    const rp = image.imgRadius || 0;
-    const sr = rp ? cornerR(rp, iw, ih) + strokeGap + lw / 2 : 0;
-    g.save();
-    g.translate(dx, dy);
-    withImgOutline(g, lw / 2, lw / 2, iw + strokeGap * 2 + lw, ih + strokeGap * 2 + lw, kind, sr, sr, p => {
-      g.lineWidth = lw;
-      g.lineJoin = 'miter';
-      g.miterLimit = 4;
-      if (dashV > 0) {
-        const seg = lw * (0.6 + (dashV / 100) * 4);
-        g.setLineDash([seg, seg * 0.85]);
-        g.lineCap = 'butt';
-      } else {
-        g.setLineDash([]);
-      }
-      g.strokeStyle = image.imgStrokeColor || '#FFFFFF';
-      p ? g.stroke(p) : g.stroke();
-      g.setLineDash([]);
-    });
-    g.restore();
-  };
-
-  /* ① 描邊：只有線，疊在影片前面 */
-  let stroke: HTMLCanvasElement | null = null;
-  if (lw > 0) {
-    stroke = document.createElement('canvas');
-    stroke.width = W; stroke.height = H;
-    const g = stroke.getContext('2d');
-    if (g) paintStroke(g, ox, oy); else stroke = null;
-  }
-
-  /* ② 發光：先做一張「形狀＋描邊」的剪影（只有 alpha 有用），
-        再交給跟照片、匯出同一支 makeGlowCanvas。光暈疊在影片後面。 */
-  let glow: HTMLCanvasElement | null = null;
-  if (glowAmt) {
-    const sil = document.createElement('canvas');
-    sil.width = Math.max(1, Math.round(sw));
-    sil.height = Math.max(1, Math.round(sh));
-    const sg = sil.getContext('2d');
-    if (sg) {
-      sg.fillStyle = '#fff';
-      sg.fillRect(lw, lw, iw, ih);
-      if (image.feather || image.imgRadius || isImgShaped(kind)) {
-        sg.globalCompositeOperation = 'destination-in';
-        if (image.feather) {
-          sg.drawImage(previewMask(boxW / boxH, image.imgRadius || 0, image.feather, kind), lw, lw, iw, ih);
-        } else {
-          const R = cornerR(image.imgRadius || 0, iw, ih);
-          withImgOutline(sg, lw, lw, iw, ih, kind, R, R, p => {
-            sg.fillStyle = '#fff';
-            p ? sg.fill(p) : sg.fill();
-          });
-        }
-        sg.globalCompositeOperation = 'source-over';
-      }
-      paintStroke(sg, 0, 0);
-      const gk = Math.min(1, 420 / Math.max(W, H));
-      glow = makeGlowCanvas(
-        sil, W * gk, H * gk, ox * gk, oy * gk, sw * gk, sh * gk,
-        (glowAmt / 20) * GLOW_BLUR_UNIT * sc * dpr * gk,
-        image.imgGlowColor || '#FFFFFF',
-      );
-    }
-  }
-  return { glow, stroke, pad };
-};
-
-/** 把一張算好的裝飾畫布擺到「比影片框大 pad 一圈」的位置 */
-const DecoCanvas: React.FC<{ cv: HTMLCanvasElement; pad: number; w: number; h: number }> = ({ cv, pad, w, h }) => {
-  const host = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = host.current;
-    if (!el) return;
-    cv.style.width = '100%';
-    cv.style.height = '100%';
-    cv.style.display = 'block';
-    el.appendChild(cv);
-    return () => { try { el.removeChild(cv); } catch { /* 已經不在了 */ } };
-  }, [cv]);
-  return (
-    <div
-      ref={host}
-      style={{
-        position: 'absolute', left: `${-pad}px`, top: `${-pad}px`,
-        width: `${w + pad * 2}px`, height: `${h + pad * 2}px`, pointerEvents: 'none',
-      }}
-    />
-  );
-};
-
-/**
- * 影片圖層的畫面。
- *
- * 沒有裁切過就是原本那一行 <video> —— 一個像素都沒動。
- * 裁切／轉角度／翻轉過的話，就把構圖那組參數換成一個 CSS 的 matrix()
- * 套在 <video> 上，外層再用 overflow:hidden 把框外的部分切掉。
- * 用的是跟匯出完全同一個矩陣（utils/compose 的 geoAffine），
- * 所以「預覽看到的」與「匯出畫出來的」不可能對不起來。
- *
- * 刻意**不**把影片逐格畫進 canvas：那樣每一格都要 drawImage 一次整張，
- * 手機會燙；交給瀏覽器自己合成則幾乎不花 CPU，而且維持原生解析度。
- */
-const VideoLayer: React.FC<{
-  image: any; boxW: number; boxH: number;
-  /** 外層的版面樣式（位置／大小）。裁切過的時候會套在那個 overflow:hidden 的框上。 */
-  style?: React.CSSProperties;
-  /** 套了效果時，這個 <video> 只當 GPU 的來源 —— 讓外面拿得到它，不要再開第二份解碼 */
-  videoRef?: React.MutableRefObject<HTMLVideoElement | null>;
-  /** 第一格解出來了 */
-  onReady?: () => void;
-  /** 成品已經改由上面那張 canvas 顯示了，這一層就讓開（但**不能**卸載，卸載＝停止解碼） */
-  hidden?: boolean;
-  /**
-   * 套了濾鏡／調節時，畫面上顯示的不是 <video> 本人，而是這張 GPU 畫布。
-   * 它跟 <video> **套完全一樣的版面與變換** —— 裁切、旋轉、翻轉那一整套
-   * 幾何完全沿用下面既有的那份（geoCssBox），一行都沒有另外算，
-   * 所以「有沒有套濾鏡」不可能讓影片跑位。
-   */
-  glCanvas?: HTMLCanvasElement | null;
-  /** 動畫頁暫停時，真正顯示在畫面上的這個節點也必須停住。 */
-  paused?: boolean;
-}> = ({ image, boxW, boxH, style, videoRef, onReady, hidden, glCanvas, paused = false }) => {
-  const ref = useRef<HTMLVideoElement>(null);
-  /* ── 形狀（圓角／外形／羽化）──────────────────────────────────────
-     用 CSS 遮罩，來源是 previewMask —— **跟圖片那條路、跟匯出用的是同一支
-     makeShapeMask**，所以邊緣與羽化的衰減曲線一模一樣，不是另外做一套。
-     為什麼用 CSS 而不是畫在 canvas 上：影片的成品是交給瀏覽器合成的，
-     一旦為了套形狀而把它畫進 2D 畫布，就等於把畫面從顯示卡讀回 CPU
-     （實測一次 104 毫秒）。CSS 遮罩是合成器做的，不用回讀，而且
-     **沒套濾鏡的影片也一樣有效**（那條路根本沒有 GPU 畫布）。 */
-  const shapeKind = image.imgShape as string | undefined;
-  const radiusPct = image.imgRadius || 0;
-  const featherPct = image.feather || 0;
-  /* 形狀怎麼表達交給 shapeParts —— 「拖曳互換時那層變暗」用的是同一支，
-     所以暗下去的形狀跟影片現在的形狀一定一樣。
-     單純圓角走 border-radius：不用解碼任何圖，拖滑桿就不會閃。 */
-  const { cssRadius, maskUrl } = useMemo(
-    () => shapeParts(image, boxW, boxH),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [boxW, boxH, radiusPct, featherPct, shapeKind],
-  );
-  /* 遮罩圖要**解碼完才換上去**。直接換的話，瀏覽器在解碼那幾十毫秒裡
-     手上沒有遮罩可用，那一層就整個不見 —— 拖滑桿時就是一直閃。
-     解碼中先沿用上一張；第一次還沒有上一張，那就維持「完全沒有遮罩」
-     （也就是原本的方框），不會消失。 */
-  const [liveMask, setLiveMask] = useState('');
-  const liveMaskRef = useRef('');
-  liveMaskRef.current = liveMask;
-  useEffect(() => {
-    if (!maskUrl) { setLiveMask(''); return; }
-    let alive = true;
-    /* 再壓一層 40ms 的合併：拖羽化滑桿時一秒會來六十個新數字，
-       每一個都去編一張 PNG 再解碼，畫面就一路卡著。
-
-       **第一次**不進這個合併（手上還沒有任何遮罩可以頂著）。
-       原本不分第一次：拉下羽化之後要等 40 毫秒＋解碼才會有遮罩，而這段時間
-       滑桿已經被拖到十幾了 —— 邊緣是「先完全不變，然後一次跳成很柔」，
-       那一下看起來就是畫面閃了一下。第一張立刻做，之後才需要合併。 */
-    const wait = liveMaskRef.current ? 40 : 0;
-    const t = window.setTimeout(() => {
-      const im = new Image();
-      const done = () => { if (alive) setLiveMask(maskUrl); };
-      /* decode() 比 onload 保險：onload 只保證「載進來了」，
-         真正畫上去之前還要解一次碼 —— WebKit 在那一小段裡拿不到遮罩內容，
-         整層會被當成「遮罩全黑」而不見。decode() 是解完才回來。 */
-      im.src = maskUrl;
-      if (typeof (im as any).decode === 'function') (im as any).decode().then(done, done);
-      else { im.onload = done; im.onerror = done; }
-    }, wait);
-    return () => { alive = false; window.clearTimeout(t); };
-  }, [maskUrl]);
-  const maskCss: React.CSSProperties = liveMask
-    ? {
-      WebkitMaskImage: `url(${liveMask})`, maskImage: `url(${liveMask})`,
-      WebkitMaskSize: '100% 100%', maskSize: '100% 100%',
-      WebkitMaskRepeat: 'no-repeat', maskRepeat: 'no-repeat',
-    }
-    : {};
-  /* 同一個元素同時交給裡面的 ref 與外面的 videoRef */
-  const setRef = (el: HTMLVideoElement | null) => {
-    (ref as any).current = el;
-    if (videoRef) videoRef.current = el;
-  };
-  useEffect(() => {
-    const video = ref.current;
-    if (!video) return;
-    // 動畫控制和即時繪製要共用畫面上那個解碼器，不然 getPreviewVideo 會替每個網址再建一個自動播放的影片
-    const previous = previewVideos.get(image.src);
-    if (previous && previous !== video && !previous.isConnected) {
-      previous.pause();
-      previous.removeAttribute('src');
-      previous.load();
-    }
-    previewVideos.set(image.src, video);
-    enablePreviewAudio(video, image.src);   // 編輯時聽得到這段影片的聲音（App 裡；同一段影片只有一個出聲）
-    return () => {
-      if (previewVideos.get(image.src) === video) previewVideos.delete(image.src);
-      releasePreviewAudio(video);
-    };
-  }, [image.src]);
-  useEffect(() => {
-    const video = ref.current;
-    if (!video) return;
-    if (paused) video.pause();
-    else video.play().catch(() => { /* 等待下一次使用者互動 */ });
-  }, [paused, image.src]);
-  /* ── 圖片在形狀裡的位置與縮放（imgShapeX／Y／Zoom）──────────────────
-     照片那條路是 drawImgBase 在畫的時候套上去的；影片沒有經過那一支，
-     不然會「套了形狀之後怎麼拖都不會動」。這裡用完全同一條算式，
-     只是換成 CSS：先開一個「形狀視窗」把影片按那個位置與大小擺好，
-     外面那層再用形狀遮罩切出來。倍率 1、沒位移時，這個視窗剛好等於整個框。 */
-  const shaped = isImgShaped(shapeKind);
-  const shapeZoom = shaped ? clampImgZoom((image as any).imgShapeZoom) : 1;
-  const innerW = boxW * shapeZoom;
-  const innerH = boxH * shapeZoom;
-  const shapeOff = (() => {
-    if (!shaped) return { left: 0, top: 0 };
-    const { rx, ry } = imgShapePan(boxW, boxH, shapeZoom);
-    const cl = (v: any) => Math.max(-1, Math.min(1, Number(v) || 0));
-    return {
-      left: (boxW - innerW) / 2 + cl((image as any).imgShapeX) * rx,
-      top: (boxH - innerH) / 2 + cl((image as any).imgShapeY) * ry,
-    };
-  })();
-
-  const geo: GeoParams | undefined = image.geo;
-  const cropped = !!geo && !isGeoIdentity(geo);
-  const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
-  useEffect(() => {
-    const v = ref.current;
-    if (!v || !cropped) return;
-    const on = () => { if (v.videoWidth) setNat({ w: v.videoWidth, h: v.videoHeight }); };
-    on();
-    v.addEventListener('loadedmetadata', on);
-    return () => v.removeEventListener('loadedmetadata', on);
-  }, [cropped, image.src]);
-  /* 這裡是 fill 不是 contain：匯出是 drawImage(src, x, y, w, h)，直接把圖填滿
-     整個框、不留信箱邊。預覽如果用 contain，只要圖層框的長寬比跟原圖差一點點
-     （匯入時取整就會差），四周就會多出零點幾 px 的空白 —— 貼齊畫布邊緣時那就
-     是一條白縫，而匯出沒有。用 fill 才跟匯出一致。 */
-  /* 影片與 GPU 畫布是**疊在一起**的兩層，所以兩個都要絕對定位。
-     影片「讓開」時不能改成 position:absolute 才讓畫布回到左上角；
-     現在讓開只動透明度、影片一直在原位，要是還照文件流排，
-     畫布就會被擠到影片正下方（實測整整低了一個圖層的高度）。 */
-  const plain: React.CSSProperties = style
-    ? { ...style, objectFit: 'fill', pointerEvents: 'none' }
-    : { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', objectFit: 'fill', pointerEvents: 'none' };
-  const box = cropped && nat && innerW > 0 && innerH > 0
-    ? geoCssBox(nat.w, nat.h, geo!, innerW, innerH)
-    : null;
-  /* 讓開只在「GPU 那張畫布真的在場」時才成立。
-     不能只看 hidden（＝glLive），不然把濾鏡按回「原始」的那一格，
-     glCanvas 已經變成 null、glLive 卻還是 true —— 影片被藏起來、
-     畫布又不在，畫面就空了（實測連續空白 120 毫秒）。 */
-  const stepAside = !!hidden && !!glCanvas;
-  /* 讓開＝**什麼都不做**：影片一直在原位、一直是不透明的，
-     只是被上面那張不透明的 GPU 畫布整片蓋住。
-
-     為什麼可以這樣：這條路從來不把形狀遮罩交給 WebGL（videoGl 的 setMask
-     一次都沒被呼叫過），形狀與羽化是套在**外面那一層**的 CSS 遮罩上的，
-     影片與畫布一起被裁 —— 所以畫布必定是整片不透明的，底下的影片
-     一個像素都露不出來。
-     這樣做的好處是：萬一哪一格畫布是空的（著色器剛換、材質剛配好、
-     軟體合成偶爾漏一格），看到的會是**底下那格影片**，而不是頁面的底色。
-     那正是「第一次套特效會黑一下」的最後一個來源。
-
-     （再往前一版是把影片縮成 1×1 想省合成成本。那會讓合成器手上留著
-       「1 像素的那一層」再放大到整個框，換回來的那一格畫面就被拉得很扁 ——
-       也就是「濾鏡切回原始時影片突然變扁」；尺寸一變也是一次版面變動，
-       影片那一層要重新配置，中間會空一格。所以現在連大小都不動。） */
-  const vid = (
-    <video
-      ref={setRef}
-      src={image.src}
-      autoPlay
-      loop
-      muted
-      playsInline
-      preload="auto"
-      onLoadedData={onReady}
-      style={box
-        ? {
-          position: 'absolute', left: 0, top: 0,
-          width: `${box.width}px`, height: `${box.height}px`,
-          /* Tailwind 的 preflight 給 img/video 掛了 max-width:100%，
-             那會把「來源原始寬度」直接夾成外框那麼寬 —— 變換算得再對，
-             畫出來的還是錯的（實測 480px 被夾成 160px）。這裡要明講不要夾。 */
-          maxWidth: 'none', maxHeight: 'none',
-          transformOrigin: '0 0', transform: box.transform,
-          pointerEvents: 'none',
-        }
-        : plain}
-    />
-  );
-  /* GPU 畫布：跟上面那個 <video> 套同一份 style。
-     它是 WebGL 畫布，**絕對不能**被 drawImage 到 2D 畫布上 ——
-     那會強迫把畫面從顯示卡讀回 CPU，實測一次 104 毫秒，整個優勢就沒了。
-     所以這裡是「直接掛在畫面上讓瀏覽器合成」，中間沒有任何一次回讀。 */
-  /* 畫布在「還沒畫出任何東西」之前是**看不見**的。
-     它一被掛上去就是蓋在影片上面的一層，而剛建立的 WebGL 畫布是
-     300×150 的空緩衝區（實測：掛上去 33 毫秒之後才第一次畫）——
-     那 33 毫秒它蓋著影片、自己又什麼都沒有，就是「第一次套濾鏡／套特效時
-     閃黑一下」。畫出第一格（glLive）之後才顯形，中間完全看不到破綻。
-     反過來也一樣：哪一格畫不出來（著色器還在編、材質還沒配好）就自動退回
-     看不見，底下那個 <video> 立刻接手，不會露出背景。 */
-  const glHost = glCanvas ? (
-    <GlCanvasHost
-      canvas={glCanvas}
-      style={box
-        ? {
-          position: 'absolute', left: 0, top: 0,
-          width: `${box.width}px`, height: `${box.height}px`,
-          maxWidth: 'none', maxHeight: 'none',
-          transformOrigin: '0 0', transform: box.transform,
-          pointerEvents: 'none',
-          opacity: stepAside ? 1 : 0,
-        }
-        : { ...plain, opacity: stepAside ? 1 : 0 }}
-    />
-  ) : null;
-
-  const innerRaw = glHost ? <>{vid}{glHost}</> : vid;
-  /* 形狀視窗。沒有形狀時（shaped=false）它剛好等於整個框，
-     等同於直接放 inner，一個像素都沒有變。 */
-  const inner = (
-    <div
-      style={{
-        position: 'absolute',
-        left: `${shapeOff.left}px`, top: `${shapeOff.top}px`,
-        width: `${innerW}px`, height: `${innerH}px`,
-        pointerEvents: 'none',
-      }}
-    >
-      {innerRaw}
-    </div>
-  );
-
-  /* 描邊與發光。兩張都只跟形狀有關，所以只在那幾個值變動時才重算 ——
-     影格再怎麼跑都不會碰到它們。 */
-  const deco = useMemo(
-    () => videoDeco(image, boxW, boxH, Math.min(2, typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [boxW, boxH, image.imgStrokeWidth, image.imgStrokeColor, image.imgStrokeDash, image.imgStrokeGap,
-      image.imgGlow, image.imgGlowColor, image.imgRadius, image.feather, image.imgShape,
-      image.scale, image.width, image.height],
-  );
-
-  /* 這裡**只有一種回傳結構**，而且不管有沒有形狀／描邊／發光都一樣。
-     不依情況回傳三種不同深度的樹（裸 <video>／包一層／包兩層）——
-     只要在這幾種之間切換，React 就會把 <video> 拆掉重建，
-     而重建一個 <video> 等於重新載入：畫面會空一下、播放也從頭來。
-     那正是「調整影片時它一直短暫消失」的其中一個來源。
-     結構固定之後，切換效果只是換樣式，<video> 從頭到尾是同一個節點。
-
-     外層只負責定位；中間那層才是原本那個 overflow:hidden ＋ 遮罩的盒子；
-     發光在影片底下、描邊在影片上面（跟匯出的疊法一致）。
-     光暈與描邊會長到框外面，所以它們**不能**放進中間那層。 */
-  return (
-    <div
-      style={style
-        ? { ...style, pointerEvents: 'none' }
-        : { position: 'relative', width: '100%', height: '100%', pointerEvents: 'none' }}
-    >
-      {deco.glow ? <DecoCanvas cv={deco.glow} pad={deco.pad} w={boxW} h={boxH} /> : null}
-      {/* 遮罩那張圖也掛一份在畫面上（1px、看不見）。
-          上面雖然已經等 decode() 解完才換上去，但解好的那張只活在一個區域變數裡，
-          回收之後 CSS 再要就得重解一次 —— 重解的那一小段 WebKit 會把整層當成
-          「遮罩是空的」而不見，也就是羽化偶爾閃一下。掛著就一直是解好的狀態。 */}
-      {liveMask ? (
-        <img src={liveMask} alt="" aria-hidden="true"
-             style={{ position: 'absolute', left: 0, top: 0, width: 1, height: 1, opacity: 0, pointerEvents: 'none' }} />
-      ) : null}
-      <div
-        style={{
-          position: 'absolute', left: 0, top: 0, width: '100%', height: '100%',
-          /* 裁切過就要切掉框外的部分；單純圓角用 border-radius ＋ overflow 夾住，
-             不必動用圖片遮罩（見上面 cssRadius 的說明）。 */
-          /* 套了形狀又放大時，多出來的部分也在這裡切掉（遮罩本來就會擋，
-             這一行是保險，免得放大很多倍時蓋到隔壁圖層）。 */
-          overflow: (box || cssRadius || shaped) ? 'hidden' : undefined,
-          borderRadius: cssRadius,
-          pointerEvents: 'none',
-          ...maskCss,
-        }}
-      >
-        {inner}
-      </div>
-      {deco.stroke ? <DecoCanvas cv={deco.stroke} pad={deco.pad} w={boxW} h={boxH} /> : null}
-    </div>
-  );
-};
-
-/**
- * 影片的顏色鏈（濾鏡／調節）交給 GPU。
- *
- * 每來一格新影格就上一次材質、查一次烤好的 33³ 色表、畫在自己的畫布上，
- * 那張畫布**直接掛在版面上讓瀏覽器合成** —— 全程沒有任何一次回讀。
- *
- * 用 requestVideoFrameCallback 而不是 rAF：它是「真的有新影格才叫我」，
- * 所以 25fps 的素材就畫 25 次，不會為了同一格畫兩遍。
- * 舊 Safari 沒有這支就退回 rAF，行為一樣，只是會多畫幾次。
- *
- * （這一段本來直接寫在 FloatingImageComponent 裡面，內容一行都沒有改，
- *   只是拉出來變成一支具名的 hook，讀起來清楚一點。）
- */
-const useVideoFxGl = (
-  videoRef: React.MutableRefObject<HTMLVideoElement | null>,
-  fx: any, lutRevision: number, boxW: number, boxH: number, dpr: number,
-  want: boolean,
-) => {
-  const glRef = useRef<VideoGl | null>(null);
-  const glFxKeyRef = useRef('');
-  /** 特效那一串自己的鍵（跟顏色分開） */
-  const glFxOnlyKeyRef = useRef('');
-  /** 上一次換數值的時間 —— 手停下來之後才補完整的那顆表 */
-  const fxChangedAtRef = useRef(0);
-  /** 現在手上這顆是不是「拖曳用的粗表」 */
-  const fxCoarseRef = useRef(false);
-  const glLiveRef = useRef(false);
-  /** 連續畫成功幾格了 —— 要滿三格才讓畫布顯形（見下面的說明） */
-  const glReadyRef = useRef(0);
-  const [glDead, setGlDead] = useState(false);
-  const [glLive, setGlLive] = useState(false);
-  const [glCanvas, setGlCanvas] = useState<HTMLCanvasElement | null>(null);
-  const on = want && !glDead;
-  /* fx 是個物件，每次 render 都是新的一份 —— 直接放進相依陣列的話，
-     這支 effect 每一次 render 都會被拆掉重建，而重建會立刻再跑一次 step()。
-     拖滑桿時 React 一秒 render 六十次，於是烤表也跟著變成一秒六十次。
-     改成只認「內容有沒有變」的字串，值本身用 ref 拿最新的。 */
-  const fxKey = JSON.stringify(fx || null);
-  const fxRef = useRef(fx);
-  fxRef.current = fx;
-  /* 效果被清光時把旗子放掉：下次再套效果，底下的 <video> 要能先頂著，
-     不然會有一格空白。 */
-  if (!want && glLiveRef.current) glLiveRef.current = false;
-  /* 這一層收掉時把 GL 上下文一起收掉。不收的話每個影片圖層都佔著一個，
-     瀏覽器對同時存在的 WebGL 上下文數量是有上限的（超過就整批被收走）。 */
-  useEffect(() => () => { glRef.current?.dispose(); glRef.current = null; }, []);
-  useEffect(() => {
-    if (!on) {
-      glReadyRef.current = 0;
-      if (glLiveRef.current) { glLiveRef.current = false; setGlLive(false); }
-      return;
-    }
-    const v = videoRef.current;
-    if (!v) return;
-    let gl = glRef.current;
-    if (!gl) {
-      gl = VideoGl.create();
-      if (!gl) { setGlDead(true); return; }
-      glRef.current = gl;
-      glFxKeyRef.current = '';
-      setGlCanvas(gl.canvas);
-    }
-    let live = true;
-    let handle = 0;
-    const anyV = v as any;
-    const useRvfc = typeof anyV.requestVideoFrameCallback === 'function';
-    const step = () => {
-      if (!live || !gl) return;
-      if (gl.lost) { setGlDead(true); return; }
-      /* ── 查色表只在「換濾鏡／動滑桿」時重烤，跟影格數無關 ──────────────
-         但「動滑桿」時每一格都會換一次數值，而烤一顆 33³ 的表在手機等級的
-         CPU 上要 8～11 毫秒（強度不是 100 時要烤兩顆，×2）——
-         一秒 30 格就吃掉三分之一條主執行緒，那正是「影片的調整滑桿很卡」。
-
-         改成兩段：手指在動的時候烤 17³（只要十分之一的成本，肉眼看不出差別），
-         停下來 180 毫秒之後再補一顆完整的 33³。
-         所以「拖的時候順、放手之後精準」，而匯出永遠走的是另一條完整的路。 */
-      const cur = fxRef.current;
-      /* 只認「顏色」那幾個欄位。不拿整包 fx 當鍵，不然拖特效強度、圓角、
-         羽化這些跟顏色無關的滑桿時，每一格也會重烤一顆表（白花 8～11 毫秒）。 */
-      const key = `${colorKeyOf(cur)}|${lutRevision}`;
-      const now = performance.now();
-      if (key !== glFxKeyRef.current) {
-        glFxKeyRef.current = key;
-        fxChangedAtRef.current = now;
-        fxCoarseRef.current = true;
-        gl.setLut(bakePhotoFxLut(cur, 17));
-        /* 特效（朦朧／動態模糊／VHS／馬賽克…）：它們不是顏色，塞不進查色表，
-           所以另外交給 videoGl 的特效鏈跑（跟照片同一份著色器）。 */
-      }
-      /* 特效那一串跟顏色是兩回事，各自認自己的鍵 */
-      const fk = JSON.stringify(cur || null);
-      if (fk !== glFxOnlyKeyRef.current) {
-        glFxOnlyKeyRef.current = fk;
-        gl.setFx(cur, getNoisePattern());
-      }
-      if (fxCoarseRef.current && now - fxChangedAtRef.current > 180) {
-        fxCoarseRef.current = false;
-        gl.setLut(bakePhotoFxLut(cur, 33));
-      }
-      /* 畫出來的大小＝畫面上真正的實體像素。裁切過的話，版面是把「整格」
-         放大之後再用 overflow 切，所以這裡要照那個放大後的尺寸開。
-         幾何完全交給 VideoLayer 既有的那份 CSS（geoCssBox），這裡只管像素。 */
-      /* 尺寸**只能**問「這張畫布真正被擺在哪個框裡」。
-         量不到時不退回 boxW/boxH（圖層框）—— 裁切過的圖層，那兩個數字
-         跟畫布實際被拉伸到的大小長寬比是不一樣的，畫出來就被壓扁。
-         而「量不到」是真的會發生：把濾鏡切回原始時這張畫布會被拔下來，
-         下次再套濾鏡的那一格它還沒被掛回去，parentElement 就是 null。
-         量不到就這一格不畫（底下的 <video> 還在頂著，畫面照常）。 */
-      const el = gl.canvas.parentElement;
-      const cw = el ? el.clientWidth : 0;
-      const ch = el ? el.clientHeight : 0;
-      if (cw > 0 && ch > 0) {
-        const w = Math.max(1, Math.round(cw * dpr));
-        const h = Math.max(1, Math.round(ch * dpr));
-        /* 「畫出來了沒」要**每一格**都跟著走，不是只認第一次成功。
-           特效剛打開的那幾格著色器還在編、材質還沒配好，drawFrame 會回 false
-           而畫布是被清空的 —— 這時候一定要讓底下的 <video> 回來頂著，
-           不然那一格看到的是背景色（黑底就是閃黑）。
-
-           「顯形」還要多等兩格。畫布是新長出來的一層，合成器第一次
-           把它排進畫面時那一格是黑的（實測：第一次套特效必定黑一格，
-           第二次以後完全不會 —— 因為那時候這一層早就在了）。
-           讓它先在**看不見**的狀態下被畫上兩三格，合成器把這一層準備好之後
-           才顯形，那一格黑就發生在沒人看得到的時候。
-           反過來一失敗就立刻收回去，不必等。 */
-        const ok = gl.drawFrame(v, w, h);
-        if (!ok) {
-          glReadyRef.current = 0;
-          if (glLiveRef.current) { glLiveRef.current = false; setGlLive(false); }
-        } else {
-          if (glReadyRef.current < 3) glReadyRef.current++;
-          const show = glReadyRef.current >= 3;
-          if (show !== glLiveRef.current) { glLiveRef.current = show; setGlLive(show); }
-        }
-        handle = useRvfc ? anyV.requestVideoFrameCallback(step) : requestAnimationFrame(step);
-        return;
-      }
-      /* 還沒掛上去：用 rAF 再問一次（不能用 rVFC —— 影片停著就永遠等不到下一格） */
-      handle = requestAnimationFrame(step);
-    };
-    step();
-    return () => {
-      live = false;
-      try {
-        if (useRvfc) anyV.cancelVideoFrameCallback?.(handle);
-        else cancelAnimationFrame(handle);
-      } catch { /* 收不掉就算了 */ }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  // The frame loop reads its mounted host size itself. Object pinch only changes
-  // geometry; restarting the decoder callback on every scale sample drops frames.
-  }, [on, fxKey, lutRevision, dpr, videoRef]);
-  return { glCanvas: on ? glCanvas : null, glLive, glDead };
-};
-
-/** 把一張「不是 React 生的」畫布掛進版面裡，樣式照給。 */
-const GlCanvasHost: React.FC<{ canvas: HTMLCanvasElement; style: React.CSSProperties }> = ({ canvas, style }) => {
-  const host = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const h = host.current;
-    if (!h) return;
-    canvas.style.width = '100%';
-    canvas.style.height = '100%';
-    canvas.style.display = 'block';
-    h.appendChild(canvas);
-    return () => { try { h.removeChild(canvas); } catch { /* 已經不在了 */ } };
-  }, [canvas]);
-  return <div ref={host} style={style} />;
-};
-
-
-/** 樂譜的形狀種類字串：帶上果凍ll 進度與波浪（波浪直接套在每個點上，不切片） */
-const classicScoreKd = (image: FloatingImage, scoreAnim?: number | string, wave?: [number, number]) =>
-  scoreKindOf(image.shape!, (image as any).scoreSeed, scoreAnim, wave);
-const classicScenePaths = new Map<string, Path2D>();
-const classicScenePathDs = new Map<string, string>();
-/** 預覽用的路徑字串（線條類畫外描邊的線頭時要用） */
-const classicScenePathD = (image: FloatingImage, ringReveal = 1, scoreAnim?: number | string, wave?: [number, number]) => {
-  const kd = classicScoreKd(image, scoreAnim, wave);
-  const key = [kd, image.width, image.height, image.shapeTextureBaseW,
-    image.shapeTextureBaseH, image.shapeLineBase, image.shapeLineW, image.shapeLineGap, ringReveal].join('|');
-  let d = classicScenePathDs.get(key);
-  if (d === undefined) {
-    d = shapePathD(stitchKindD(kd, image.shapeLineGap), image.width, image.height,
-      image.shapeTextureBaseW || image.width, image.shapeTextureBaseH || image.height,
-      ((image.shapeLineBase || Math.max(image.width, image.height)) / 160) * 2.325 * (GRID_DOT_KINDS.has(image.shape!) ? Math.max(1, Math.min(3, (image.shapeLineW ?? 6) / 6)) : 1), ringReveal);
-    if (!wave) classicScenePathDs.set(key, d);
-    if (classicScenePathDs.size > 128) classicScenePathDs.delete(classicScenePathDs.keys().next().value!);
-  }
-  return d;
-};
-const classicScenePath = (image: FloatingImage, ringReveal = 1, scoreAnim?: number | string, wave?: [number, number]) => {
-  // 波浪每一格都不同：不進快取（免得把別的路徑擠掉）
-  if (wave) return new Path2D(classicScenePathD(image, ringReveal, scoreAnim, wave));
-  const key = [classicScoreKd(image, scoreAnim), image.width, image.height, image.shapeTextureBaseW,
-    image.shapeTextureBaseH, image.shapeLineBase, image.shapeLineW, image.shapeLineGap, ringReveal].join('|');
-  let path = classicScenePaths.get(key);
-  if (!path) {
-    path = new Path2D(classicScenePathD(image, ringReveal, scoreAnim));
-    classicScenePaths.set(key, path);
-    if (classicScenePaths.size > 128) classicScenePaths.delete(classicScenePaths.keys().next().value!);
-  }
-  return path;
-};
 
 /** 場景繪製：固定的區域幾何、一次場景變換、不量 DOM */
 /* 花式排列有星星在變淡時：照透明度分層、一層畫一次（那一層的星星＋那一層的透明度），描邊、發光跟著一起淡 */
@@ -5838,19 +1263,19 @@ const paintClassicSceneVector0 = (ctx: CanvasRenderingContext2D, image: Floating
             lw,dash,image.shapeGlowColor||color,...blurs].join('|');
           const cached = cacheGlow && GRID_SHAPE_KINDS.has(image.shape) && !solid
             && paintCachedClassicGlow(ctx,path,glowKey,drawW,drawH,lw,ctx.getLineDash(),image.shapeGlowColor||color,blurs);
-          if (cached) {
-            // 保留陰影繪製的三次原始描邊。這些一直是真正的向量描邊，物件縮放時也是
-            for (let i=0;i<3;i++) ctx.stroke(path);
-          } else {
+          // 只畫光，本體由後面照常畫一次（每層都連本體畫，邊緣會疊成鋸齒的硬邊）
+          if (!cached) {
           ctx.save();
           ctx.shadowColor = image.shapeGlowColor || color;
           for (const r of shapeGlowBlurs(image.width, image.height)) {
             // shadowBlur 不吃目前的 CTM；補上 backingScale，縮回 CSS 尺寸後才是正確強度。
             ctx.shadowBlur = r * contentScale * gAmt * backingScale;
+            shadowOnly(ctx, () => {
             if (solid && COMPOSITE_SHAPE_KINDS.has(image.shape)) {
               drawCompositeShapeBody(ctx, image.shape, drawW, drawH, color,
                 image.shapeInnerColor || '#FFFFFF', undefined, { innerSize: image.shapeInnerSize, outlineWidth: image.shapeOutlineWidth });
             } else if (solid) ctx.fill(path); else strokeOutlineBody(ctx, path, image.shape, drawW, drawH, (image.shapeTextureBaseW || image.width) * contentScale, (image.shapeTextureBaseH || image.height) * contentScale);
+            });
           }
           ctx.restore();
           }
@@ -6095,76 +1520,6 @@ const paintClassicSceneVector0 = (ctx: CanvasRenderingContext2D, image: Floating
       ctx.restore();
 
 };
-
-/** 新增一個圖形圖層（大小佔頁面短邊的三成、線條類壓成細長條）。
- *  經典拼圖與「編輯」的圖形分頁共用：cx／cy 是放置的中心、pw／ph 是頁面大小（同一組座標）。 */
-export const makeShapeItem = (it: typeof ADD_SHAPE_ITEMS[number] | HoleShapeItem, cx: number, cy: number, pw: number, ph: number): FloatingImage => {
-    const short = Math.min(pw, ph);
-    // 邊框：一放進來就是整頁的框
-    const frame = isFrameShape(it.kind);
-    // 拍立得：不是整頁的框，而是一張實物比例的卡片，放在正中間
-    const pola = it.kind === 'frame-polaroid' ? polaroidBox(pw, ph, POLAROID_DEFAULT_FORMAT) : null;
-    const w = pola ? pola.w : frame ? Math.round(pw) : Math.max(8, Math.round(short * SHAPE_DEFAULT_RATIO(it.kind)));
-    const h = pola ? pola.h : frame ? Math.round(ph) : (it as any).ratio ? Math.max(4, Math.round(w * (it as any).ratio)) : w;
-    const id = `shape-${Math.random().toString(36).substring(2, 9)}`;
-    // 星芒是光：預設白色（其他圖形照原本的預設色）
-    const initialColor = it.kind === 'hole' && String((it as any).hole || '').startsWith('sb-') ? '#FFFFFF' : shapeDefaultColorFor(it.kind);
-    const item: FloatingImage = {
-      id, src: '',
-      x: cx - w / 2,
-      y: cy - h / 2,
-      width: w, height: h, scale: 1, rotation: (it as any).rot || 0,
-      shape: it.kind,
-      ...(isBackdropMask(it.kind)?maskDefaults(it.kind):{}),
-      shapeItemId: it.id,
-      // 借來的圖案：kind 一律是 'hole'，真正畫哪一顆看 holeType
-      holeType: (it as HoleShapeItem).hole,
-      ...(isClefTex((it as HoleShapeItem).hole) ? { shapeDotSize: CLEF_TEX_DEFAULTS.size, shapeDotGap: CLEF_TEX_DEFAULTS.gap, shapeStripeN: CLEF_TEX_DEFAULTS.stripeN } : {}),
-      shapeFilled: it.filled,
-      shapeLineW: SHAPE_DEFAULT_LINEW(it.kind),
-      shapeLineBase: WAVE_LIKE_KINDS.has(it.kind)
-        ? Math.max(8, Math.round(short * 0.24)) : Math.max(w, h),
-      shapeTextureBaseW: w,
-      shapeTextureBaseH: h,
-      shapeDash: 0,
-      shapeGlow: false,
-      shapeGlowColor: initialColor,
-      color: initialColor,
-      ...(DUAL_COLOR_SHAPE_KINDS.has(it.kind) ? { shapeInnerColor: '#FFFFFF' } : {}),
-      ...(frame ? { shapeFrameRange: frameRangeDefault(it.kind), shapeFrameFeather: MIST_FEATHER_DEFAULT, shapeFrameRound: MIST_ROUND_DEFAULT,
-        // 拍立得的紋理預設：大小 10、間距 15（滑桿上的數字）
-        shapeDotSize: pola ? mistSizeFromUi(10) : MIST_TEX_SIZE_DEFAULT, shapeDotGap: pola ? mistGapFromUi(15) : MIST_TEX_GAP_DEFAULT } : {}),
-      // 拍立得：預設常駐搖擺
-      ...(pola ? { mo: { ...CLASSIC_OBJECT_MOTION_DEFAULT, idle: 'wobble', ...idleDefaults('wobble', { shape: true }) } } : {}),
-      // 樂譜 3～6：預設進場果凍ll、常駐波浪
-      ...(scoreCanRandom(it.kind) ? { mo: { ...CLASSIC_OBJECT_MOTION_DEFAULT, in: 'score-seq', dur: motionDurationFromUi(50), idle: 'grid-wave', ...idleDefaults('grid-wave', { shape: true }) } } : {}),
-      // 樂譜 1、2（照原圖描的）：預設沒有進場動畫
-      ...(isScoreKind(it.kind) && !scoreCanRandom(it.kind) ? { mo: { ...CLASSIC_OBJECT_MOTION_DEFAULT, in: 'none' } } : {}),
-      // 星芒：常駐動畫預設是縮放；有光環的預設旋轉
-      ...(it.kind === 'hole' && String((it as any).hole || '').startsWith('sb-')
-        ? (() => { const idle = glintHasRing((it as any).hole) ? 'spin' : 'breathe';
-            return { mo: { ...CLASSIC_OBJECT_MOTION_DEFAULT, idle, ...idleDefaults(idle, { shape: true, glint: true }) } }; })() : {}),
-    };
-    return item;
-};
-
-/** 新增一顆符號（字級照長度回推，約佔頁寬三成五）。經典拼圖與「編輯」共用同一組預設。 */
-export const makeSymbolItem = (txt: string, cx: number, cy: number, pw: number): FloatingImage => {
-  const { fontSize, w, h } = prepareClassicSymbolPlacement(txt, pw);
-  return {
-    id: `text-${Math.random().toString(36).substring(2, 9)}`, src: '',
-    x: cx - w / 2, y: cy - h / 2,
-    width: w, height: h, scale: 1, rotation: 0,
-    text: txt, sym: txt,
-    fontFamily: SYMBOL_FONT,
-    fontSize,
-    color: '#FFFFFF',
-    bold: false, italic: false, letterSpacing: 0,
-    strokeColor: '#000000',
-    glow: 0, glowColor: '#FFFFFF',
-    mo: { ...CLASSIC_OBJECT_MOTION_DEFAULT },
-  };
-};
 export { prepareClassicSymbolPlacement, TEXT_PLACEHOLDER };
 
 /** 預覽和存檔的影格共用同一個區域動畫繪製 */
@@ -6173,7 +1528,6 @@ export { prepareClassicSymbolPlacement, TEXT_PLACEHOLDER };
    內容（物件本身、像素密度、星芒芒長、圓環揭露、照片／字型載入）沒變就不重畫。 */
 /** 長按拖照片懸停的拍立得格子（那一格畫暗） */
 let classicPolaDim: { id: string; cell: number } | null = null;
-const classicSpriteCache = new WeakMap<FloatingImage, { key: string; c: HTMLCanvasElement; pad: number }>();
 let classicSpriteEpoch = 0;
 if (typeof window !== 'undefined') {
   window.addEventListener('abai-font-ready', () => { classicSpriteEpoch++; });
@@ -6507,7 +1861,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       });
       return () => { alive = false; };
     }
-    const measure = () => {
+    const measure = (near = 1) => {
       /* 可見文字現在走 Canvas／快照，舊的隱藏 DOM span 位於已經不會進入的
          fallback 分支，因此 textMeasureRef 永遠是 null，文字便一直保留新增時
          70% 頁寬的大盒。直接用最終繪製引擎的 measureText 量同一套字體、字號
@@ -6556,12 +1910,12 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       const sx = image.textStretchBaseW ? dimsRef.current.w / image.textStretchBaseW : 1;
       const sy = image.textStretchBaseH ? dimsRef.current.h / image.textStretchBaseH : 1;
       const nw = w * sx, nh = h * sy;
-      if (Math.abs(nw - dimsRef.current.w) > 1) {
+      if (Math.abs(nw - dimsRef.current.w) > near) {
         patch.width = nw;
         patch.x = image.x + (dimsRef.current.w - nw) / 2;
         if (image.textStretchBaseW) patch.textStretchBaseW = w;
       }
-      if (Math.abs(nh - dimsRef.current.h) > 1) {
+      if (Math.abs(nh - dimsRef.current.h) > near) {
         patch.height = nh;
         patch.y = image.y + (dimsRef.current.h - nh) / 2;
         if (image.textStretchBaseH) patch.textStretchBaseH = h;
@@ -6582,16 +1936,21 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
        斜體的 @font-face 根本不存在，check 會配到系統的假斜體然後回「可以」，
        量到的就是假斜體的寬高。 */
     const italicSettled = !image.italic || knownItalic(fam) !== undefined;
-    const ready = !fontsApi || (fontCssLoaded(fam) && italicSettled && fontsApi.check(spec));
+    /* 要用這段字本身去問：中文字體拆成很多小份，不給字只問得到英數那一份，中文會用系統字量、之後也不會重量 */
+    const words = image.text || TEXT_PLACEHOLDER;
+    const ready = !fontsApi || (fontCssLoaded(fam) && italicSettled && fontsApi.check(spec, words));
     if (ready) { measure(); return; }
 
     let alive = true;
-    const done = () => { if (alive) measure(); };
+    /* 等太久先用手上的字量一次（暫時的）；字真的到了要再量一次，而且差一點點也要更新 ——
+       以前差不到 1 點就不改，框會一直停在暫時的寬度，字就偏了一點 */
+    let loaded = false, rough = false;
+    const done = () => { loaded = true; if (alive) measure(rough ? .01 : 1); };
     Promise.all([ensureFont(fam), image.italic ? ensureItalic(fam) : Promise.resolve()])
-      .then(() => fontsApi!.load(spec))
+      .then(() => fontsApi!.load(spec, words))
       .then(done, done);
     // 真的載不到（離線、家族名打錯）就別讓框永遠停在舊尺寸
-    const t = setTimeout(done, 3000);
+    const t = setTimeout(() => { if (alive && !loaded) { rough = true; measure(); } }, 3000);
     return () => { alive = false; clearTimeout(t); };
   }, [image.text, image.sym, image.fontFamily, image.fontSize, image.bold, image.italic, image.letterSpacing, image.strokeWidth, image.lineHeight, image.vertical, image.depth, image.deco, maxTextWidth]);
 
@@ -6647,9 +2006,26 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   /* 畫到預覽上用「夠清楚就好」的那一份（見 utils/previewCopies）：一般大小用小副本，
      拉大或畫面放大到小副本不夠時才換原圖。存檔、構圖照樣用原圖 */
   usePreviewCopies();
-  const pvSrc = image.text !== undefined || image.isVideo || !image.src ? image.src
-    : previewSrc(image.src, Math.max(boxW, boxH) * Math.min(3, window.devicePixelRatio || 1) * previewZoom() * 1.1);
-  const pvSrcRef = useRef(pvSrc); pvSrcRef.current = pvSrc;
+  const requestedSrc = image.text !== undefined || image.isVideo || !image.src ? image.src
+    : previewSrc(image.src, sharpNeed(Math.max(boxW, boxH) * Math.min(3, window.devicePixelRatio || 1) * previewZoom() * 1.1, previewPhotoCount()));
+  // 同一張照片切換解析度時，場景繼續使用上一個可畫的元素。不能提前把新網址
+  // 傳給 paint，否則新元素還沒載入的那格會直接略過整張照片。
+  const [ready, setReady] = useState<{ original:string; src:string; el:HTMLImageElement } | null>(null);
+  const raster = image.text === undefined && !image.isVideo && !!image.src;
+  const photo = raster && ready?.original === image.src ? ready : null;
+  const pvSrc = photo?.src ?? requestedSrc;
+  const shapeImgReady = !!photo;
+  useEffect(() => {
+    if (!raster) { setReady(null); return; }
+    const el = getPreviewImg(requestedSrc);
+    let active = true;
+    const publish = () => {
+      if (active && el.complete && el.naturalWidth) setReady({ original: image.src, src: requestedSrc, el });
+    };
+    if (el.complete && el.naturalWidth) publish();
+    else el.addEventListener('load', publish);
+    return () => { active = false; el.removeEventListener('load', publish); };
+  }, [image.src, requestedSrc, raster]);
   const renderScale = Math.max(
     boxW / Math.max(1, image.width),
     boxH / Math.max(1, image.height),
@@ -6678,18 +2054,6 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [boxW, boxH, image.imgRadius, image.feather, image.imgShape],
   );
-  // 原圖先在背景解好，第一次切到 canvas 才不會有一格空白（看起來就是閃一下）
-  const [shapeImgReady, setShapeImgReady] = useState(false);
-  useEffect(() => {
-    if (image.text !== undefined || image.isVideo || !image.src) return;
-    const el = getPreviewImg(pvSrc);
-    if (el.complete && el.naturalWidth) { setShapeImgReady(true); return; }
-    setShapeImgReady(false);
-    const on = () => setShapeImgReady(true);
-    el.addEventListener('load', on);
-    return () => el.removeEventListener('load', on);
-  }, [pvSrc, image.text]);
-
   /* ── 影片也要能調 ──────────────────────────────────────────────────
      這裡不把影片排除在 canvas 那條路之外，不然濾鏡、圓角、羽化、
      描邊、發光在影片上**全部按了沒反應**（面板照樣長出來，只是不會動）。
@@ -6780,20 +2144,33 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     if (liveFxFrame.current) return;
     liveFxFrame.current = requestAnimationFrame(() => { liveFxFrame.current = 0; drawRef.current?.(); });
   }), [image.id]);
+  const settlingFx = useRef<symbol | null>(null);
   useEffect(() => () => {
     cancelAnimationFrame(liveFxFrame.current);
-    const c = fxInputRef.current;
+    liveFxFrame.current = 0;
+    settlingFx.current = null;
+    // 面板可以先預熱特效，照片尚未真的套用時，畫布只在共用表內。
+    const c = fxInputRef.current ?? classicFxInputs.get(image.id);
+    fxInputRef.current = null;
+    fxCacheRef.current = null;
     if (c) { releasePhotoFxSurface(c); c.width = c.height = 1; }
     if (c && classicFxInputs.get(image.id) === c) classicFxInputs.delete(image.id);
     for (const k of [...warmedFx]) if (k.startsWith(`${image.id}|`)) warmedFx.delete(k);
   }, []);
   const settleFx = () => {
+    // 選取中不收掉 GPU。取消選取會再叫一次，連續調整不必每幀新增閒置輪詢。
+    if (selectedRef.current || settlingFx.current || !fxCacheRef.current) return;
+    const ticket = settlingFx.current = Symbol();
     void awaitPhotoIdle().then(() => {
+      if (settlingFx.current !== ticket) return;
+      settlingFx.current = null;
       const hit = fxCacheRef.current, input = fxInputRef.current;
       if (!hit || !input || liveFxRef.current || selectedRef.current || hit.canvas.dataset.fxSettled === '1') return;
       // 收 GPU 管線時那張 GPU 畫布會被拔掉：要先記下它是不是正掛在畫面上
       const wasShown = hit.canvas.parentElement === fxHostRef.current;
       const settled = settlePhotoFx(hit.canvas, input);
+      // 2D 配置失敗會回傳原來的 GPU 畫布，不能當作已回收。
+      if (settled !== input) return;
       settled.dataset.fxSettled = '1';
       fxCacheRef.current = { key: hit.key, canvas: settled };
       // 畫面上直接掛著的是 GPU 那張：換成同像素的 2D 那張
@@ -6833,10 +2210,10 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       }
       return;
     }
-    if (fxWarmedRef.current || hasPhotoFx(image.fx)) return;
+    if (fxWarmedRef.current || hasPhotoFx(image.fx) || fxCacheRef.current) return;
     let alive = true;
     void awaitPhotoIdle().then(() => {
-      if (!alive || !selectedRef.current || hasPhotoFx(image.fx) || liveFxRef.current) return;
+      if (!alive || !selectedRef.current || hasPhotoFx(image.fx) || liveFxRef.current || fxCacheRef.current) return;
       const img = getPreviewImg(pvSrc);
       if (!img.naturalWidth) return;
       try {
@@ -7618,7 +2995,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     && !plainImageWave && !image.feather && !image.imgGlow && !image.imgStrokeWidth
     && !isImgShaped(image.imgShape) && !hasPhotoFx(image.fx) && !usedCanvasRef.current;
   const isSceneInk = isCanvasVector || isScenePhoto;
-  const sceneShift = useRef({ tx: 0, ty: 0, s: 1, fromX: 0, fromY: 0, fromS: 1, at: 0 });
+  const sceneShift = useRef<{ tx: number; ty: number; s: number; fromX: number; fromY: number; fromS: number; at: number; exact?: boolean }>({ tx: 0, ty: 0, s: 1, fromX: 0, fromY: 0, fromS: 1, at: 0 });
   useLayoutEffect(() => {
     if (!scene || !isSceneInk || isTextEditing) {
       scene?.remove(image.id);
@@ -7633,7 +3010,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
         fromX: previous.fromX + (previous.tx - previous.fromX) * q,
         fromY: previous.fromY + (previous.ty - previous.fromY) * q,
         fromS: previous.fromS + (previous.s - previous.fromS) * q,
-        at: dragShift?.live ? 0 : performance.now() };
+        /* 刪頁的滑動每一格都給準確位置，不再另外緩動；收尾那一格（從準確位置變成沒有位移）也一樣 */
+        exact: !!dragShift?.exact,
+        at: dragShift?.live || dragShift?.exact || previous.exact ? 0 : performance.now() };
     }
     const shift = sceneShift.current;
     const registeredMotionFrame = motionFrame;
@@ -7650,9 +3029,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       backdropKey: () => {
         // 草稿、動畫畫格或排序姿態是內容，不是選取介面。不明的 DOM、影片圖層由場景收集器排除
         const current={...committedImage,...classicVectorDraft(committedImage.id)};
-        const source=current.src?getPreviewImg(pvSrcRef.current):null;
+        const source=photo?.el;
         return JSON.stringify([Object.fromEntries(Object.entries(current).filter(([key])=>key!=='src')),
-          source?.complete,source?.naturalWidth,sceneMotionFrame?.(current,stackIndex),
+          source?.complete,source?.naturalWidth,scene.pageMorph,sceneMotionFrame?.(current,stackIndex),
           performance.now()<shift.at+220?performance.now():0,
           sortPage?scene.pageTransform(sortPage.index)?.toString():null]);
       },
@@ -7708,6 +3087,9 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
             ctx.clip();
           }
         }
+        // 切換比例途中：物件的中心跟著頁面框一起走，大小由整排共用的倍率負責（不會被拉扁）
+        const pageMorph = scene.pageMorph;
+        if (pageMorph) { shiftX += (image.x + image.width / 2) * (pageMorph.x - 1); shiftY += (image.y + image.height / 2) * (pageMorph.y - 1); }
         const scale = image.scale * shiftS * (motionFrame?.k ?? 1);
         if (Math.abs(scale) < 1e-5) return;
         ctx.translate(image.x + image.width / 2 + shiftX
@@ -7720,7 +3102,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           const source=scene.backdrop(ctx,(dragShift?.live?450100:60)+stackIndex*2,density,backdropRoot,!!dragShift?.live||backdropFrozen||gestureRendering||isDragging||isScaling);
           drawBackdropMask(ctx,image.shape!,image.width,image.height,image,source,scene.backdropCacheStamp);
         } else if (isScenePhoto) {
-          const source = getPreviewImg(pvSrcRef.current);
+          const source = photo!.el;
           if (source.complete && source.naturalWidth) {
             const cx = image.x + image.width / 2, cy = image.y + image.height / 2;
             const hw = image.width * image.scale / 2, hh = image.height * image.scale / 2;
@@ -7871,6 +3253,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
       const d = dir * (halfSpan + 26 * previewInv);
       return (
       <div
+        data-cross-context-pill=""
         className="absolute left-1/2 top-1/2 flex items-center gap-0.5 bg-white rounded-full p-0.5 pointer-events-auto z-50"
         style={{
           transform: `translate(-50%, -50%) translate(${d * Math.sin(rad)}px, ${d * Math.cos(rad)}px) rotate(${-image.rotation}deg)`,
@@ -8147,8 +3530,8 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
               /* 有描邊時框要把描邊一起框進去（描邊往外長「粗細＋間距」），拖描邊滑桿時跟著即時變大變小 */
               /* 框線整條畫在素材外面、內緣剛好貼著素材的邊：往外推的量＝框線粗細。
                  以前往外推 1px、框線只有 0.75px，框跟素材之間四邊都空著 0.25px 的一條縫，看起來沒貼齊 */
-              inset: -0.75 * previewInv - strokeOut,
-              borderWidth: 0.75 * previewInv,
+              inset: `calc(var(--layout-grid-stroke, 1px) * ${-crispStroke(0.75)} - ${strokeOut}px)`,
+              borderWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(0.75)})`,
               boxShadow: `0 0 ${4 * previewInv}px rgba(0,0,0,0.3)`,
             }}
           />
@@ -8170,9 +3553,10 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
             <rect
               x="0" y="0" width="100%" height="100%"
               fill="none" stroke="#ffffff"
-              strokeWidth={r3((image.sym ? 0.5 : image.shape === 'line' ? 0.55 : image.shape ? 1.05 : 0.75) / kNow)}
+              style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(image.sym ? 0.5 : image.shape === 'line' ? 0.55 : image.shape ? 1.05 : 0.75)})` }}
+              ref={el => snapFrame(el)} data-frame-snap={axisAligned(image.rotation) ? 'on' : 'off'}
               /* 拍立得：選取框是虛線（跟圖案的選取框同款） */
-              strokeDasharray={image.shape === 'frame-polaroid' ? `${r3(4.8 / kNow)} ${r3(4.8 / kNow)}` : undefined}
+              {...(image.shape === 'frame-polaroid' ? { 'data-frame-w': frameRect.width, 'data-frame-h': frameRect.height, strokeDasharray: frameDash(frameRect.width * kNow, frameRect.height * kNow, 4, 1 / kNow) } : null)}
             />
           </svg>
         )}
@@ -8579,7 +3963,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           className="absolute pointer-events-none"
           style={{
             inset: `${-4 / previewK}px`,
-            border: `${1 / previewK}px dashed rgba(255,255,255,.95)`,
+            border: `var(--layout-grid-stroke, 1px) dashed rgba(255,255,255,.95)`,
             borderRadius: `${4 / previewK}px`,
             animation: 'classic-motion-target-flash 850ms ease-out both',
             zIndex: 100,
@@ -8632,7 +4016,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
 const sameDragShift = (
   a: FloatingImageComponentProps['dragShift'],
   b: FloatingImageComponentProps['dragShift'],
-) => a === b || (!!a && !!b && a.tx === b.tx && a.ty === b.ty && a.s === b.s && a.live === b.live);
+) => a === b || (!!a && !!b && a.tx === b.tx && a.ty === b.ty && a.s === b.s && a.live === b.live && a.exact === b.exact);
 
 const sameSortSceneShift = (a: FloatingImageComponentProps, b: FloatingImageComponentProps) =>
   !!a.scene && a.scene === b.scene && !!a.sortPage && !!b.sortPage
@@ -8684,48 +4068,23 @@ interface GridLayoutToolProps {
   /** 從歷史紀錄點開來的那一筆的 key。再記一次的時候沿用它＝更新同一筆 */
   histKey?: string | null;
   onHome: () => void;
-  onRequestExit?: () => Promise<ExitChoice>;
+  onRequestExit?: RequestExit;
   onImportNew?: () => void;
   initialFiles?: File[];
+  initialTemplate?: MultiPageTemplate;
   /** 從首頁的歷史紀錄點回來時，把那一份版面餵回來（優先於自動存檔的草稿） */
   initialState?: any;
   /** 濾鏡清單，跟「編輯」用的是同一份 */
   lutList?: { id: string; name: string; url: string }[];
 }
 
-/** 佈局的間距／圓角滑桿。格子全都有照片時，畫面上看得到的只有佈局那張照片畫布（格子本身是透明的觸控範圍），
- *  所以拖動中直接把值交給那張畫布重畫（layoutGeomPreviews），整個編輯器不必每一格重新渲染；
- *  旁邊的數字由這個小元件自己更新。放開才寫回佈局（一次）。有空格子時空格子的外觀要跟著變，照舊每一格寫回。 */
-function LayoutGeomSlider({ label, field, min, max, value, previewId, live, onStart, onValue }: {
-  label: string; field: 'gap' | 'radius'; min: number; max: number; value: number; previewId?: string;
-  live: boolean; onStart: () => void; onValue: (v: number) => void;
-}) {
-  const [shown, setShown] = useState(value);
-  const last = useRef(value), started = useRef(false);
-  useEffect(() => { setShown(value); last.current = value; }, [value]);
-  return (
-    <div className="space-y-1.5">
-      <div className="flex justify-between text-[11px] font-bold text-white/70">
-        <span>{label}</span>
-        <span className="font-mono text-white">{shown}px</span>
-      </div>
-      <LiveRange ariaLabel={label} min={min} max={max} step={1} value={value}
-        onValue={v => {
-          if (!started.current) { started.current = true; onStart(); }
-          last.current = v; setShown(v);
-          const preview = live && previewId ? layoutGeomPreviews.get(previewId) : undefined;
-          if (preview) preview({ [field]: v });
-          else onValue(v);
-        }}
-        onCommit={() => {
-          started.current = false;
-          if (live && previewId && layoutGeomPreviews.has(previewId)) onValue(last.current);
-        }} />
-    </div>
-  );
-}
+/** 從「檔案」一次最多匯入幾個（跟頁數上限一樣）：不設上限，一次選很多大圖會把記憶體用完 */
+const MAX_DOCUMENT_IMPORT = 25;
 
-export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialState, lutList = [] }) => {
+/** 頁面底到工作區底至少要留的高度：間距 15＋按鈕 28＋離工具列 6 */
+const PAGE_BTN_ROOM = 49;
+
+export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialTemplate, initialState, lutList = [] }) => {
   useEffect(() => () => shrinkSeamShared(), []);   // 12/15：離開工具時共用無縫 GPU 畫布縮回（不然一直佔 15MB）
   useEffect(() => () => releasePreviewVideos(), []);
   useKeyboardRecovery();
@@ -8758,7 +4117,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     id: string;
     templateIndex: number;
     images: ImageCell[];
-    /** 佈局在頁面上的位移與縮放。新增時預設佔頁面七分滿。 */
+    /** 佈局在頁面上的位移與縮放。新增時預設剛好填滿整頁。 */
     t: { x: number; y: number; scale: number; rot?: number };
     /** 圖層堆疊位置：0 = 在所有一般圖片下方，N = 在全部上方。 */
     z: number;
@@ -8803,9 +4162,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      （互換時量圖失敗、舊草稿沒存），照片就被擠扁拉長。每次格子內容變了都對照真正解出來的圖，
      比例不一樣就改正（只改比例，寬不動，裁切位置照舊） */
   const healCellRatio = useRef(0);
-  const [pages, setPages] = useState<PageConfig[]>(() => [
-    { id: 'page-1', bgColor: '#ffffff', layouts: [] }
-  ]);
+  const [pages, setPages] = useState<PageConfig[]>(() => Array.from({ length: initialTemplate?.count ?? 1 }, (_, i) =>
+    ({ id: `page-${i + 1}`, bgColor: '#ffffff', layouts: [] })));
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
   const [floatingImages, setFloatingImages] = useState<FloatingImage[]>([]);
   useEffect(() => {
@@ -8833,6 +4191,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const [motionTime, setMotionTime] = useState(0);
   const [motionRunSeq, setMotionRunSeq] = useState(0);
   const motionClockRef = useRef(0);
+  /** 進出動畫頁的溶接：w 0＝靜止、1＝動畫；out＝正在離開（還要再畫幾格動畫才收掉） */
+  const motionEaseRef = useRef<{ w: number; out: boolean } | null>(null);
+  const [, setMotionEaseTick] = useState(0);
   const vectorScene = useMemo(() => new ClassicVectorScene(), []);
   // 模糊圖形在手停下來之後才糊正確的那張；糊好重畫一次（擠壓中只是拉伸貼圖）
   useEffect(() => setBlurRebuildListener(() => vectorScene.flush()), [vectorScene]);
@@ -9169,6 +4530,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   /** 「兩邊貼齊」微調大小前的原本大小（拖離對齊線時還原、下一格從它重新算） */
   const snapFitBaseRef = useRef<{ id: string; scale: number; fitted?: number } | null>(null);
+  /** 現在貼住哪一條線（貼住之後要拖遠一點才放開，見 utils/dragSnap） */
+  const snapHoldRef = useRef<{ id: string; x: string | null; y: string | null } | null>(null);
   const applySnapping = (
     imgId: string,
     rawX: number,
@@ -9180,6 +4543,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     rot = 0
   ) => {
     if (!enableSnappingRef.current) {
+      snapHoldRef.current = null;
       return { snappedX: rawX, snappedY: rawY, fitScale: undefined, guidelines: [] };
     }
     /* 上一格為了「兩邊貼齊」微調過大小：這一格一律從原本的大小重新算（不然拖動時微調會累積，
@@ -9225,245 +4589,53 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     let fitScale: number | undefined;
     const guidelines: AlignmentGuideline[] = [];
 
-    // 1. 垂直吸附（決定 snappedX）
-    let minDiffX = Infinity;
-    let bestSnapX = rawX;
-    let bestGuidelineX: number | null = null;
-
-    // 檢查所有頁面的邊界（中心 X、左緣、右緣）
-    pageRects.forEach(pageRect => {
-      // 頁面中心 X（不是 edgeOnly 時才算）
-      if (!edgeOnly && ownPageRectsForFit.includes(pageRect)) {
-        const diffCenterX = rawCenterX - pageRect.centerX;
-        if (Math.abs(diffCenterX) < SNAP_THRESHOLD && Math.abs(diffCenterX) < Math.abs(minDiffX)) {
-          minDiffX = diffCenterX;
-          bestSnapX = pageRect.centerX - imgWidth / 2;
-          bestGuidelineX = pageRect.centerX;
-        }
-      }
-
-      // 頁面左緣
-      const visualLeft = pageRect.left - (seamBleed && pageRect.pageIdx > 0 ? seamBleed : 0);
-      const diffLeft = rawLeft - pageRect.left;
-      if (Math.abs(diffLeft) < SNAP_THRESHOLD && Math.abs(diffLeft) < Math.abs(minDiffX)) {
-        minDiffX = diffLeft;
-        /* 往外多半個像素：剛好貼齊時邊緣落在非整數像素上，抗鋸齒會讓最外面
-           那一列露出底下的頁面白色，看起來就是一條髮絲白縫。半個像素肉眼看不
-           出來，也不會像原本的 1px 那樣溢到隔壁頁。 */
-        bestSnapX = visualLeft - visibleOffsets.l - imgWidth / 2;
-        bestGuidelineX = pageRect.pageIdx > 0 && seamBleed
-          ? pageRect.left - seamBleed : pageRect.left;
-      }
-
-      // 頁面右緣
-      const visualRight = pageRect.right + (seamBleed && pageRect.pageIdx < pages.length - 1 ? seamBleed : 0);
-      const diffRight = rawRight - pageRect.right;
-      if (Math.abs(diffRight) < SNAP_THRESHOLD && Math.abs(diffRight) < Math.abs(minDiffX)) {
-        minDiffX = diffRight;
-        bestSnapX = visualRight - visibleOffsets.r - imgWidth / 2;
-        bestGuidelineX = pageRect.pageIdx < pages.length - 1 && seamBleed
-          ? pageRect.right + seamBleed : pageRect.right;
-      }
+    /* 候選線：自己的中心對頁面中心、分割線、別人的中心；自己的兩邊對頁面邊界、別人的兩邊。
+       挑哪一條、什麼時候放開見 utils/dragSnap（跟創意拼圖同一套）。
+       吸附公式讓邊緣跟對齊線完全相等，不再做第二次像素取整，也不往外多出來。 */
+    const others = edgeOnly ? [] : floatingImages.filter(other => other.id !== imgId).map(other => {
+      // 別人的邊也用看得見的範圍（跟選取框同一份量法），不是外框
+      const e = floatingInkOffsets(other, other.width, other.height, other.scale, other.rotation || 0);
+      const x = other.x + other.width / 2, y = other.y + other.height / 2;
+      return { x, y, l: x + e.l, r: x + e.r, t: y + e.t, b: y + e.b };
     });
-
-    /* 物件的中心也能吸到「頁與頁之間那條分割線」——
-       跨頁擺一個物件時，想要的就是正好騎在接縫上。
-       只在中心對齊模式下開放（edgeOnly 的手勢是在調大小，不該被拉走）。 */
+    const candX: SnapCandidate[] = [], candY: SnapCandidate[] = [];
     if (!edgeOnly) {
-      seamXs().forEach(sx => {
-        const diffSeam = rawCenterX - sx;
-        if (Math.abs(diffSeam) < SNAP_THRESHOLD && Math.abs(diffSeam) < Math.abs(minDiffX)) {
-          minDiffX = diffSeam;
-          bestSnapX = sx - imgWidth / 2;
-          bestGuidelineX = sx;
-        }
-      });
+      ownPageRectsForFit.forEach(pr => candX.push(snapCandidate('c', pr.centerX, rawCenterX)));
+      pageRects.forEach(pr => candY.push(snapCandidate('c', pr.centerY, rawCenterY)));
     }
-
-    // 圖片之間的垂直邊緣吸附
-    if (!edgeOnly) floatingImages.forEach(other => {
-      if (other.id === imgId) return;
-
-      const otherW = rotExtent(other.width * other.scale, other.height * other.scale, other.rotation || 0).bw;
-      const otherCenterX = other.x + other.width / 2;
-      const otherLeft = otherCenterX - otherW / 2;
-      const otherRight = otherCenterX + otherW / 2;
-
-      // 中心對中心
-      const diffCCX = rawCenterX - otherCenterX;
-      if (Math.abs(diffCCX) < SNAP_THRESHOLD && Math.abs(diffCCX) < Math.abs(minDiffX)) {
-        minDiffX = diffCCX;
-        bestSnapX = otherCenterX - imgWidth / 2;
-        bestGuidelineX = otherCenterX;
-      }
-
-      // 自己的左緣對別張的左緣
-      const diffLL = rawLeft - otherLeft;
-      if (Math.abs(diffLL) < SNAP_THRESHOLD && Math.abs(diffLL) < Math.abs(minDiffX)) {
-        minDiffX = diffLL;
-        bestSnapX = otherLeft - visibleOffsets.l - imgWidth / 2;
-        bestGuidelineX = otherLeft;
-      }
-      // 自己的左緣對別張的右緣
-      const diffLR = rawLeft - otherRight;
-      if (Math.abs(diffLR) < SNAP_THRESHOLD && Math.abs(diffLR) < Math.abs(minDiffX)) {
-        minDiffX = diffLR;
-        bestSnapX = otherRight - visibleOffsets.l - imgWidth / 2;
-        bestGuidelineX = otherRight;
-      }
-      // 自己的右緣對別張的左緣
-      const diffRL = rawRight - otherLeft;
-      if (Math.abs(diffRL) < SNAP_THRESHOLD && Math.abs(diffRL) < Math.abs(minDiffX)) {
-        minDiffX = diffRL;
-        bestSnapX = otherLeft - visibleOffsets.r - imgWidth / 2;
-        bestGuidelineX = otherLeft;
-      }
-      // 自己的右緣對別張的右緣
-      const diffRR = rawRight - otherRight;
-      if (Math.abs(diffRR) < SNAP_THRESHOLD && Math.abs(diffRR) < Math.abs(minDiffX)) {
-        minDiffX = diffRR;
-        bestSnapX = otherRight - visibleOffsets.r - imgWidth / 2;
-        bestGuidelineX = otherRight;
-      }
+    pageRects.forEach(pr => {
+      candX.push(snapCandidate('a', pr.left, rawLeft), snapCandidate('b', pr.right, rawRight));
+      candY.push(snapCandidate('a', pr.top, rawTop), snapCandidate('b', pr.bottom, rawBottom));
     });
-
-    if (bestGuidelineX !== null) {
-      snappedX = bestSnapX;
-      /* ── 對齊線一定要跟吸附後的邊緣重合 ────────────────────────────
-         邊緣落在非整數的實體像素時，瀏覽器會把最外面那一列跟底下的頁面白色
-         混在一起，看起來就是一條髮絲白線（只有預覽會，匯出是畫在 canvas 上），
-         所以吸附完還要把邊緣挪到實體像素格線上。
-
-         不能只挪物件、把對齊線留在原處，不然會「線亮了，可是東西沒有剛好貼上去」；
-         而且是往外捨入，最多差一整個實體像素。做法是就近捨入（最多差半個），
-         而且**把對齊線一起挪過去** —— 線畫在哪裡，邊緣就在哪裡，
-         看到的是 100% 重合。 */
-      const gx: number = bestGuidelineX;
-      /* 不再做第二次像素取整或向外覆邊。吸附公式已經讓邊緣與 guideline
-         完全相等；這裡再移動一次就會變成使用者看到的“已經超過藍線”。 */
-      guidelines.push({ type: 'vertical', coord: gx });
-    }
-    /* 圖層比頁面「幾乎一樣寬」時，左緣貼齊與右緣貼齊是兩個相差零點幾 px 的位置，
-       從哪一邊靠過去就吸到哪一個 —— 那就是「由外而內沒縫、由內而外有縫」。
-       這種情況直接把圖擺成「兩邊都不露白」：以較寬的那一側為準置中對齊。 */
-    const xGuide = bestGuidelineX as number | null;
-    /* 圖層已經「幾乎剛好等於整頁」時，光把位置對準還不夠 —— 只要比頁面窄零點幾
-       px，置中之後兩側各留 0.25px，抗鋸齒就會把那條縫顯示出來。這裡順便回報一個
-       「確實覆蓋整頁再多半個像素」的倍率，讓拖曳也能把最後那一點補起來。
-       頁面本來就會裁掉超出的部分，所以多蓋的完全看不到。 */
-    // 2. 水平吸附（決定 snappedY）
-    let minDiffY = Infinity;
-    let bestSnapY = rawY;
-    let bestGuidelineY: number | null = null;
-
-    // 檢查所有頁面的邊界（中心 Y、上緣、下緣）
-    pageRects.forEach(pageRect => {
-      // 頁面中心 Y（不是 edgeOnly 時才算）
-      if (!edgeOnly) {
-        const diffCenterY = rawCenterY - pageRect.centerY;
-        if (Math.abs(diffCenterY) < SNAP_THRESHOLD && Math.abs(diffCenterY) < Math.abs(minDiffY)) {
-          minDiffY = diffCenterY;
-          bestSnapY = pageRect.centerY - imgHeight / 2;
-          bestGuidelineY = pageRect.centerY;
-        }
-      }
-
-      // 頁面上緣
-      const diffTop = rawTop - pageRect.top;
-      if (Math.abs(diffTop) < SNAP_THRESHOLD && Math.abs(diffTop) < Math.abs(minDiffY)) {
-        minDiffY = diffTop;
-        // 往外多出 1px（上方），預覽才不會因為次像素留下縫
-        bestSnapY = pageRect.top - visibleOffsets.t - imgHeight / 2;
-        bestGuidelineY = pageRect.top;
-      }
-
-      // 頁面下緣
-      const diffBottom = rawBottom - pageRect.bottom;
-      if (Math.abs(diffBottom) < SNAP_THRESHOLD && Math.abs(diffBottom) < Math.abs(minDiffY)) {
-        minDiffY = diffBottom;
-        // 往外多出 1px（下方），預覽才不會因為次像素留下縫
-        bestSnapY = pageRect.bottom - visibleOffsets.b - imgHeight / 2;
-        bestGuidelineY = pageRect.bottom;
-      }
+    // 物件的中心也能吸到頁與頁之間那條分割線：跨頁擺一個物件時，想要的就是正好騎在接縫上
+    if (!edgeOnly) seamXs().forEach(sx => candX.push(snapCandidate('c', sx, rawCenterX)));
+    others.forEach(o => {
+      candX.push(snapCandidate('c', o.x, rawCenterX), snapCandidate('a', o.l, rawLeft), snapCandidate('a', o.r, rawLeft), snapCandidate('b', o.l, rawRight), snapCandidate('b', o.r, rawRight));
+      candY.push(snapCandidate('c', o.y, rawCenterY), snapCandidate('a', o.t, rawTop), snapCandidate('a', o.b, rawTop), snapCandidate('b', o.t, rawBottom), snapCandidate('b', o.b, rawBottom));
     });
-
-    // 圖片之間的水平邊緣吸附
-    if (!edgeOnly) floatingImages.forEach(other => {
-      if (other.id === imgId) return;
-
-      const otherH = rotExtent(other.width * other.scale, other.height * other.scale, other.rotation || 0).bh;
-      const otherCenterY = other.y + other.height / 2;
-      const otherTop = otherCenterY - otherH / 2;
-      const otherBottom = otherCenterY + otherH / 2;
-
-      // 中心對中心
-      const diffCCY = rawCenterY - otherCenterY;
-      if (Math.abs(diffCCY) < SNAP_THRESHOLD && Math.abs(diffCCY) < Math.abs(minDiffY)) {
-        minDiffY = diffCCY;
-        bestSnapY = otherCenterY - imgHeight / 2;
-        bestGuidelineY = otherCenterY;
-      }
-
-      // 自己的上緣對別張的上緣
-      const diffTT = rawTop - otherTop;
-      if (Math.abs(diffTT) < SNAP_THRESHOLD && Math.abs(diffTT) < Math.abs(minDiffY)) {
-        minDiffY = diffTT;
-        bestSnapY = otherTop - visibleOffsets.t - imgHeight / 2;
-        bestGuidelineY = otherTop;
-      }
-      // 自己的上緣對別張的下緣
-      const diffTB = rawTop - otherBottom;
-      if (Math.abs(diffTB) < SNAP_THRESHOLD && Math.abs(diffTB) < Math.abs(minDiffY)) {
-        minDiffY = diffTB;
-        bestSnapY = otherBottom - visibleOffsets.t - imgHeight / 2;
-        bestGuidelineY = otherBottom;
-      }
-      // 自己的下緣對別張的上緣
-      const diffBT = rawBottom - otherTop;
-      if (Math.abs(diffBT) < SNAP_THRESHOLD && Math.abs(diffBT) < Math.abs(minDiffY)) {
-        minDiffY = diffBT;
-        bestSnapY = otherTop - visibleOffsets.b - imgHeight / 2;
-        bestGuidelineY = otherTop;
-      }
-      // 自己的下緣對別張的下緣
-      const diffBB = rawBottom - otherBottom;
-      if (Math.abs(diffBB) < SNAP_THRESHOLD && Math.abs(diffBB) < Math.abs(minDiffY)) {
-        minDiffY = diffBB;
-        bestSnapY = otherBottom - visibleOffsets.b - imgHeight / 2;
-        bestGuidelineY = otherBottom;
-      }
-    });
-
-    if (bestGuidelineY !== null) {
-      snappedY = bestSnapY;
-      // 跟上面 X 那一段完全同一套（說明見那裡）
-      const gy: number = bestGuidelineY;
-      guidelines.push({ type: 'horizontal', coord: gy });
-    }
-    /* ── 兩邊都碰到對齊線：就真的兩邊都貼上 ───────────────────────────────
-       吸附本身只會把「一邊」對到線上（最近的那一條）。另一邊如果也落在吸附距離內，
-       以前只是把那條線也亮起來，實際上那一邊還差零點幾個單位 —— 成品、IG 預覽、預覽
-       都真的有一條縫，只是看起來「對齊了」。
-       現在照片／影片（沒旋轉的方框）會微調大小，讓另一邊也剛好落在線上：已經貼住的那一邊
-       （或兩邊都只是靠近時的兩條線）固定不動，另一軸維持原本貼住的那一邊（沒貼就維持中心）。
-       左右跟上下同時都想要兩邊貼齊時，等比例縮放不可能同時滿足，以左右為準。 */
+    const hold = snapHoldRef.current?.id === imgId ? snapHoldRef.current : null;
+    const pickX = chooseSnap(candX, SNAP_THRESHOLD, hold?.x), pickY = chooseSnap(candY, SNAP_THRESHOLD, hold?.y);
+    snapHoldRef.current = { id: imgId, x: pickX?.key ?? null, y: pickY?.key ?? null };
+    const bestGuidelineX = pickX?.line ?? null, bestGuidelineY = pickY?.line ?? null;
+    if (pickX) { snappedX = rawX + pickX.d; guidelines.push({ type: 'vertical', coord: pickX.line }); }
+    if (pickY) { snappedY = rawY + pickY.d; guidelines.push({ type: 'horizontal', coord: pickY.line }); }
+    const xGuide = bestGuidelineX;
+    /* ── 照片跟頁面「幾乎一樣大」時補掉髮絲縫 ─────────────────────────────
+       拖動不能改變物件大小（使用者 12/28：對齊時照片會被放大縮小）。唯一例外：照片／影片跟頁面的寬或高
+       只差不到一個螢幕像素，貼住一邊、另一邊會露出髮絲白縫，成品也有 → 補到剛好，肉眼看不出大小有變。
+       其他物件的邊一律不參與。 */
     const fitRaster = !!movingItem && !movingItem.shape && movingItem.text === undefined
       && ((rot || 0) % 360) === 0 && !edgeOnly;
     let fitted = false;
     if (fitRaster) {
       const vLines: number[] = [], hLines: number[] = [];
       pageRects.forEach(pr => { vLines.push(pr.left, pr.right); hLines.push(pr.top, pr.bottom); });
-      floatingImages.forEach(other => {
-        if (other.id === imgId) return;
-        const { bw, bh } = rotExtent(other.width * other.scale, other.height * other.scale, other.rotation || 0);
-        const ocx = other.x + other.width / 2, ocy = other.y + other.height / 2;
-        vLines.push(ocx - bw / 2, ocx + bw / 2); hLines.push(ocy - bh / 2, ocy + bh / 2);
-      });
+      const HAIR = 1 / Math.max(0.0001, kRef.current || 1);   // 一個螢幕像素
       const near = (v: number, lines: number[], not?: number) => {
         let best: number | null = null;
         for (const l of lines) {
           if (not !== undefined && Math.abs(l - not) < 1e-6) continue;
-          if (Math.abs(v - l) < SNAP_THRESHOLD && (best === null || Math.abs(v - l) < Math.abs(v - best))) best = l;
+          if (Math.abs(v - l) < HAIR && (best === null || Math.abs(v - l) < Math.abs(v - best))) best = l;
         }
         return best;
       };
@@ -9477,7 +4649,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       };
       const cx0 = snappedX + imgWidth / 2, cy0 = snappedY + imgHeight / 2;
       const L = cx0 - scaledW / 2, R = cx0 + scaledW / 2, T = cy0 - scaledH / 2, B = cy0 + scaledH / 2;
-      const yGuide = bestGuidelineY as number | null;
+      const yGuide = bestGuidelineY;
       const fx = axisFit(L, R, xGuide, vLines), fy = fx ? null : axisFit(T, B, yGuide, hLines);
       const fit = fx || fy;
       if (fit && scaledW > 0 && scaledH > 0) {
@@ -9770,6 +4942,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     cell?: { layoutId: string; index: number };
   } | null>(null);
 
+  /* 構圖用的 <video> 是臨時開的：套用、取消、整個離開都要收掉（以前只有套用會收，而且沒真的關） */
+  useEffect(() => { const v = composeState?.img; return isVideoEl(v) ? () => releaseVideoEl(v) : undefined; }, [composeState?.img]);
   const openComposeFor = (id: string) => {
     const layer = floatingImages.find(f => f.id === id);
     /* 佈局小格不是 floatingImages 圖層。編輯面板會為它建立一個臨時 layer，
@@ -9892,8 +5066,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const newH = Math.max(24, Math.round(f.width / aspect));
         return { ...f, geo: st.geo, y: f.y + (f.height - newH) / 2, height: newH };
       }));
-      // 構圖用的那個 <video> 是臨時開的，用完就收
-      if (isVideoEl(st.img)) { try { st.img.pause(); st.img.remove(); } catch { /* 收不掉算了 */ } }
       setComposeState(null);
       return;
     }
@@ -10298,6 +5470,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   /** 正在拖的是哪一頁（拖的就是畫布上真正的那一頁） */
   const [pageDragIdx, setPageDragIdx] = useState<number | null>(null);
+  const [crossDirectSort,setCrossDirectSort] = useState(false);
   const [pagesVisual, setPagesVisual] = useState(false);
   // 就算邊界頁移到中間，也保留排序前的外框遮罩範圍；放開時藏住的部分不能又跑出來
   const sortOriginalIndices = useRef<Map<string, number> | null>(null);
@@ -10308,7 +5481,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     return index >= 0 ? index : pageOfFloating(f, stride, count);
   };
   /** 放手後的收尾：內容從「放手時看起來的位置」平順滑回新定位 */
-  const [dragSettle, setDragSettle] = useState<{ page: number; x: number; s: number; ease: boolean } | null>(null);
+  const [dragSettle, setDragSettle] = useState<{ page: number; x: number; s: number; ease: boolean; /** 刪頁：每一頁（新順序）從原本的位置滑過來，還差多少 */ slide?: number[] } | null>(null);
+  const pageSlideRef = useRef(0);   // 最後一頁還差多少（加號跟著走）
   const settleTimerRef = useRef(0);
   const settleFrameRef = useRef(0);
   const sortSeamVisibleSince = useRef(new Map<number, number>());
@@ -10322,7 +5496,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const pageDragOffset = (idx: number) => {
     const from = pageDragIdx;
     const to = pageDragTo;
-    if (from === null || to === null) return { x: 0, live: false };
+    if (from === null || to === null) return { x: dragSettle?.slide?.[idx] ?? 0, live: false };
     if (idx === from) return { x: pageDragShift / Math.max(0.01, pagesScale), live: true };
     return { x: sortShiftFrame[idx] ?? 0, live: false };
   };
@@ -10343,6 +5517,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (pageDragIdx === null) {
       // 放手瞬間的收尾（FLIP）：換完順序後內容先停在「看起來的位置」，
       // 下一帧再平順滑回定位 —— 不做這一段的話會先閃回再跳走
+      if (dragSettle?.slide) return { dx: dragSettle.slide[pageIdx] ?? 0, s: 1, live: false, exact: true };
       if (dragSettle && pageIdx === dragSettle.page) {
         return { dx: dragSettle.x, s: dragSettle.s, live: true };
       }
@@ -10355,13 +5530,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     return { dx: off.x, s, live: off.live };
   };
   const groupShift = (
-    shift: { dx: number; s: number; live: boolean },
+    shift: { dx: number; s: number; live: boolean; exact?: boolean },
     cx: number, cy: number, ex: number, ey: number,
   ) => ({
     tx: shift.dx + (1 - shift.s) * (cx - ex),
     ty: (1 - shift.s) * (cy - ey),
     s: shift.s,
     live: shift.live,
+    exact: shift.exact,
   });
   /** 自由圖層：中心就是 x + 寬/2（外框的 left 已經把縮放算進去了） */
   const floatingDragShift = (f: FloatingImage) => {
@@ -10408,7 +5584,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const settlePageDrag = () => {
     const from = dragIdxRef.current;
     if (from === null) return;
-    const stride = (previewW) * pagesScale;
+    const stride = previewWRef.current * kRef.current;
     // 頭尾之外再多給「半格」：拖到第一頁之前／最後一頁之後時會露出一小塊黑，
     // 知道自己已經到底了，但不會整個甩出去（放手仍然只會落在有效的頁次上）
     const slack = stride / 2;
@@ -10465,7 +5641,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (dx) {
         const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
         const from = dragIdxRef.current;
-        const stride = (previewWRef.current) * PAGES_MODE_SCALE;
+        const stride = (previewWRef.current) * kRef.current;
         const shift = pageDragShiftRef.current;
         const atEnd = dx > 0
           ? el.scrollLeft >= maxScroll - 0.5
@@ -10500,92 +5676,58 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    * 換順序時握把在 DOM 裡會被搬位置，指標捕捉會因此掉掉，
    * 那樣就收不到放手事件（握把會一直停在按下的樣子）。
    */
-  const handlePageDragStart = (e: React.PointerEvent, idx: number) => {
-    e.preventDefault();
-    e.stopPropagation();
-    // 先按住一下下才算開始拖：手指剛碰到就跟著跑的話很容易誤觸
-    const downX = e.clientX, downY = e.clientY;
-    let armed = false;
-    let hold: number | undefined = window.setTimeout(() => {
-      hold = undefined;
-      armed = true;
-      dragMovedRef.current = false;
-      edgeScrollDoneRef.current = { left: false, right: false };
-      dragIdxRef.current = idx;
-      dragXRef.current = downX;
-      dragStartXRef.current = downX;
-      setPageDragIdx(idx);
-      setPageDragTo(idx);
-      pageDragShiftRef.current = 0;
-      setPageDragShift(0);
-      if (!dragRafRef.current) dragRafRef.current = requestAnimationFrame(dragTick);
-    }, PAGE_DRAG_HOLD_MS);
-    const onMove = (ev: PointerEvent) => {
-      if (!armed) {
-        // 還沒按滿時間就滑走＝不是要拖，取消
-        if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 12) {
-          if (hold !== undefined) { clearTimeout(hold); hold = undefined; }
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-          window.removeEventListener('pointercancel', onUp);
-        }
-        return;
-      }
-      if (Math.abs(ev.clientX - downX) > 6) dragMovedRef.current = true;
-      dragXRef.current = ev.clientX;
-      settlePageDrag();
-    };
-    const onUp = () => {
-      if (hold !== undefined) { clearTimeout(hold); hold = undefined; }
-      if (!armed) {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-        return;
-      }
-      return onUpReal();
-    };
-    const onUpReal = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      const from = dragIdxRef.current;
-      const to = pageDragToRef.current;
-      // 放手那一刻的位移要先抄下來 —— 下面就要清掉了，
-      // 收尾動畫的起點就是它（先清再讀會變成從原位起跑＝瞬移回去再滑過來）
-      const releasedShift = pageDragShiftRef.current;
-      dragIdxRef.current = null;
-      setPageDragIdx(null);
-      pageDragShiftRef.current = 0;
-      setPageDragShift(0);
-      setPageDragTo(null);
-      if (dragRafRef.current) { cancelAnimationFrame(dragRafRef.current); dragRafRef.current = 0; }
-      // 放手才真的改順序。畫面不捲動：內容本來就停在使用者放手的位置，
-      // 只要讓它從那裡平順滑回新定位就好（FLIP），不會先閃回再跳走
-      if (from !== null && to !== null) {
-        const liveDx = releasedShift / Math.max(0.01, PAGES_MODE_SCALE);
-        const remainder = liveDx - (to - from) * (previewW);
-        if (from !== to) handleMovePage(from, to);
-        window.clearTimeout(settleTimerRef.current);
-        setDragSettle({ page: to, x: remainder, s: PAGE_DRAG_SCALE, ease: false });
-        cancelAnimationFrame(settleFrameRef.current);
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          // 頁面、照片外層和向量線條由同一個畫格時鐘驅動。各自的合成器過渡可能比畫布快一格
-          const start = performance.now();
-          const tick = (now: number) => {
-            const t = Math.min(1, (now - start) / 220);
-            flushSync(() => setDragSettle(t < 1
-              ? { page: to, x: remainder * Math.pow(1 - t, 3), s: 1 + (PAGE_DRAG_SCALE - 1) * Math.pow(1 - t, 3), ease: true } : null));
-            if (t < 1) settleFrameRef.current = requestAnimationFrame(tick);
-            else settleFrameRef.current = 0;
-          };
-          settleFrameRef.current = requestAnimationFrame(tick);
-        }));
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+  const beginDirectPageDrag=(idx:number,x:number)=>{
+    if(dragIdxRef.current!==null||pagesCountRef.current<2||idx<0||idx>=pagesCountRef.current||crossPageBusy.current)return false;
+    cancelAnimationFrame(settleFrameRef.current);clearTimeout(settleTimerRef.current);setDragSettle(null);
+    if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
+    dragMovedRef.current=false;edgeScrollDoneRef.current={left:false,right:false};
+    dragIdxRef.current=idx;dragXRef.current=x;dragStartXRef.current=x;
+    pageDragToRef.current=idx;pageDragShiftRef.current=0;
+    setCrossDirectSort(true);setPageDragIdx(idx);setPageDragTo(idx);setPageDragShift(0);
+    // Stronger, single Taptic feedback at pickup only, not during movement.
+    haptic('pagePickup');
+    if(!dragRafRef.current)dragRafRef.current=requestAnimationFrame(dragTick);
+    return true;
+  };
+  const moveDirectPageDrag=(x:number)=>{
+    if(dragIdxRef.current===null)return;
+    if(Math.abs(x-dragStartXRef.current)>6)dragMovedRef.current=true;
+    dragXRef.current=x;settlePageDrag();
+  };
+  const endDirectPageDrag=(cancelled=false)=>{
+    const from=dragIdxRef.current;
+    if(from===null)return;
+    const to=cancelled?from:(pageDragToRef.current??from);
+    const releasedShift=pageDragShiftRef.current;
+    dragIdxRef.current=null;pageDragShiftRef.current=0;pageDragToRef.current=null;
+    setPageDragIdx(null);setPageDragShift(0);setPageDragTo(null);
+    if(dragRafRef.current){cancelAnimationFrame(dragRafRef.current);dragRafRef.current=0;}
+    const liveDx=releasedShift/Math.max(.01,kRef.current);
+    const remainder=liveDx-(to-from)*previewWRef.current;
+    if(from!==to)handleMovePage(from,to);
+    clearTimeout(settleTimerRef.current);cancelAnimationFrame(settleFrameRef.current);
+    setDragSettle({page:to,x:remainder,s:PAGE_DRAG_SCALE,ease:false});
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const start=performance.now();
+      const tick=(now:number)=>{
+        const t=Math.min(1,(now-start)/220),q=Math.pow(1-t,3);
+        flushSync(()=>{setDragSettle(t<1?{page:to,x:remainder*q,s:1+(PAGE_DRAG_SCALE-1)*q,ease:true}:null);if(t>=1)setCrossDirectSort(false);});
+        if(t<1)settleFrameRef.current=requestAnimationFrame(tick);else settleFrameRef.current=0;
+      };
+      settleFrameRef.current=requestAnimationFrame(tick);
+    }));
+  };
+  const handlePageDragStart=(e:React.PointerEvent,idx:number)=>{
+    e.preventDefault();e.stopPropagation();
+    const x=e.clientX;
+    let armed=false;
+    // The handle is explicitly a reorder grip, so actual drag motion starts it immediately.
+    const hold=window.setTimeout(()=>{armed=beginDirectPageDrag(idx,x);},180);
+    function cleanup(){clearTimeout(hold);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);}
+    function move(ev:PointerEvent){if(!armed&&Math.abs(ev.clientX-x)>4){clearTimeout(hold);armed=beginDirectPageDrag(idx,x);}if(armed)moveDirectPageDrag(ev.clientX);}
+    function up(ev:PointerEvent){if(armed){moveDirectPageDrag(ev.clientX);endDirectPageDrag();}cleanup();}
+    function cancel(){if(armed)endDirectPageDrag(true);cleanup();}
+    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);
   };
 
   useEffect(() => () => {
@@ -10680,9 +5822,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setActivePageIndex(prev => remap(prev));
   };
 
-  const [selectedRatio, setSelectedRatio] = useState('3:4');
+  const [selectedRatio, setSelectedRatio] = useState<string>(initialTemplate?.ratio ?? '3:4') /* 實際也會有 2:3、9:16、4:5（版面頁形） */;
   const [isLandscape, setIsLandscape] = useState(false);
+  const layoutGhosts = useRef<Map<string, HTMLCanvasElement> | null>(null);
+  /** 換比例前先留住佈局現在的樣子（新的畫好才淡出） */
+  const keepLayoutLook = () => {
+    const host = pagesContainerRef.current, view = containerRef.current;
+    if (host && view && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) layoutGhosts.current = captureLayoutGhosts(host, view.getBoundingClientRect());
+  };
   const changePageShape = (ratio = selectedRatio, landscape = isLandscape) => {
+    if (ratio === selectedRatio && landscape === isLandscape) return;
+    keepLayoutLook();
     // 改頁面之前先把舊版面凍結。使用者明確改過的版面比例、方向、裁切或變形絕不能蓋掉
     setPages(prev => prev.map(p => p.layouts.some(l => !l.ratio) ? {...p,
       layouts: p.layouts.map(l => l.ratio ? l : {...l, ratio: selectedRatio, landscape: isLandscape}),
@@ -10690,8 +5840,28 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setSelectedRatio(ratio);setIsLandscape(landscape);
   };
   const [containerSize, setContainerSize] = useState({ width: 420, height: 420 });
+  const idleViewportHeight=useRef(420);
   const [activeTab, setActiveTab] = useState<'layout' | 'ratio' | 'color' | 'add' | 'adjust' | 'pages' | 'brush' | 'motion'>('ratio');
   const mainToolsRef = useRef<HTMLDivElement>(null);
+  /* 只給實機測試用（見 __abaiLayoutQA） */
+  const crossPageActionQA=useRef<(idx:number,id:string)=>void>(()=>{}), stackQA=useRef<()=>unknown>(()=>null);
+  const moveInStackQA=useRef<(kind:'float'|'layout',id:string,dir:1|-1)=>void>(()=>{}), importCrossMediaQA=useRef<(files:File[])=>Promise<void>>(async()=>{});
+  const [crossPageFallback,setCrossPageFallback] = useState<{idx:number,x:number,y:number}|null>(null);
+  // Prototype keeps the existing document, undo, native preview and export paths.
+  const [crossClosing,setCrossClosing]=useState(false);
+  const crossCloseTimer=useRef<number|undefined>(undefined);
+  const crossScrollFrame=useRef<number|undefined>(undefined);
+  const crossPageBusy=useRef(false);
+  const crossPageScrollPending=useRef<{target:string;anchor?:string;anchorOffset?:number;removed?:{idx:number;scroll:number;ids:string[]}}|null>(null);
+  useEffect(()=>()=>{clearTimeout(crossCloseTimer.current);if(crossScrollFrame.current)cancelAnimationFrame(crossScrollFrame.current);},[]);
+  const [crossPanel, setCrossPanel] = useState<'none' | 'tools' | 'layers' | 'media'>('none');
+  // Only commit idle geometry from the real idle viewport, not the stale ResizeObserver value on dismissal.
+  const crossPanelState=useRef({panel:crossPanel,closing:crossClosing});
+  crossPanelState.current={panel:crossPanel,closing:crossClosing};
+  if(crossPanel==='none' && !crossClosing && containerSize.height >= idleViewportHeight.current-8)idleViewportHeight.current=containerSize.height;
+  useEffect(() => {
+    if (activeTab !== 'ratio') setCrossPanel('tools');
+  }, [activeTab]);
   const [motionSub, setMotionSub] = useState<'in' | 'idle'>('in');
   /* 文字編輯頁（從下面冒出來的那一塊）只在按「編輯」時打開：點文字本身不打開 */
   const [textSheetId, setTextSheetId] = useState<string | null>(null);
@@ -10744,27 +5914,57 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useEffect(()=>{if(primedCellId)primeCellPhoto(primedCellId);setEditingCell(primedCellId||null);},[primedCellId]);
   useEffect(()=>()=>setEditingCell(null),[]);
   const normalPreviewSize = useRef<{ width: number; height: number } | null>(null);
-  const getRatioDimensions = (ratio = selectedRatio, landscape = isLandscape) => {
-    if (activeTab === 'pages' && normalPreviewSize.current) return normalPreviewSize.current;
-    const pad = 8;
-    const maxW = Math.min(450, Math.max(200, containerSize.width - pad));
-    const maxH = Math.max(200, containerSize.height - pad);
+  const [containerMeasured, setContainerMeasured] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  // 草稿的圖片、筆跡、裁切位移都用工作區的邏輯像素。換裝置或面板時只調顯示倍率。
+  const pageWidths = useRef(new Map<string, number>());
+  const pageKey = (ratio: string, landscape: boolean) => ratio + (landscape ? '-h' : '-v');
+  const rememberPageWidth = (ratio: string, landscape: boolean, width?: number) => {
+    if (width && Number.isInteger(width) && width > 0 && width <= 450)
+      pageWidths.current.set(pageKey(ratio, landscape), width);
+  };
+  const ratioUnits = (ratio: string, landscape: boolean) => {
     let ratioW = 1, ratioH = 1;
     if (ratio === '3:4') { ratioW = landscape ? 4 : 3; ratioH = landscape ? 3 : 4; }
     else if (ratio === '2:3') { ratioW = landscape ? 3 : 2; ratioH = landscape ? 2 : 3; }
     else if (ratio === '9:16') { ratioW = landscape ? 16 : 9; ratioH = landscape ? 9 : 16; }
     else if (ratio === '4:5') { ratioW = landscape ? 5 : 4; ratioH = landscape ? 4 : 5; }
+    return { ratioW, ratioH };
+  };
+  /** 沒有記頁寬（或記的不能用）的舊作品：物件座標是照舊版畫面排的，舊版底部固定 max(36dvh − 6px, 304px)。
+      新版底部只有一條，直接照現在的畫面算頁面會變大、物件全部跑位 → 用舊版的高度算回當時的頁寬 */
+  const legacyPageWidth = (ratio: string, landscape: boolean) => {
+    const el = containerRef.current, slot = gridRootRef.current?.querySelector<HTMLElement>('.cross-footer-slot');
+    if (!el || !slot) return getRatioDimensions(ratio, landscape).width;
+    const css = getComputedStyle(el), box = (a: string, b: string) => (parseFloat(a) || 0) + (parseFloat(b) || 0);
+    const w = el.clientWidth - box(css.paddingLeft, css.paddingRight);
+    const h = el.clientHeight - box(css.paddingTop, css.paddingBottom) + slot.getBoundingClientRect().height - Math.max(window.innerHeight * .36 - 6, 304);
+    const { ratioW, ratioH } = ratioUnits(ratio, landscape);
+    return ratioW * Math.max(1, Math.floor(Math.min(Math.min(450, Math.max(200, w - 8)) / ratioW, Math.max(200, h - 8) / ratioH)));
+  };
+  /** 打開作品時決定頁寬：有記而且能用就照記的，不然用舊版畫面算 */
+  const restorePageWidth = (ratio: string, landscape: boolean, saved?: number) => {
+    const ok = saved && Number.isInteger(saved) && saved > 0 && saved <= 450 && saved % ratioUnits(ratio, landscape).ratioW === 0;
+    rememberPageWidth(ratio, landscape, ok ? saved : legacyPageWidth(ratio, landscape));
+  };
+  const getRatioDimensions = (ratio = selectedRatio, landscape = isLandscape, fit = false) => {
+    if (activeTab === 'pages' && normalPreviewSize.current) return normalPreviewSize.current;
+    const pad = 8;
+    const maxW = Math.min(450, Math.max(200, containerSize.width - pad));
+    /* 頁面下方要留得下握把和「⋯」（12/28：9:16 頂到底，兩顆被底部工具列蓋住一半） */
+    const maxH = Math.max(200, idleViewportHeight.current - pad - PAGE_BTN_ROOM);
+    const { ratioW, ratioH } = ratioUnits(ratio, landscape);
     /* 畫布尺寸必須是比例的整數倍。寬、高不各自 Math.round，不然標示為 3:4 的
        畫布實際會變成 341×454（不是 3:4）；一張嚴格 600×800 的照片無論怎麼
        等比縮放，都不可能同時貼齊四邊，預覽與導出自然會留下次像素白縫。
        用同一個整數單位生成兩邊，頁面與同長寬比照片才能數學上完全重合。 */
     const unit = Math.max(1, Math.floor(Math.min(maxW / ratioW, maxH / ratioH)));
-    return { width: ratioW * unit, height: ratioH * unit };
+    const stored = !fit && pageWidths.current.get(pageKey(ratio, landscape));
+    const units = stored && stored % ratioW === 0 ? stored / ratioW : unit;
+    return { width: ratioW * units, height: ratioH * units };
   };
   const { width: previewW, height: previewH } = getRatioDimensions();
   if (activeTab !== 'pages' && activeTab !== 'motion') normalPreviewSize.current = { width: previewW, height: previewH };
-  const previewDimensionsRef = useRef(getRatioDimensions);
-  previewDimensionsRef.current = getRatioDimensions;
 
   /** 觸控結束後瀏覽器還會補送一次 click，兩邊都處理的話一次點擊會被算成兩次 */
   const touchHandledAtRef = useRef(0);
@@ -10861,6 +6061,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       host.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', up, true); window.removeEventListener('pointercancel', cancel, true);
     };
   }, []);
+  const [archiveFailed, setArchiveFailed] = useState(false);
   const [exportState, setExportState] = useState<'idle' | 'processing' | 'success'>('idle');
   /* 存好那一頁：成品影片自己有聲音，編輯畫面的影片先靜音（不然兩個聲音疊在一起）；回到編輯再打開 */
   useEffect(() => {
@@ -10871,7 +6072,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 存好了（成品頁）：匯出是記憶體用最多的時候，先把可以重建的快取放掉 ——
      不然按「繼續編輯」回去時再長一次，iPhone 可能直接把 App 重開（又播一次開場動畫） */
   useEffect(() => { if (exportState !== 'success') return; const t = setTimeout(() => trimMemory('background'), 400); return () => clearTimeout(t); }, [exportState]);
-  const exportStateRef = useRef(exportState); exportStateRef.current = exportState;
+
   const [exportOptionsOpen,setExportOptionsOpen]=useState(false);
   const [imageExportFormat,setImageExportFormat]=useState<'png'|'jpg'|'heic'>('png');
   const [videoExportFormat,setVideoExportFormat]=useState<CollageVideoFormat>('auto');
@@ -10905,6 +6106,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /** 每一頁匯出的是圖片還是影片（有影片圖層的那一頁會輸出影片） */
   const [finalKinds, setFinalKinds] = useState<('image' | 'video')[]>([]);
   const finalImagesRef = useRef<string[]>([]);
+  const archivedOutputRef = useRef<{output:string;done:Promise<boolean>;id:string}|null>(null);
   /** 分塊存的頁：成品網址 → 顯示用的小張（存到相簿的永遠是原尺寸） */
   const [finalPreviews, setFinalPreviews] = useState<Record<string, string>>({});
   const finalPreviewsRef = useRef<Record<string, string>>({});
@@ -10979,17 +6181,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
   }, [finalImages, exportState]);
 
-  const clearFinalImages = useCallback(() => {
-    finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
+  const clearFinalImages = useCallback((keepForTransition = false) => {
+    const urls = [...new Set([...finalImagesRef.current, ...Object.values(finalPreviewsRef.current)])];
     finalImagesRef.current = [];
-    Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
-    finalPreviewsRef.current = {}; setFinalPreviews({});
+    finalPreviewsRef.current = {};
+    setFinalPreviews({});
     setFinalImages([]);
     setFinalKinds([]);
+    const release = () => urls.forEach(url => URL.revokeObjectURL(url));
+    if (!keepForTransition) release();
+    return release;
   }, []);
   useEffect(() => () => { finalImagesRef.current.forEach(u => URL.revokeObjectURL(u)); Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u)); }, []);
   /** 頁面順序模式：操作欄往下滑、畫布往下移到中央、每一頁下面出現握把與刪除鍵 */
-  const pagesMode = activeTab === 'pages';
+  const pagesMode = activeTab === 'pages' || crossDirectSort;
   // 移位的頁面、照片和向量線條每一格用同一個姿態。各自用 CSS 過渡的話，會在不同的提交或合成畫格開始
   useLayoutEffect(() => {
     if (!pagesMode || pageDragIdx === null) {
@@ -11195,13 +6400,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const el = document.querySelector<HTMLElement>(`[data-layout-motion="${CSS.escape(lay.id)}"]`);
       if (!el) return;
       const chrome = document.querySelector<HTMLElement>(`[data-layout-chrome-motion="${CSS.escape(lay.id)}"]`);
-      if (index !== active || !on(lay) || !motionModeRef.current) {
+      if (index !== active || !on(lay) || !(motionModeRef.current || motionEaseRef.current?.out)) {
         if (chrome?.style.transform) chrome.style.transform = '';
         if (el.style.transform || el.style.opacity) { el.style.transform = ''; el.style.opacity = ''; }
         paintLayoutWave(el, lay, null, 0, 0, '');
         return;
       }
-      const f = frameOf(lay, time), w = el.offsetWidth, h = el.offsetHeight;
+      const e = motionEaseRef.current, f0 = frameOf(lay, time), f = e ? easeMotionFrame(f0, smooth(e.w), e.out, classicObjectMotionOf(lay.mo).in !== 'none') : f0, w = el.offsetWidth, h = el.offsetHeight;
       const transform = `translate3d(${f.dx * w}px, ${f.dy * h}px, 0) scale(${f.k * (f.fx ?? 1)}, ${f.k}) rotate(${f.rot}deg)`;
       el.style.transform = transform;
       el.style.opacity = String(Math.max(0, Math.min(1, f.a)));
@@ -11209,9 +6414,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       paintLayoutWave(el, lay, f, w, h, transform);
     }));
   }, [paintLayoutWave]);
+  const easedFrame = (f: ObjectMotionFrame, entrance: string) => { const e = motionEaseRef.current; return e ? easeMotionFrame(f, smooth(e.w), e.out, entrance !== 'none') : f; };
   const sceneMotionFrame = useCallback((item: FloatingImage, index: number) =>
     /* 只有在動畫頁才播放：其他頁一律畫靜止的樣子（儲存影片走自己的時間，不受影響） */
-    motionModeRef.current && hasConfiguredMotion(item) ? frameForItem(item, index, motionClockRef.current) : null,
+    (motionModeRef.current || motionEaseRef.current?.out) && hasConfiguredMotion(item) ? easedFrame(frameForItem(item, index, motionClockRef.current), classicObjectMotionOf(item.mo).in) : null,
   [hasConfiguredMotion, frameForItem]);
   const needsDomMotion = useCallback((item: FloatingImage) => {
     if (item.shape || item.text !== undefined || !hasConfiguredMotion(item)) return false;
@@ -11280,41 +6486,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (motionFlashTimerRef.current) window.clearTimeout(motionFlashTimerRef.current);
   }, []);
 
-  const [motionBarMounted, setMotionBarMounted] = useState(false);
-  const [motionBarIn, setMotionBarIn] = useState(false);
-  const motionBarRef = useRef<HTMLDivElement>(null);
-  /* 手機上這列實際是 57px。先用實測值作首幀，掛載後再以 ResizeObserver
-     取得真正高度；如此不會先用過大的畫布蓋住按鈕、下一幀才突然縮小。 */
-  const [motionBarHeight, setMotionBarHeight] = useState(57);
-  useEffect(() => {
-    if (activeTab === 'motion') {
-      setMotionBarMounted(true);
-      let inner = 0;
-      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setMotionBarIn(true)); });
-      return () => { cancelAnimationFrame(outer); if (inner) cancelAnimationFrame(inner); };
-    }
-    setMotionBarIn(false);
-    const timer = window.setTimeout(() => setMotionBarMounted(false), 460);
-    return () => window.clearTimeout(timer);
-  }, [activeTab]);
-  useLayoutEffect(() => {
-    if (!motionBarMounted || !motionBarRef.current) return;
-    const bar = motionBarRef.current;
-    const measure = () => {
-      const next = bar.getBoundingClientRect().height;
-      if (next > 0) setMotionBarHeight(prev => Math.abs(prev - next) < .25 ? prev : next);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, [motionBarMounted]);
+  const motionBarHeight = 57;
+  const motionSheetActive = activeTab === 'motion' && !crossClosing;
 
-  const wasMotionTabRef = useRef(false);
+  const wasMotionTabRef = useRef(false), easeDomRef = useRef(false);
+  easeDomRef.current = hasDomMotion;
   useEffect(() => {
-    const entering = activeTab === 'motion' && !wasMotionTabRef.current;
+    const entering = motionSheetActive && !wasMotionTabRef.current;
     // 進入、離開動畫頁都把目前選中的東西放掉
-    if ((activeTab === 'motion') !== wasMotionTabRef.current) {
+    if ((motionSheetActive) !== wasMotionTabRef.current) {
       setSelectedFloatingId(null); setSelectedBrushId(null); setSelectedIndex(null); setSelectedLayoutId(null);
     }
     if (entering) {
@@ -11323,23 +6503,35 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setMotionRunSeq(n => n + 1);
     }
     // 動畫只在動畫頁播放。離開時時鐘歸零，所有物件畫回靜止的樣子；下次進來從頭播。
-    if (activeTab === 'motion') setMotionPlaying(true);
+    if (motionSheetActive) setMotionPlaying(true);
     else if (wasMotionTabRef.current) {
-      motionClockRef.current = 0;
-      setMotionTime(0);
-      vectorScene.flush();
-      paintLayoutMotion(0);
-      paintChromeMotion(0);
+      const rest = () => { motionClockRef.current = 0; setMotionTime(0); vectorScene.flush(); paintLayoutMotion(0); paintChromeMotion(0); };
+      const ease = motionEaseRef.current;
+      if (!ease?.out || !anyClassicMotion) { motionEaseRef.current = null; rest(); }
+      else {   // 0.2 秒平順回到靜止的樣子，不是一格跳回去
+        let last = performance.now();
+        const step = () => {
+          if (motionEaseRef.current !== ease) return;   // 又切進動畫頁
+          const now = performance.now(); ease.w = Math.max(0, ease.w - Math.min(34, now - last) / 200); last = now;
+          if (ease.w <= 0) { motionEaseRef.current = null; rest(); setMotionEaseTick(n => n + 1); return; }
+          if (sceneMotionRef.current) vectorScene.flush();
+          paintLayoutMotion(motionClockRef.current);
+          if (easeDomRef.current) setMotionEaseTick(n => n + 1);
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }
     }
-    wasMotionTabRef.current = activeTab === 'motion';
-  }, [activeTab, anyClassicMotion]);
+    wasMotionTabRef.current = motionSheetActive;
+  }, [motionSheetActive, anyClassicMotion]);
 
   /* 經典拼圖動畫使用與創意拼圖相同的「進場結束後 0.72 秒平順交棒」時間函式。
      每格只更新一個輕量時間值；照片／文字／符號都不改寫幾何資料，因此動畫
      不會污染草稿，也不會在停止後留下偏移。 */
   useEffect(() => {
     // 動畫只在動畫頁播放；離開動畫頁就停在靜止的樣子
-    if (activeTab !== 'motion' || !motionPlaying) return;
+    if (!motionSheetActive) return;
+    if (!motionPlaying) { if (motionEaseRef.current && motionEaseRef.current.w > 0) { motionEaseRef.current = null; vectorScene.flush(); paintLayoutMotion(motionClockRef.current); setMotionEaseTick(n => n + 1); } return; }
     let raf = 0;
     let started = performance.now() - motionClockRef.current * 1000;
     let last = performance.now();
@@ -11349,6 +6541,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          進場動畫才不會被那幾格吃掉、只剩頭尾兩格。 */
       /* 只有真正的卡頓（超過 0.1 秒）才扣時間；一般稍慢的格子照實際時間走，動畫不會一格一格變慢。 */
       if (now - last > 100) started += now - last - 1000 / 30;
+      const ease = motionEaseRef.current;
+      if (ease) {   // 剛進動畫頁：先從靜止的樣子平順接到第 0 秒，接完時鐘才開始走
+        ease.w += Math.min(34, now - last) / 240; started = now;
+        if (ease.w >= 1) motionEaseRef.current = null;
+        if (hasDomMotion) setMotionEaseTick(n => n + 1);
+      }
       last = now;
       // 動畫播放中，背景暖機（特效著色器編譯等）一律延後，不插進動畫中間
       deferHeavyWork(400);
@@ -11365,12 +6563,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [activeTab, motionPlaying, motionTotal, motionRunSeq, anyClassicMotion, hasDomMotion, vectorScene, paintLayoutMotion, paintChromeMotion]);
+  }, [motionSheetActive, motionPlaying, motionTotal, motionRunSeq, anyClassicMotion, hasDomMotion, vectorScene, paintLayoutMotion, paintChromeMotion]);
   // 動畫拿掉、換頁或停住時：沒有動畫的佈局要回到原位（不能停在最後一格）
   useLayoutEffect(() => { paintLayoutMotion(motionClockRef.current); }, [pages, activePageIndex, paintLayoutMotion]);
   useLayoutEffect(() => { paintChromeMotion(motionClockRef.current); }, [selectedFloatingId, floatingImages, paintChromeMotion]);
   useEffect(() => {
-    if (activeTab !== 'motion') return;
+    if (!motionSheetActive) return;
     setSelectedFloatingId(null);
     setSelectedBrushId(null);
     setSelectedIndex(null);
@@ -11379,7 +6577,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (!motionTargetId || (!motionItems.some(f => f.id === motionTargetId) && !motionLayouts.some(l => l.id === motionTargetId))) {
       setMotionTargetId(motionLayouts[0]?.id || motionItems[0]?.id || null);
     }
-  }, [activeTab, activePageIndex, motionItems, motionLayouts, motionTargetId]);
+  }, [motionSheetActive, activePageIndex, motionItems, motionLayouts, motionTargetId]);
 
   /* 每一頁有自己的動畫時間軸。滑到另一頁時從該頁第 0 幀開始，避免沿用
      上一頁的循環位置；影片也一起歸零，畫面與下方播放鍵保持同一時間。 */
@@ -11397,10 +6595,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   useEffect(() => {
     const videos = pageVideoItems.map(item => getPreviewVideo(item.src));
     videos.forEach(video => {
-      if (activeTab === 'motion' && !motionPlaying) video.pause();
+      if (motionSheetActive && !motionPlaying) video.pause();
       else video.play().catch(() => {});
     });
-  }, [activeTab, motionPlaying, pageVideoItems]);
+  }, [motionSheetActive, motionPlaying, pageVideoItems]);
   const pagesModeRef = useRef(false);
   pagesModeRef.current = pagesMode;
   /** 排頁面時整排頁面縮成一半（用 transform，不動 previewW/H） */
@@ -11409,15 +6607,60 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      使用者的倍率就是「沒有在排頁面時的 k」。這樣捲動幾何、頁面置中、
      底下那排按鈕的定位全部自動跟著對，不必再開一條平行的邏輯。 */
   const [userZoom, setUserZoom] = useState(1);
+  const fitWidth = getRatioDimensions(selectedRatio, isLandscape, true).width;
+  const lastFit = useRef(1);
+  /* ── 切換比例、直式／橫式的過渡（utils/crosspagePageMorph.ts）──
+     頁面框、物件、佈局從現在看到的樣子一路走到新的樣子；跟倍率、垂直位置同一個時鐘。 */
+  const pageMorphRef = useRef<PageMorph | null>(null);
+  /** 畫面上這一刻的頁面大小（內容單位）：平常＝previewW／previewH，過渡中＝中間值 */
+  const stripSizeRef = useRef({ w: previewW, h: previewH });
+  const shownPageRef = useRef<{ w: number; h: number; k: number } | null>(null);
+  const morphKeyRef = useRef<{ key: string; ready: boolean; w: number; h: number } | null>(null);
+  const layoutsById = () => new Map(pagesRef.current.flatMap(p => p.layouts.map(l => [l.id, l] as const)));
+  useLayoutEffect(() => {
+    const key = `${selectedRatio}|${isLandscape}`, last = morphKeyRef.current, ready = draftReady && containerMeasured;
+    morphKeyRef.current = { key, ready, w: previewW, h: previewH };
+    const shown = shownPageRef.current, view = containerRef.current, column = pagesColRef.current;
+    if (!last?.ready || !ready || last.key === key || !shown || !view || !column || pagesMode || motionModeRef.current || canvasZoomRef.current) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const from = { w: shown.w * shown.k, h: shown.h * shown.k }, before = { w: last.w, h: last.h }, now = pageMorphRef.current;
+    const k0 = shown.k / pageObjectScale(before, { w: previewW, h: previewH });
+    const looks = new Map<string, ReturnType<typeof layoutLook>>();
+    for (const [id, l] of layoutsById()) {
+      const old = now?.looks.get(id), end = layoutLook(l, before, kAnimRef.current?.to ?? shown.k);
+      looks.set(id, now && old ? { x: old.x + (end.x - old.x) * now.q, y: old.y + (end.y - old.y) * now.q, w: old.w + (end.w - old.w) * now.q } : layoutLook(l, before, shown.k));
+    }
+    const vr = view.getBoundingClientRect();
+    const anchor = (vr.left + view.clientWidth / 2 - column.getBoundingClientRect().left) / Math.max(1, from.w);
+    pageMorphRef.current = { from, k0, t0: performance.now(), fresh: true, anchor, looks, q: 0, k: k0 };
+    if (layoutGhosts.current && pagesContainerRef.current) mountLayoutGhosts(pagesContainerRef.current, layoutGhosts.current);
+    layoutGhosts.current = null;
+    kRef.current = k0;
+    pendingModeAnchorRef.current = anchor * from.w / k0;
+  }, [selectedRatio, isLandscape, previewW, previewH, draftReady, containerMeasured]);
+  useLayoutEffect(() => {
+    if (!containerMeasured || !draftReady || (crossPanel!=='none' && activeTab!=='ratio') || activeTab === 'pages' || activeTab === 'motion') return;
+    rememberPageWidth(selectedRatio, isLandscape, previewW);
+    const fit = Math.max(PREVIEW_MIN_SCALE, Math.min(3, fitWidth / previewW));
+    // 保留使用者手動調整的倍率。只有原本貼齊視窗時才跟著重新貼齊。
+    const previous = lastFit.current;
+    lastFit.current = fit;
+    if (fit !== previous && !canvasZoomRef.current && userZoomRef.current === previous) {
+      if (!pageMorphRef.current) scaleLayoutInitializedRef.current = false;
+      userZoomRef.current = fit;
+      setUserZoom(fit);
+    }
+  }, [containerMeasured, draftReady, crossPanel, activeTab, selectedRatio, isLandscape, previewW, fitWidth]);
   /* 手勢期間倍率是直接寫進 DOM 的（不經過 state，才不會每一帧重繪整棵樹），
      所以這個 ref 是「現在真正的倍率」。千萬不要在 render 裡把它蓋回 state ——
      捏合中如果剛好有別的原因重繪一次，就會把手勢的值抹掉。 */
   const userZoomRef = useRef(1);
-  useEffect(() => { userZoomRef.current = userZoom; setPreviewZoom(userZoom); }, [userZoom]);
+  /* 第十四輪：照片解析度固定照「貼齊畫面」那個倍率挑，放大不換更清楚的圖 → 放手前後畫面一樣（使用者：拼圖放大不用變清楚） */
+  useEffect(() => { userZoomRef.current = userZoom; setPreviewZoom(lastFit.current); }, [userZoom]);
   /* 預覽小副本（見 utils/previewCopies）：做好或換成原圖時整棵重畫一次；離開時收掉 */
   usePreviewCopies();
   useEffect(() => () => forgetPreviewCopies(), []);
-  /* 從草稿、紀錄接回來的照片沒有經過導入那一段：在背景補做小副本，做好之前先用原圖 */
+  /* 導入、接回草稿都是「先做好小副本才放上畫面」（見 restorePhotos）；這裡只補漏網的（復原紀錄等） */
   useEffect(() => {
     for (const pg of pages) for (const lay of pg.layouts) for (const c of lay.images) if (c.url) void ensurePreviewCopy(c.url);
     for (const f of floatingImages) if (f.src && !f.isVideo && f.text === undefined && !f.shape) void ensurePreviewCopy(f.src);
@@ -11442,7 +6685,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        不再使用 userZoom：不論進入前把預覽放多大／多小，動畫頁尺寸都固定。 */
     (Math.max(100, containerSize.height - motionBarHeight - 12)) / Math.max(1, previewH),
   ));
-  const pagesScale = pagesMode ? PAGES_MODE_SCALE : activeTab === 'motion' ? motionFitScale : userZoom;
+  const panelShowing=crossPanel!=='none'&&!crossClosing&&activeTab!=='pages';
+  // Use the user's existing zoom if it already fits. Only reduce it as far as
+  // necessary to keep 12pt of vertical space above and below the visible page.
+  const panelAvailableHeight=Math.max(48,containerSize.height-(activeTab==='motion'?(motionBarHeight+12):0));
+  const temporaryPanelScale=Math.min(userZoom,Math.max(.06,(panelAvailableHeight-24)/Math.max(1,previewH)),activeTab==='motion'?motionFitScale:Infinity);
+  const pagesScale = activeTab === 'pages' ? PAGES_MODE_SCALE : panelShowing ? temporaryPanelScale : userZoom;
+  /** 沒開欄位時頁面的上緣：一般是上下置中；高的頁面往上靠一點，讓下面兩顆按鈕不會跑到工具列後面 */
+  const idlePageTop=(room:number,height:number)=>{const middle=(room-height)/2;return Math.min(middle,Math.max(8,room-height-PAGE_BTN_ROOM));};
+  const naturalIdleTop=idlePageTop(idleViewportHeight.current,previewH*userZoom);
+  const crossTargetTop=panelShowing
+    ? Math.max(12,Math.min(naturalIdleTop,panelAvailableHeight-previewH*pagesScale-12))
+    : idlePageTop(crossClosing?idleViewportHeight.current:containerSize.height,previewH*pagesScale);
   /** 整排頁面左邊要留的空白（讓第一頁置中） */
   const stripOffset = (w: number, k: number) => Math.max(16, (w - previewW * k) / 2);
   /** 第 i 頁置中時的捲動位置 */
@@ -11474,7 +6728,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      stacking context 而蓋住傳送出來的選中框、控制點和白色藥丸。 */
   /* 影片頁的分割線直接綁在滾動的頁面帶上，不再由外層量位置追趕。
      手指移動多少，分割線就會在同一幀移動多少。 */
-  const embeddedSeams = pagesMode || pageDragIdx !== null || anySelected || activeTab === 'motion';
+  const embeddedSeams = pagesMode || pageDragIdx !== null || anySelected || motionSheetActive;
   embeddedSeamsRef.current = embeddedSeams;
   /** 頁面控制鍵與畫布共用的定位根；不能使用 viewport-fixed，否則瀏覽器
       縮放／iOS visualViewport 改變時兩者會落在不同座標系。 */
@@ -11496,17 +6750,19 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       這跟創意拼圖的 viewT.tx 一樣，只負責位置，不參與縮放與光柵化。 */
   const stripSubpixelXRef = useRef(0);
   const stripLayoutFractionRef = useRef({x:0,y:0});
-  const applyStripPose = useCallback((k:number) => {
+  const applyStripPose = useCallback((k:number,snap=true) => {
     const col=pagesColRef.current,chrome=chromeLayerRef.current;
     const fraction=stripLayoutFractionRef.current;
     const x=fraction.x+stripSubpixelXRef.current*k;
     // 整個手勢都用同一個 2D 仿射變換。捲動取整跨過零時在 scale() 和 translate3d()+scale() 之間切換，
     // WebKit 會把整條升降圖層，縮放到一半點陣化就失效了
     if(col)col.style.transform=`translate(${x}px, ${fraction.y}px) scale(${k})`;
-    if(chrome){chrome.style.left='0px';chrome.style.top='0px';chrome.style.transform=`translate(${x/k}px, ${fraction.y/k}px)`;}
+    /* 外框層只用排版定位（left／top），不能用 transform：外層只要有帶小數的 translate，
+       WebKit 就把裡面的線畫在小數位置，一條線糊成三個像素（Mac 本機 WebKit 實測：放大過就全部糊） */
+    if(chrome){chrome.style.transform='';chrome.style.left=`${x/k}px`;chrome.style.top=`${fraction.y/k}px`;if(snap)snapFrames(chrome);}
   },[]);
   const kAnimRef = useRef<{
-    from: number; to: number; t0: number; fromTop: number; toTop: number;
+    from: number; to: number; t0: number; fromTop: number; toTop: number; duration:number; sheet:boolean;
   } | null>(null);
   const stripTopRef = useRef(0);
   const plusMotionTransitionRef = useRef<{
@@ -11514,10 +6770,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   } | null>(null);
   const lastMotionModeRef = useRef(activeTab === 'motion');
   const motionModeRef = useRef(activeTab === 'motion');
-  motionModeRef.current = activeTab === 'motion';
+  /* 切進、切出動畫頁的那一次 render 就先記下（比任何重畫都早），第一格才不會先閃到動畫的樣子或靜止的樣子 */
+  if (motionModeRef.current !== motionSheetActive) motionEaseRef.current = { w: motionSheetActive ? 0 : 1, out: !motionSheetActive };
+  motionModeRef.current = motionSheetActive;
   /** 動畫期間繞著哪一頁縮放（就是動畫開始時停在畫面正中間的那一頁） */
   const kAnchorRef = useRef(0);
   const pendingModeAnchorRef = useRef<number | null>(null);
+  // Preserve the real idle content anchor. A shorter viewport may clamp its scroll
+  // range while the sheet is open; that temporary clamp must not become the new
+  // content anchor when the sheet closes. User gestures/ratio changes opt out.
+  const crossSheetIdleAnchorRef = useRef<{anchor:number;w:number;zoom:number;scroll:number;viewportW:number;order:string}|null>(null);
+  const crossReturnScrollRef = useRef<{scroll:number;w:number;zoom:number;viewportW:number;order:string}|null>(null);
+  const crossWasPanelShowingRef = useRef(false);
   const prevPagesScaleRef = useRef(pagesScale);
   /** 第一次掛載只是建立真實畫布幾何，不是一次模式切換；若也跑 300ms 動畫，
       繼續編輯時恢復畫面會從舊的預設位置向下滑到正確中心。 */
@@ -11534,7 +6798,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    */
   const applyStripGeometry = useCallback((k: number, liveTransform = false) => {
     const n = Math.max(1, pagesCountRef.current);
-    const pw = previewWRef.current;
+    const pw = stripSizeRef.current.w;
+    shownPageRef.current = { ...stripSizeRef.current, k };
     const w = containerWRef.current;
     const shell = stripShellRef.current;
     const col = pagesColRef.current;
@@ -11549,7 +6814,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       shell.style.marginLeft = `${layoutX}px`;
       shell.style.marginTop = `${layoutY}px`;
       shell.style.width = `${(n * pw) * k}px`;
-      shell.style.height = `${previewHRef.current * k}px`;
+      shell.style.height = `${stripSizeRef.current.h * k}px`;
     }
     // 右邊剛好留到「最後一頁停在正中間」為止；加號按鈕已經佔掉 ml-3 + 40
     if (pad) pad.style.width = `${Math.max(0, m - (plusVisibleRef.current ? 52 : 0))}px`;
@@ -11590,10 +6855,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          重新光柵化。left 使用內容座標，zoom 後剛好補回 scrollLeft 的次像素
          尾數，兩層中心仍完全重合，但框線／圓點／藥丸／Lucide 圖示保持銳利。 */
       (chrome.style as any).zoom = String(k);
+      // 框的線寬、離照片的距離、虛線長度每一格都照目前倍率算（以前等鬆手才更新 → 縮放中變粗變糊）
+      chrome.style.setProperty('--layout-grid-stroke', `${1 / Math.max(0.0001, k)}px`);
+      applyFrameZoom(chrome, Math.max(0.0001, k));
       chrome.style.width = `${n * pw}px`;
-      chrome.style.height = `${previewHRef.current}px`;
+      chrome.style.height = `${stripSizeRef.current.h}px`;
     }
-    applyStripPose(k);
+    applyStripPose(k,!liveTransform);   // 縮放途中呼叫的人調完捲動位置會再叫一次 applyStripPose，那次才對齊
     if(!liveTransform)col?.dispatchEvent(new Event('abai-preview-transform'));
   }, [applyStripPose]);
 
@@ -11601,7 +6869,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   // 不然版面會先一步跳到目標值，動畫就整段被跳過了
   useLayoutEffect(() => {
     prevPagesScaleRef.current = pagesScale;
-    const nowMotion = activeTab === 'motion';
+    const nowMotion = motionSheetActive;
     if (nowMotion !== lastMotionModeRef.current) {
       plusMotionTransitionRef.current = {
         kind: nowMotion ? 'enter' : 'exit', from: kRef.current, to: pagesScale,
@@ -11613,10 +6881,32 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        items-center，畫面會先往下跳，再一邊放大一邊往回走。 */
     /* 一般模式永遠以工作區的垂直中心縮放。這裡不能把負值夾成 0：
        放大到高於工作區時，夾成 0 會把上緣釘死，視覺上就不是中心放大。 */
-    const targetTop = nowMotion ? 0 :
-      (containerSize.height - previewHRef.current * pagesScale) / 2;
+    const targetTop = crossTargetTop;
+    const running=kAnimRef.current;
+    const viewport=containerRef.current, anchorColumn=pagesColRef.current;
+    const wasPanelShowing=crossWasPanelShowingRef.current;
+    crossWasPanelShowingRef.current=panelShowing;
+    if(panelShowing&&!wasPanelShowing&&viewport&&anchorColumn){
+      const anchor=pendingModeAnchorRef.current??((viewport.getBoundingClientRect().left+viewport.clientWidth/2-anchorColumn.getBoundingClientRect().left)/Math.max(.0001,kRef.current));
+      // WebKit can round the visual anchor differently when the selection layer
+      // changes backing size. Preserve the exact original scroll + fractional pose.
+      crossReturnScrollRef.current=null;
+      crossSheetIdleAnchorRef.current={anchor,w:previewW,zoom:userZoom,
+        scroll:viewport.scrollLeft-stripSubpixelXRef.current*kRef.current,viewportW:viewport.clientWidth,order:pageOrderKey};
+    }
+    const idleAnchor=crossSheetIdleAnchorRef.current;
+    // Use the same anchor throughout both halves of the transition, even if
+    // the smaller view temporarily cannot scroll far enough to center it.
+    const returningAnchor=!panelShowing&&wasPanelShowing&&idleAnchor&&
+      idleAnchor.w===previewW&&Math.abs(idleAnchor.zoom-userZoom)<.0001&&idleAnchor.viewportW===viewport?.clientWidth&&idleAnchor.order===pageOrderKey
+        ? (idleAnchor.scroll+idleAnchor.viewportW/2-stripOffset(idleAnchor.viewportW,userZoom))/userZoom:null;
+    if(returningAnchor!==null&&idleAnchor)crossReturnScrollRef.current=idleAnchor;
+    if(!panelShowing&&wasPanelShowing)crossSheetIdleAnchorRef.current=null;
+    if(returningAnchor!==null)pendingModeAnchorRef.current=returningAnchor;
+    if(running&&Math.abs(running.to-pagesScale)<.0001&&Math.abs(running.toTop-targetTop)<.01&&returningAnchor===null&&!pageMorphRef.current?.fresh)return;
     if (!scaleLayoutInitializedRef.current) {
-      scaleLayoutInitializedRef.current = true;
+      // 工作區還沒量好、作品還沒讀好之前都算進場：直接就位，不要從預設大小滑過去（也才會走到第一頁置中）
+      scaleLayoutInitializedRef.current = containerMeasured && draftReady;
       kAnimRef.current = null;
       setPagesVisual(pagesMode);
       kRef.current = pagesScale;
@@ -11624,7 +6914,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       applyStripGeometry(pagesScale, false);
       return;
     }
-    if (Math.abs(kRef.current - pagesScale) < 0.0001
+    if (!pageMorphRef.current && Math.abs(kRef.current - pagesScale) < 0.0001
         && Math.abs(stripTopRef.current - targetTop) < .01) {
       pendingModeAnchorRef.current = null;
       kAnimRef.current = null;
@@ -11648,6 +6938,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (pendingModeAnchorRef.current !== null) {
       kAnchorRef.current = pendingModeAnchorRef.current;
       pendingModeAnchorRef.current = null;
+    } else if (running) {
+      // ResizeObserver can refine the target one frame later. Do not sample
+      // transient geometry and re-anchor the already-running animation.
     } else if (el && column && containerSize.width > 0) {
       // 擷取看得到的那一格，不是上一個目標縮放。過渡可能在到達目標前就被打斷，
       // 而捲動取整的補償已經算在欄位實際的位置裡
@@ -11658,14 +6951,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     } else {
       kAnchorRef.current = 0;
     }
+    const morph = pageMorphRef.current;
+    if (morph) {
+      /* 倍率的目標在過渡途中又改了（例如同時收起欄位）：從現在看到的大小重新接 */
+      if (!morph.fresh && morph.q > 0) {
+        const end = kAnimRef.current?.to ?? pagesScale, page = { w: previewW, h: previewH };
+        for (const [id, l] of layoutsById()) { const a = morph.looks.get(id), z = layoutLook(l, page, end); if (a) morph.looks.set(id, { x: a.x + (z.x - a.x) * morph.q, y: a.y + (z.y - a.y) * morph.q, w: a.w + (z.w - a.w) * morph.q }); }
+        morph.from = { w: stripSizeRef.current.w * kRef.current, h: stripSizeRef.current.h * kRef.current }; morph.q = 0;
+      }
+      morph.fresh = false;
+    }
     kAnimRef.current = {
       from: kRef.current, to: pagesScale, t0: performance.now(),
       fromTop: stripTopRef.current, toTop: targetTop,
+      duration: morph ? PAGE_MORPH_MS : crossPanel!=='none' ? CROSS_SHEET_MS : 300, sheet:!morph&&crossPanel!=='none',
     };
     // 縮放動畫還在跑的時候，維持排頁面的樣子（接縫、外框、陰影都先不要回來），
     // 不然退出的瞬間會先閃一排線條再縮回去
-    setPagesVisual(true);
-  }, [pagesScale, activeTab]);
+    if(pagesMode || nowMotion || pagesVisual) setPagesVisual(true);
+  }, [pagesScale, activeTab, crossTargetTop, panelShowing, motionSheetActive, previewW, previewH, containerMeasured, draftReady]);
 
   /**
    * 把握把／刪除鍵／加號貼到目前的捲動位置上。
@@ -11685,19 +6989,27 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const rootTop = rootRect?.top || 0;
     const colRect = col.getBoundingClientRect();
     const m = parseFloat((col.parentElement as HTMLElement).style.marginLeft) || 0;
-    const stride = previewWRef.current;
+    const stride = stripSizeRef.current.w;
     // 這裡拿到的是「那一頁沒被拖走時」該在的位置。
     // 不去量頁框本身：頁框拖曳時會被移走、還會放大，量它會把位移算兩次。
     const left0 = colRect.left;
-    const bottom = colRect.top + k * previewHRef.current;
+    const bottom = colRect.top + k * stripSizeRef.current.h;
     pageCtlRefs.current.forEach((node, id) => {
       const i = pagesRef.current.findIndex(pg => pg.id === id);
       if (i < 0) return;
       node.style.transform =
         /* 與兩個灰色按鈕彼此的 gap-1.5 完全相同：頁面下緣到按鈕也是 6px。 */
-        `translate3d(${left0 + k * (i * stride + previewWRef.current / 2) - rootLeft}px, ${bottom + 6 - rootTop}px, 0) translateX(-50%)`;
+        `translate3d(${left0 + k * (i * stride + stripSizeRef.current.w / 2) - rootLeft}px, ${bottom + 15 - rootTop}px, 0) translateX(-50%)`;
       node.style.visibility = 'visible';
+
     });
+    // Keep every control fixed to its true page anchor and crop the layer itself.
+    // A partially visible circle is cropped naturally rather than pushed inward.
+    const clipLayer=gridRootRef.current?.querySelector<HTMLElement>('[data-cross-page-control-layer]');
+    if(clipLayer&&rootRect&&!clipLayer.classList.contains('cross-page-controls-out')){
+      const inset=`inset(${Math.max(0,rc.top-rootTop)}px ${Math.max(0,rootRect.right-rc.right)}px ${Math.max(0,rootRect.bottom-rc.bottom)}px ${Math.max(0,rc.left-rootLeft)}px)`;
+      if(clipLayer.style.clipPath!==inset)clipLayer.style.clipPath=inset;
+    }
     // 「新增一頁」貼在最後一頁原本的位置旁邊 —— 用算的，才不會被拖曳中的
     // 最後一頁拖著跑（看起來像跟那一頁黏在一起）
     const plus = addPageBtnRef.current;
@@ -11709,8 +7021,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         /* 用跟畫布同一條 300ms 時間軸，不再用倍率反推進度。若進出前後倍率
            恰好相同，倍率差是 0，舊邏輯會直接跳到終點，形成第一下閃／抖。 */
         const linearProgress = Math.max(0, Math.min(1,
-          (performance.now() - kAnimRef.current.t0) / 300));
-        transitionProgress = 1 - Math.pow(1 - linearProgress, 3);
+          (performance.now() - kAnimRef.current.t0) / kAnimRef.current.duration));
+        transitionProgress = kAnimRef.current.sheet ? crossEase(linearProgress) : 1 - Math.pow(1 - linearProgress, 3);
         alpha = transition.kind === 'enter'
           ? 1 - transitionProgress
           /* 退出剛開始是位移最快的一段，先保持不可見；進入緩和段後再一次漸顯，
@@ -11732,11 +7044,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const parentRect = parent?.getBoundingClientRect();
       if (parentRect) {
         const baseCy = parentRect.top + plus.offsetTop + plus.offsetHeight / 2;
-        const wantCy = colRect.top + k * previewHRef.current / 2;
+        const wantCy = colRect.top + k * stripSizeRef.current.h / 2;
         /* 12/10 實測（layoutZoomJitter）：兩指縮放時加號相對頁面左右來回跳 1 點（30 格裡 14 次）。
            頁面那一整排除了版面位置，還多一段「捨入剩下的小數＋捲動吸附誤差」的位移（applyStripPose 的 x）；
            加號只靠版面排版，少了這段 → 跟頁面差來回跳。加號套上同一段位移 */
-        const dx = stripLayoutFractionRef.current.x + stripSubpixelXRef.current * k;
+        const dx = stripLayoutFractionRef.current.x + (stripSubpixelXRef.current + pageSlideRef.current) * k;
         plus.style.transform = `translate3d(${dx}px, ${wantCy - baseCy}px, 0) scale(${plusScale})`;
       }
       plus.style.opacity = `${alpha}`;
@@ -11749,19 +7061,42 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 選中／取消選中與拖起／放下頁面時，立即在外層固定線和內層線之間交棒。 */
   useLayoutEffect(() => {
     positionPageCtls();
-  }, [embeddedSeams, activeGuidelines, pageOrderKey, positionPageCtls]);
+  }, [embeddedSeams, activeGuidelines, pageOrderKey, previewW, previewH, pagesScale, crossTargetTop, containerSize, crossPanel, crossClosing, positionPageCtls]);
 
-  useEffect(() => {
+  /** 過渡中的頁面大小、物件位置先寫好，再由同一格的幾何與場景一起畫 */
+  const stepPageMorph = (k: number, kEnd: number, q: number) => {
+    const m = pageMorphRef.current, host = pagesContainerRef.current;
+    if (!m || !host) return;
+    const page = { w: previewWRef.current, h: previewHRef.current };
+    m.q = q; m.k = k;
+    if (q >= 1) {
+      pageMorphRef.current = null; vectorScene.pageMorph = null; stripSizeRef.current = page;
+      clearPageMorph(host, page);
+      if (chromeLayerRef.current) chromeLayerRef.current.style.opacity = '';
+      return;
+    }
+    const size = stripSizeRef.current = morphPageSize(m, page, kEnd, k, q);
+    paintPageMorph(host, m, layoutsById(), page, size, kEnd, k, q);
+    vectorScene.pageMorph = { x: size.w / page.w, y: size.h / page.h };
+    if (chromeLayerRef.current) chromeLayerRef.current.style.opacity = '0';
+  };
+  const animFrameRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
     let raf = 0;
     const tick = () => {
+      frame();
+      if (kAnimRef.current || pagesMode || Math.abs(kRef.current - pagesScale) >= 0.0001) raf = requestAnimationFrame(tick);
+    };
+    const frame = () => {
       const anim = kAnimRef.current;
       // 縮放時觸控處理已經一起提交幾何和線條，閒置的過渡迴圈不能每格再做兩次
-      if (!anim) { raf = requestAnimationFrame(tick); return; }
+      if (!anim) return;
       if (anim) {
-        const t = Math.min(1, (performance.now() - anim.t0) / 300);
-        const eased = 1 - Math.pow(1 - t, 3);
+        const t = Math.min(1, (performance.now() - anim.t0) / anim.duration);
+        const eased = anim.sheet ? crossEase(t) : 1 - Math.pow(1 - t, 3);
         kRef.current = anim.from + (anim.to - anim.from) * eased;
         stripTopRef.current = anim.fromTop + (anim.toTop - anim.fromTop) * eased;
+        if (pageMorphRef.current) stepPageMorph(kRef.current, anim.to, eased);
         if (t >= 1) {
           kRef.current = anim.to;
           kAnimRef.current = null;
@@ -11780,12 +7115,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const w = containerWRef.current;
         if (cont && w > 0) {
           // 同樣用 ref 版的頁寬（這個迴圈不跟著每次 render 重掛）
-          const pw = previewWRef.current;
+          const pw = stripSizeRef.current.w;
+          if (pageMorphRef.current) kAnchorRef.current = pageMorphRef.current.anchor * pw;
           const m = Math.max(16, (w - pw * k) / 2);
           // kAnchorRef 存的是「內容座標」，乘上當下倍率就是它現在的位置
           const desired = Math.max(0, Math.min(
             Math.max(0, cont.scrollWidth - cont.clientWidth),
-            m + kAnchorRef.current * k - w / 2,
+            (crossReturnScrollRef.current && Math.abs(k-crossReturnScrollRef.current.zoom)<.0001 && kAnimRef.current===null)
+              ? crossReturnScrollRef.current.scroll : m + kAnchorRef.current * k - w / 2,
           ));
           cont.scrollLeft = desired;
           /* 進／出動畫頁也補回 WebKit scrollLeft 的次像素取整誤差。之前只有
@@ -11801,15 +7138,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       positionPageCtls();
       // 等捲動取整和它的次像素補償都定了才畫
       pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
-      // 離開這個模式後還要再跑到動畫結束，位移才有東西補
-      /* 不寫死 k === 1；有了使用者縮放之後，目標值不一定是 1，
-         改成「沒有動畫、而且已經到達目標倍率」就收工，不會一直空轉。 */
-      if (!pagesMode && !kAnimRef.current && Math.abs(k - pagesScale) < 0.0001) return;
-      raf = requestAnimationFrame(tick);
     };
+    animFrameRef.current = frame;
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [pagesMode, pagesScale, activeTab, positionPageCtls, applyStripGeometry]);
+  }, [pagesMode, pagesScale, activeTab, crossTargetTop, previewW, previewH, panelShowing, motionSheetActive, positionPageCtls, applyStripGeometry]);
+  /* 新比例的內容一提交（還沒畫到螢幕上）就先擺回切換前的樣子，第一格才不會跳 */
+  useLayoutEffect(() => { if (pageMorphRef.current && kAnimRef.current) animFrameRef.current(); });
 
   // 編輯器閒置時先解好濾鏡表（跟創意拼圖、首頁編輯器一樣），第一次點濾鏡就能立刻套上，
   // 不必等 LUT 下載、解碼、修復
@@ -11908,9 +7243,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       isUndoing.current = true;
       const prevIndex = historyState.index - 1;
       const state = historyState.history[prevIndex];
+      pageFrameRef.current = null; // 歷史快照本身已經是目標比例
       setPages(state.pages);
       setFloatingImages(state.floatingImages);
       setBrushStrokes(state.brushStrokes || []);
+      if (state.selectedRatio !== selectedRatio || state.isLandscape !== isLandscape) keepLayoutLook();
       setSelectedRatio(state.selectedRatio);
       setIsLandscape(state.isLandscape);
       setHistoryState(prev => ({ ...prev, index: prevIndex }));
@@ -11922,9 +7259,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       isUndoing.current = true;
       const nextIndex = historyState.index + 1;
       const state = historyState.history[nextIndex];
+      pageFrameRef.current = null; // 歷史快照本身已經是目標比例
       setPages(state.pages);
       setFloatingImages(state.floatingImages);
       setBrushStrokes(state.brushStrokes || []);
+      if (state.selectedRatio !== selectedRatio || state.isLandscape !== isLandscape) keepLayoutLook();
       setSelectedRatio(state.selectedRatio);
       setIsLandscape(state.isLandscape);
       setHistoryState(prev => ({ ...prev, index: nextIndex }));
@@ -11950,7 +7289,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   const [slotToUpload, setSlotToUpload] = useState<number | null>(null);
   /** 容器還沒量到之前用的是預設值，先不要畫出來，不然量到的瞬間會跳一下 */
-  const [containerMeasured, setContainerMeasured] = useState(false);
   const [allowSingleLayout, setAllowSingleLayout] = useState(false);
   const [layoutSortBase, setLayoutSortBase] = useState(() => 4);
   const isLayoutChangeRef = useRef(false);
@@ -12008,7 +7346,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const touchPosRef = useRef<{ x: number; y: number } | null>(null);
 
   // 手機長按拖動換位置用的 ref
-  const longPressTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const longPressTimeoutRef = useRef<number | null>(null);
   const isLongPressedRef = useRef<boolean>(false);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
   /** 長按成立前持續記錄手指真實位置，縮圖出現時才會正好以手指為中心。 */
@@ -12022,7 +7360,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     id: string; src: string; cell?: number; startX: number; startY: number;
     lastX: number; lastY: number; swiping: boolean; dragging: boolean;
   } | null>(null);
-  const floatSwapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const floatSwapTimerRef = useRef<number | null>(null);
   const swapOverRef = useRef<SwapTarget | null>(null);
   const [swapOver, setSwapOver] = useState<SwapTarget | null>(null);
   const [floatDragSrc, setFloatDragSrc] = useState<string | null>(null);
@@ -12066,6 +7404,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 影片另外一顆 —— 一個 accept 同時寫圖片與影片的話，相簿那一頁會兩種混在
      一起，找起來反而慢。走的是同一支 handleFileChange，行為完全一樣。 */
   const vidInputRef = useRef<HTMLInputElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -12102,7 +7441,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
            放大縮小時每一格落在不同的小數位置，粗細深淺一直變 —— 看起來就是分割線在動。 */
         const seam = (x: number,y: number,h: number) => {
           const m = ctx.getTransform();
-          if (Math.abs(m.b) < 1e-9 && Math.abs(m.c) < 1e-9 && m.a > 0) {
+          /* 縮放、過渡中：線的位置跟照片一樣連續移動（粗細固定不變）。這時硬對齊像素格的話，
+             線會一次跳兩個像素、照片卻平順走，看起來就是分割線在抖。停下來才對齊成最銳利。 */
+          const moving = !!(kAnimRef.current || canvasZoomRef.current || zoomSpringRef.current || crossScrollFrame.current);
+          if (!moving && Math.abs(m.b) < 1e-9 && Math.abs(m.c) < 1e-9 && m.a > 0) {
             const q = m.a / k / dpr;               // 畫布像素／實體像素（場景有超取樣）
             const off = Number(ctx.canvas.dataset.deviceLeft) || 0;  // 畫布在螢幕上的起點（實體像素）
             const cx = off + (m.a * (x + width / 2) + m.e) / q;     // 線中心，螢幕實體像素
@@ -12198,7 +7540,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
         if (width > 0 && height > 0) {
-          setContainerSize({ width, height });
+          if(crossPanelState.current.panel==='none'||crossPanelState.current.closing)idleViewportHeight.current=height;
+          setContainerSize(v=>v.width===width&&v.height===height?v:{ width, height });
           setContainerMeasured(true);
         }
       }
@@ -12399,10 +7742,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (Math.abs(prev.w - previewW) < 0.5 && Math.abs(prev.h - previewH) < 0.5) return;
     const sx = previewW / prev.w;
     const sy = previewH / prev.h;
-    const area = sx * sy;
-    const s = Math.abs(Math.log(area)) < 1e-6
-      ? Math.sqrt(area)                                  // 面積沒變：兩邊互換，不縮放
-      : (area < 1 ? Math.min(sx, sy) : Math.max(sx, sy));
+    const s = pageObjectScale(prev, { w: previewW, h: previewH });
     setFloatingImages(list => list.length === 0 ? list : list.map(f => {
       /* 版面盒的中心就是 x + width/2（scale 是以中心為原點放大的，
          見 wrapGeo），所以搬中心、再把左上角推回去就對了。 */
@@ -12418,8 +7758,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   previewWRef.current = previewW;
   const previewHRef = useRef(previewH);
   previewHRef.current = previewH;
+  if (!pageMorphRef.current) stripSizeRef.current = { w: previewW, h: previewH };
   classicPage.w = previewW; classicPage.h = previewH;
   containerWRef.current = containerSize.width;
+  const lastFirstPageCenter = useRef<number | null>(null);
   /**
    * 沒有縮放動畫在跑的時候，整排的版面就是目標倍率該有的樣子。
    * （換頁數、換版型比例、視窗大小改變都走這裡；動畫期間交給 rAF 每一帧寫。）
@@ -12431,14 +7773,35 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     kRef.current = pagesScale;
     /* 放大後高度超過工作區時 target 會是負值，這正是保持中心縮放所需的
        上移量。不能夾成 0，否則 state 提交後又會把畫布強制貼回頂部。 */
-    stripTopRef.current = motionModeRef.current ? 0 :
-      (containerSize.height - previewH * pagesScale) / 2;
+    stripTopRef.current = crossTargetTop;
     applyStripGeometry(pagesScale);
+    // 最小 16pt 留白供拖動使用。寬頁若從 scrollLeft=0 起步，右邊會超出視窗。
+    // 僅跟隨仍然置中的首頁。手動平移、縮放與模式切換保留自己的錨點。
+    const viewport = containerRef.current;
+    if (viewport && containerMeasured && draftReady && !pagesMode && !motionModeRef.current && crossPanel==='none' && !crossClosing) {
+      const center = pageScrollLeft(0, containerSize.width, pagesScale);
+      const previous = lastFirstPageCenter.current ?? 0;
+      const restore=crossReturnScrollRef.current;
+      if(restore&&restore.w===previewW&&Math.abs(restore.zoom-pagesScale)<.0001&&restore.viewportW===viewport.clientWidth&&restore.order===pageOrderKey){
+        const desired=Math.max(0,Math.min(viewport.scrollWidth-viewport.clientWidth,restore.scroll));
+        viewport.scrollLeft=desired;
+        stripSubpixelXRef.current=(viewport.scrollLeft-desired)/Math.max(.0001,pagesScale);
+        applyStripPose(pagesScale);
+        crossReturnScrollRef.current=null;
+      }else if (activePageIndex === 0 && (lastFirstPageCenter.current===null||Math.abs(center-previous)>.51) && Math.abs(viewport.scrollLeft - previous) < 0.51
+          && Math.abs(previewW * pagesScale - fitWidth) < 0.51) {
+        viewport.scrollLeft = center;
+        // 內容還沒撐開、捲不到的話先不記，下一次量到再補（不然第一頁會一直偏右幾點、右邊被切掉）
+        if (center - viewport.scrollLeft > 1) return;
+      }
+      lastFirstPageCenter.current = center;
+    }
     /* 首次量到真正畫布尺寸時，幾何會由預設值再更新一次；加號也必須在
        同一輪 layout 後重新定位，不能沿用第一次量測留下的 Y 位移。 */
+    positionPageCtls();
     const raf = requestAnimationFrame(positionPageCtls);
     return () => cancelAnimationFrame(raf);
-  }, [pagesScale, pages.length, previewW, previewH, containerSize.width, containerSize.height, applyStripGeometry, positionPageCtls]);
+  }, [pagesScale, pages.length, previewW, previewH, containerSize.width, containerSize.height, containerMeasured, draftReady, fitWidth, crossTargetTop, applyStripGeometry, positionPageCtls]);
   /** 格子在畫面上的實際大小會乘上整組佈局的縮放；把螢幕位移換算成格內偏移時要跟著乘。 */
   const layoutScale = activeLayout?.t?.scale ?? 1;
 
@@ -12769,7 +8132,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       pendingLongPressPosRef.current = null;
       return;
     } else if (e.touches.length === 1) {
-      wasZoomingRef.current = false;
       // 空格子不能拖
       const thisLayout = pages.flatMap(p => p.layouts).find(l => l.id === layoutId);
       if (!thisLayout?.images[idx]?.url) {
@@ -12780,8 +8142,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
       const touch = e.touches[0];
       const previewCell = thisLayout?.images[idx];
+      /* 12/21 實機：跟著手指的縮圖只有 80 點寬，以前直接拿原圖（1200 萬像素解開 48MB），放手後節點離開畫面還解開著
+         （回主頁後還佔 72MB）→ 用預覽小副本（長邊 1024，約 3MB），看起來一樣 */
       setCellDragPreview(previewCell?.url
-        ? { src: previewCell.url, rotation: previewCell.rotation || 0 }
+        ? { src: previewSrc(previewCell.url, 0), rotation: previewCell.rotation || 0 }
         : null);
       touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
       pendingLongPressPosRef.current = { x: touch.clientX, y: touch.clientY };
@@ -12790,7 +8154,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       /* 長按門檻。原本 150ms 太短，手指稍微停一下就被判定成「要拖去交換」，
          滑動與點選都很容易誤觸。250ms 是拖曳排序常見的手感：還是立即，
          但已經過了「手指剛放上去那一瞬間」。 */
-      longPressTimeoutRef.current = setTimeout(() => {
+      holdTimeout(LONG_PRESS_MS, () => {
         const point = pendingLongPressPosRef.current || { x: touch.clientX, y: touch.clientY };
         isLongPressedRef.current = true;
 
@@ -12803,10 +8167,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         panRef.current = null;
         wsGestureRef.current = null;
 
-        // 有支援的話震動一下當作回饋
-        if (navigator.vibrate) {
-          navigator.vibrate(40);
-        }
+        /* 12/21 拿起照片輕震一下（跟創意拼圖、系統照片 App 一樣；navigator.vibrate 在 iPhone 上沒有作用） */
+        haptic('press');
 
         /* 沒有先選這個佈局也能直接長按互換：互換的那一套（找手指下面是哪一格、讓那一格變暗、
            放手時交換）都是對「選中的佈局」做的，所以這裡把它暫時選起來，放手後再取消。 */
@@ -12822,7 +8184,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         };
 
         setTouchDraggedIndex(idx);
-      }, LONG_PRESS_MS);
+      }, id => { longPressTimeoutRef.current = id; });
     }
   };
 
@@ -12944,9 +8306,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const handleCellTouchEnd = (e: React.TouchEvent<HTMLDivElement>, idx: number, layoutId: string) => {
-    if (e.touches.length === 0) {
-      wasZoomingRef.current = false;
-    }
+    // 雙指的兩次 touchend 都不能當成點格子。WebKit 不一定送出足夠的 pointermove。
+    if (wasZoomingRef.current || e.type === 'touchcancel') dragOrMoveOccurredRef.current = true;
 
     // 清掉進行中的長按計時器
     if (longPressTimeoutRef.current) {
@@ -12964,6 +8325,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const targetOverIndex = touchDragOverIndexRef.current;
         const floatTarget = swapOverRef.current;
         const fromIdx = touchDragState.current.currentIndex;
+        /* 12/21 放下時真的換了位置才輕脆一下（拖回原位不震） */
+        if ((floatTarget && (floatTarget.kind === 'pola' || floatTarget.kind === 'floating' || (floatTarget.kind === 'cell' && floatTarget.layoutId && floatTarget.layoutId !== layoutId)))
+          || (targetOverIndex !== null && targetOverIndex !== fromIdx)) haptic('snap');
 
         if (floatTarget && floatTarget.kind === 'pola') {
           // 版面格子 ↔ 拍立得的格子（指名是哪一個佈局）
@@ -13091,6 +8455,21 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         };
         void Promise.all([worker(), worker()]);
         const waitFor = async (i: number) => { while (!tasks[i]) await new Promise(r => setTimeout(r, 16)); return tasks[i]; };
+        if (initialTemplate) {
+          // Each uploaded photo belongs to its own page, not a stack of floating layers.
+          const dimensions = await Promise.all(prepared.map((_, i) => waitFor(i).catch(() => null)));
+          const layouts = Array.from({ length: initialTemplate.count }, (_, i) => {
+            const layout = makeLayout(0, 1);
+            const info = dimensions[i];
+            const source = prepared[i];
+            const cell = info && source && !source.video
+              ? { ...layout.images[0], url: source.url, file: source.f, naturalWidth: info.width, naturalHeight: info.height }
+              : layout.images[0];
+            return { ...layout, t: { ...layout.t, scale: 1 }, ratio: initialTemplate.ratio, landscape: false, images: [cell] };
+          });
+          setPages(prev => prev.map((page, i) => ({ ...page, layouts: layouts[i] ? [layouts[i]] : page.layouts })));
+          return;
+        }
         for (let idx = 0; idx < filesToLoad.length; idx++) {
           const { url, video } = prepared[idx];
           let dims: { width: number; height: number; poster?: string };
@@ -13172,7 +8551,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       };
       void loadInitial().catch(() => {}).finally(() => { initialLoadingRef.current = false; });
     }
-  }, [initialFiles, containerMeasured]);
+  }, [initialFiles, initialTemplate, containerMeasured]);
 
   /* 收尾單獨一支：上面那支現在會因為 containerMeasured 變動而重跑，
      清空的動作要是還留在裡面，量好尺寸的那一刻就會把剛放好的圖全部清掉。 */
@@ -13199,16 +8578,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      重新整理（沒有帶照片）才會把上次的接回來。 */
   // 用 state 而不是 ref：旗標翻起來的時候要讓存檔的 effect 再跑一次，
   // 不然「進來就沒再動過」的那一份會漏存
-  const [draftReady, setDraftReady] = useState(false);
   useEffect(() => {
     let alive = true;
+    /* 12/26 手機：20 張 1200 萬像素的拼圖接回時，先放原圖、再同時補做 20 份小副本 → 照片同時解開 2.8GB，網頁程序被系統收掉，
+       重開又問要不要接續、一按又被收掉，連續 7 次。跟導入一樣：小副本先做好（一次兩張），再放上畫面 */
+    const restorePhotos = (d: { pages?: any[]; floatingImages?: any[] }) => ensurePreviewCopies([
+      ...(d.pages || []).flatMap((p: any) => (p.layouts || []).flatMap((l: any) => (l.images || []).map((c: any) => c.url as string))),
+      ...(d.floatingImages || []).filter(f => f.src && !f.isVideo && f.text === undefined && !f.shape).map(f => f.src),
+    ]);
     (async () => {
       /* 從首頁的歷史紀錄點回來：直接套那一份，不要理自動存檔的草稿。 */
       if (initialState && Array.isArray(initialState.pages)) {
         await clearDraft();
         if (!alive) return;
         const restored = joinLegacyPages(initialState,
-          previewDimensionsRef.current(initialState.selectedRatio || '3:4', !!initialState.isLandscape).width);
+          legacyPageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape));
+        restorePageWidth(initialState.selectedRatio || '3:4', !!initialState.isLandscape, restored.pageWidth);
+        await restorePhotos(restored);
+        if (!alive) return;
+        pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
         setPages(restored.pages);
         setFloatingImages(restored.floatingImages || []);
         setBrushStrokes(restored.brushStrokes || []);
@@ -13227,8 +8615,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const draft = await loadDraft();
       if (!alive) return;
       if (draft) {
+        if (draft.projectId) projectIdRef.current = draft.projectId;
         const restored = joinLegacyPages(draft,
-          previewDimensionsRef.current(draft.selectedRatio, draft.isLandscape).width);
+          legacyPageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape));
+        restorePageWidth(draft.selectedRatio || '3:4', !!draft.isLandscape, restored.pageWidth);
+        await restorePhotos(restored);
+        if (!alive) return;
+        pageFrameRef.current = null; // 已在作品座標中，不可再從上一個空白畫布轉換一次
         setPages(restored.pages);
         setFloatingImages(restored.floatingImages);
         setBrushStrokes(restored.brushStrokes || []);
@@ -13244,6 +8637,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /** 離開拼圖＝這一份結束了：先關掉自動存檔再把草稿收掉，
       不然剛排隊的那次存檔會在清掉之後又寫回去。 */
   const leftRef = useRef(false);
+  const projectIdRef = useRef<string>(newLayoutProjectId());
 
   const exitBaselineRef = useRef('');
   useEffect(() => {
@@ -13266,23 +8660,24 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       onHome();
       return;
     }
-    const choice = onRequestExit ? await onRequestExit() : 'discard';
+    const choice = onRequestExit ? await onRequestExit(async () => {
+      const snapshot = latestDraftRef.current;
+      const id = projectIdRef.current;
+      return await archiveLayoutProject(snapshot, id) && await saveDraft({ ...snapshot, projectId: id }, true);
+    }) : 'discard';
     if (choice === 'cancel') return;
     leavingRef.current = true;
     leftRef.current = true;
-    if (choice === 'save') {
-      await saveDraft({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-        coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW });
-    } else {
-      await clearDraft();
-    }
+    if (choice === 'discard') await clearDraft();
     onHome();
   };
 
-  const latestDraftRef = useRef({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-    coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW });
-  latestDraftRef.current = { pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
-    coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW };
+  const draftSnapshot = useMemo(() => ({ pages, floatingImages, brushStrokes, selectedRatio, isLandscape,
+    coordinateVersion: CLASSIC_COORDINATE_VERSION, pageWidth: previewW }),
+    [pages, floatingImages, brushStrokes, selectedRatio, isLandscape, previewW]);
+  const latestDraftRef = useRef(draftSnapshot);
+  latestDraftRef.current = draftSnapshot;
+  const savedSnapshot = useRef<typeof draftSnapshot | null>(null);
   useEffect(() => {
     if (!draftReady) return;
     const timer = window.setInterval(() => {
@@ -13290,7 +8685,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const latest = latestDraftRef.current;
       const empty = latest.floatingImages.length === 0 && latest.brushStrokes.length === 0
         && latest.pages.every(p => p.layouts.length === 0);
-      if (!empty) saveDraft(latest);
+      if (empty || savedSnapshot.current === latest) return;
+      savedSnapshot.current = latest;
+      void saveDraft({ ...latest, projectId: projectIdRef.current }).then(ok => {
+        if (!ok && savedSnapshot.current === latest) savedSnapshot.current = null;
+      });
     }, 1000);
     return () => window.clearInterval(timer);
   }, [draftReady]);
@@ -13307,16 +8706,20 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   }, [images.length, templateIndex, selectedIndex]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, append = false) => {
-    const picked = Array.from(e.target.files || []);
+    await importCrossMedia(Array.from(e.target.files || []));
+    e.target.value = '';
+  };
+  const importCrossMedia = async (picked: File[]) => {
     if (picked.length === 0) return;
     /* RAW／HEIC／TIFF 先解成一般 JPEG（影片與一般 JPEG 原樣放行）——
        不解的話 <img> 載不出來，圖層會是空的。 */
-    const files = await normalizeImageFiles(picked as File[]);
-    if (files.length === 0) return;
-
+    const files = picked;
     const newFloatingImages: FloatingImage[] = [];
     for (let idx = 0; idx < files.length; idx++) {
-      const f = files[idx];
+      /* 一張處理完才讀下一張：從「檔案」選的只有路徑（空殼），輪到它才讀進來 */
+      const source = isVideoFile(picked[idx]) ? picked[idx] : await hydrateNativeFile(picked[idx]);
+      if (!source.size && !isVideoFile(source)) throw new Error('讀不到 ' + source.name);
+      const [f] = await normalizeImageFiles([source]);
       const video = isVideoFile(f as File);
       const url = video ? playableMediaUrl(f as File, ownUrl(URL.createObjectURL(f))) : ownUrl(URL.createObjectURL(f));
       const dims = video ? await getVideoDimensions(url) : await getImageDimensions(url);
@@ -13395,10 +8798,27 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (vidInputRef.current) vidInputRef.current.value = '';
   };
 
+  const openCrossDocuments = async () => {
+    const releasePicker=beginMediaPicker();markSystemMediaPicker();crossClose();
+    try {
+      const plugin = await nativePlugin<{pickMediaDocuments(o:{extensions:string[]}):Promise<{items?:{path:string;name:string;type:string;size:number}[];cancelled?:boolean}>}>('NativePhotos');
+      if (!plugin || !plugin.pickMediaDocuments) { documentInputRef.current?.click(); return; }
+      const result=await plugin.pickMediaDocuments({extensions:[...PHOTO_EXTS,...RAW_EXTS,...VIDEO_EXTS]});
+      if(result.cancelled||!result.items?.length)return;
+      const picked=result.items.slice(0,MAX_DOCUMENT_IMPORT);
+      const files=picked.map(it=>{
+        if(it.type.startsWith('video/')||VIDEO_EXTS.includes(it.name.split('.').pop()?.toLowerCase()||''))return nativeVideoFile(it);
+        const f=new File([],it.name,{type:it.type,lastModified:Date.now()});rememberNativeFile(f,it.path);return f;
+      });
+      await importCrossMedia(files);
+      if(result.items.length>picked.length)alert(`一次最多匯入 ${MAX_DOCUMENT_IMPORT} 個檔案，已匯入前 ${MAX_DOCUMENT_IMPORT} 個。`);
+    } catch(e){alert('無法匯入檔案：'+String(e instanceof Error?e.message:e));} finally{releasePicker();}
+  };
+
   const handleReplaceFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const targetLayout = activeLayout;
     if (!targetLayout) return;
-    const files = Array.from(e.target.files || []).slice(0, targetLayout.images.length);
+    const files = Array.from<File>(e.target.files || []).slice(0, targetLayout.images.length);
     if (files.length === 0) return;
 
     const targetIdx = slotToUpload !== null ? slotToUpload : selectedIndex;
@@ -13407,7 +8827,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const url = ownUrl(URL.createObjectURL(file));
       try {
         const dims = await getImageDimensions(url);
-        await ensurePreviewCopy(url, (file as File).type);
+        await ensurePreviewCopy(url, file.type);
         return { file, url, dims };
       } catch (error) {
         URL.revokeObjectURL(url);
@@ -13689,7 +9109,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const t = e.touches[0];
     // 先解碼、先建立合成層；長按成立時只切可見度，不臨時建立黑色方塊。
     const polaSrc = polaCell >= 0 ? photoCellOf(fImg.shapeFrameOpts || {}, polaCell).imageSrc! : '';
-    const dragPoster = polaCell >= 0 ? polaSrc : fImg.isVideo ? (fImg.poster || fImg.src) : fImg.src;
+    /* 12/21：跟著手指的縮圖用預覽小副本（同上，不為 80 點的縮圖解開整張原圖） */
+    const dragPoster = previewSrc(polaCell >= 0 ? polaSrc : fImg.isVideo ? (fImg.poster || fImg.src) : fImg.src, 0);
     setFloatDragPreloadSrc(dragPoster);
     floatSwapRef.current = {
       id: fImg.id, src: polaCell >= 0 ? polaSrc : fImg.src, cell: polaCell,
@@ -13697,7 +9118,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       swiping: false, dragging: false,
     };
     if (floatSwapTimerRef.current) clearTimeout(floatSwapTimerRef.current);
-    floatSwapTimerRef.current = setTimeout(() => {
+    holdTimeout(LONG_PRESS_MS, () => {
       const s = floatSwapRef.current;
       if (!s || s.swiping) return;
       // 使用計時結束這一刻的真實觸點，不沿用剛按下時可能已有漂移的舊座標。
@@ -13711,9 +9132,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       panRef.current = null;
       wsGestureRef.current = null;
       setActiveGuidelines([]);
-      if (navigator.vibrate) navigator.vibrate(40);
+      haptic('press');   // 12/21 拿起輕震（同上）
       setFloatDragSrc(dragPoster);
-    }, LONG_PRESS_MS);
+    }, id => { floatSwapTimerRef.current = id; });
   };
 
   const handleFloatSwapTouchMove = (e: React.TouchEvent) => {
@@ -13755,6 +9176,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setSwapOverTarget(null);
       setFloatDragSrc(null);
       if (target && !(target.kind === 'floating' && target.id === s.id)) {
+        haptic('snap');   // 12/21 放下互換輕脆一下
         void applySwap((s.cell ?? -1) >= 0 ? { kind: 'pola', id: s.id, cell: s.cell!, src: s.src } : { kind: 'floating', id: s.id, src: s.src }, target);
       }
     }
@@ -14209,9 +9631,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     startX: number; startY: number; startDist: number;
     /** 兩指連線的起始角度與物件當下的角度，雙指旋轉用 */
     startAngle: number; baseRotation: number;
-    /** 旋轉的不動區：轉超過門檻才開始轉，rotBias 是要扣掉的那一段 */
-    rotOn?: boolean; rotBias?: number;
-    /** 低通後的連續倍率與帶遲滯的吸附倍率；避免臨界點反覆吸入／跳出。 */
+    rotOn?: boolean;
     lastScale?: number; snapScale?: number; snapExtent?: number;
     /** 第二指落下不等於手勢已開始；超過微小移動門檻後才允許改幾何。 */
     gestureStarted?: boolean;
@@ -14434,6 +9854,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
 
   const handleWorkspaceTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    // 第二指可能落在另一個格子或背景，必須由整個工作區記住，直到下一次單指起手。
+    wasZoomingRef.current = e.touches.length >= 2;
+    if (pageMorphRef.current && kAnimRef.current) { kAnimRef.current.t0 = -1e9; animFrameRef.current(); }   // 比例還在變時手指就下來：直接到位，手勢才不會接到中間的大小
     layoutScaleSnapRef.current = null;
     /* 長按尚在等待期間，只要第二根手指落下就確定是雙指手勢。無論第二根
        手指落在同一張圖或畫布其他位置，都立即取消格子圖與自由圖片的長按
@@ -14503,7 +9926,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     // 雙指縮放不會跟捲頁衝突，所以不管手指落在哪裡都拿來縮放選中的物件
     const twoFingerOnSelection = selectedObjectPinch;
     const kind: 'floating' | 'cell' | 'layout' | null =
-      selectedObjectPinch ? (lockedTarget?.kind || (selectedFloatingId ? 'floating' : selectedIndex !== null ? 'cell' : 'layout'))
+      selectedObjectPinch && lockedTarget.kind !== 'canvas' ? lockedTarget.kind
       : scope === 'floating' ? 'floating'
       : scope === 'layout' ? 'layout'
       : twoFingerOnSelection ? (selectedFloatingId ? 'floating' : selectedIndex !== null ? 'cell' : 'layout')
@@ -14558,7 +9981,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         startX: cx, startY: cy, startDist: dist,
         startAngle: ang,
         baseRotation: fImg?.rotation ?? 0,
-        rotOn: false, rotBias: 0,   // 旋轉的不動區：超過門檻才開始轉
+        rotOn: false,
         baseX: kind === 'floating' ? (fImg?.x ?? 0) : lt.x,
         baseY: kind === 'floating' ? (fImg?.y ?? 0) : lt.y,
         baseScale: kind === 'floating' ? (fImg?.scale ?? 1) : lt.scale,
@@ -14618,6 +10041,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
       /* 基準倍率取「現在畫面上真正套用的」那個（kRef），不是 state ——
          連續捏兩次時，第二次一定要從第一次的結果接著算。 */
+      if (zoomSpringRef.current) { cancelAnimationFrame(zoomSpringRef.current); zoomSpringRef.current = 0; }   // 回彈中又捏：從現在的倍率接著
       canvasZoomRef.current = { startDist: d, baseZoom: k0, anchorC, anchorPx, lastZoom: k0 };
       setPreviewGesture(true);
       // 手勢接手目前的姿態。還在跑的模式過渡絕不能在兩次觸控取樣之間再寫一次姿態
@@ -14641,6 +10065,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     };
   };
 
+  const rubberZoom = (raw: number) => raw < ZOOM_MIN ? ZOOM_MIN * Math.pow(raw / ZOOM_MIN, 0.35) : raw > ZOOM_MAX ? ZOOM_MAX * Math.pow(raw / ZOOM_MAX, 0.35) : raw;
+  /** 縮放的一格：倍率、垂直置中、把錨點（預覽正中央對到的內容）擺回原位。捏合與放手回彈共用同一條式子 */
+  const zoomFrame = (z: number, cz: { anchorC: number; anchorPx: number }) => {
+    userZoomRef.current = z;
+    kRef.current = z;
+    stripTopRef.current = idlePageTop(containerSize.height, previewHRef.current * z);
+    applyStripGeometry(z, true);
+    const cont = containerRef.current;
+    const w = containerSize.width;
+    if (cont && w > 0) {
+      const desired = Math.max(0, Math.min(Math.max(0, cont.scrollWidth - cont.clientWidth), stripOffset(w, z) + cz.anchorC * z - cz.anchorPx));
+      cont.scrollLeft = desired;
+      stripSubpixelXRef.current = (cont.scrollLeft - desired) / Math.max(0.0001, z);
+      applyStripPose(z);
+    }
+    positionPageCtls();
+    pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
+  };
+  const zoomSpringRef = useRef(0);
   const handleWorkspaceTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     // 長按拖曳圖片時，任何捲頁 / 物件位移都不該發生
     if (isLongPressedRef.current || touchDragState.current || floatSwapRef.current?.dragging) {
@@ -14665,41 +10108,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         e.touches[0].clientX - e.touches[1].clientX,
         e.touches[0].clientY - e.touches[1].clientY,
       ) || 1;
-      const rawZ = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, cz.baseZoom * (d / cz.startDist)));
+      /* 第十四輪：超出 0.4～3 倍不再硬卡住，有彈性（越拉越緊），放手彈簧回位 */
+      const rawZ = rubberZoom(cz.baseZoom * (d / cz.startDist));
       // 觸控距離會在相鄰事件間抖動零點幾個像素；直接把每一筆噪聲寫入 zoom
       // 會讓整張預覽反覆放大縮小。輕量低通只濾掉這種高頻抖動，手勢方向與範圍不變。
       // 慢慢縮放時也要連續。這裡設死區的話，門檻以下的移動會累積起來，然後整個畫布突然跳一下
       const z = cz.lastZoom + (rawZ - cz.lastZoom) * 0.72;
       cz.lastZoom = z;
-      userZoomRef.current = z;
-      kRef.current = z;
-      // 垂直方向也鎖住工作區中心；不能只校正水平、把畫布上緣留在原處。
-      stripTopRef.current =
-        (containerSize.height - previewHRef.current * z) / 2;
-      // 尺寸先寫（scrollWidth 才是對的），再把「捏住的那個點」放回原位
-      applyStripGeometry(z, true);
-      const cont = containerRef.current;
-      const w = containerSize.width;
-      if (cont && w > 0) {
-        /* z 還等於 baseZoom 時算出來就是起手的 scrollLeft 本身，
-           所以第一帧不會有任何位移 —— 純粹原地放大。 */
-        const desired = Math.max(0, Math.min(
-          Math.max(0, cont.scrollWidth - cont.clientWidth),
-          stripOffset(w, z) + cz.anchorC * z - cz.anchorPx,
-        ));
-        cont.scrollLeft = desired;
-        /* Safari 會把 scrollLeft 吸到離散像素，誤差會隨倍率在正負方向切換；
-           細線條看起來便會來回抖。縮放仍完全走原生 zoom，只用 translate3d
-           補回不足一像素的尾數，和創意拼圖「實際尺寸＋純平移」的結構一致。 */
-        const actual = cont.scrollLeft;
-        stripSubpixelXRef.current = (actual - desired) / Math.max(0.0001, z);
-        applyStripPose(z);
-      }
-      positionPageCtls();
-      pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
+      zoomFrame(z, cz);
       return;
     }
-
     const g = wsGestureRef.current;
     if (g) {
       const twoFinger = e.touches.length >= 2;
@@ -14735,43 +10153,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               ? { ...img, imgShapeZoom: nz, imgShapeX: n.x, imgShapeY: n.y } : img)));
             return;
           }
-          // 圖片跟文字都可以轉，邏輯跟創意拼圖同一套
-          const canRotate = true;
-          let rot = target?.rotation ?? 0;
-          let straight = false;
-          {
-            /* 旋轉有一段「不動區」：兩指轉不到 ROT_START 度就當成純縮放，
-               不然只是想放大也會不小心轉到。超過之後把門檻扣掉再開始轉，
-               所以不會在跨過門檻那一瞬間跳一下。
-               靠近 0/90/180/270 就吸正，並在物件中心打兩條臨時線，讓人知道是正的。 */
-            const ROT_START = 8, ROT_SNAP = 6;
-            const wrap180 = (v: number) => ((v + 180) % 360 + 360) % 360 - 180;
-            const ang = Math.atan2(
-              e.touches[1].clientY - e.touches[0].clientY,
-              e.touches[1].clientX - e.touches[0].clientX
-            ) * 180 / Math.PI;
-            let dRot = wrap180(ang - g.startAngle);
-            if (!g.rotOn) {
-              if (Math.abs(dRot) < ROT_START) dRot = 0;
-              else { g.rotOn = true; g.rotBias = dRot > 0 ? ROT_START : -ROT_START; }
-            }
-            if (g.rotOn) dRot -= (g.rotBias || 0);
-            rot = ((g.baseRotation + dRot) % 360 + 360) % 360;
-            const nearest = (Math.round(rot / 90) * 90) % 360;
-            straight = Math.abs(wrap180(rot - nearest)) <= ROT_SNAP;
-            if (straight) rot = nearest;
-          }
+          const { rotation: rot, straight } = pinchRotation(g.baseRotation, angleTravel);
           /* 雙指縮放時也要吸附畫布邊界並顯示輔助線 —— 不能只有拖曳和拉四角
              才有，捏合完全沒有，很難把圖縮到剛好貼齊畫布。
              中心點在捏合時不動，所以只有「四個邊界」會隨倍率移動：把倍率解成
              「這條邊剛好落在畫布邊界上」的值，最近的那一個在門檻內就吸附過去。 */
           const targetScaleFloor = floatingScaleFloor(target);
           const rawScale = Math.max(targetScaleFloor, Math.min(floatingScaleCeil(target), g.baseScale * k));
-          // 距離感測會在相鄰事件間抖動零點幾 px；創意拼圖是一幀只採最後一筆，
-          // DOM 版再加輕量低通，避免這些高頻雜訊直接變成盒子尺寸。
-          let ns = g.lastScale === undefined || Math.abs(rawScale - g.lastScale) < 0.0005
-            ? (g.lastScale ?? rawScale)
-            : g.lastScale + (rawScale - g.lastScale) * 0.72;
+          let ns = pinchScale(rawScale, g.lastScale, g.baseScale);
           g.lastScale = ns;
           const rasterSeamBleed = 0;
           /* 圖片、圖形、符號、文字共用完全相同的邊緣倍率吸附。舊版刻意把
@@ -14819,8 +10208,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               g.snapExtent = bestExtent;
               ns = bestScale;
             }
-            /* 後續低通與當前真正畫出的倍率使用同一個基準，不能讓 lastScale 還停在
-               吸附前的值，否則下一幀會先向外漂再被遲滯拉回，邊緣會細微抖動。 */
+            // 記錄實際吸附後的倍率。
             g.lastScale = ns;
           }
           let nextGuidelines: AlignmentGuideline[] | null = null;
@@ -14829,11 +10217,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             const pageLines = pageGuidelinesAt(
               target.x, target.y, target.width, target.height, ns, true, rot, rasterSeamBleed,
             );
-            /* 中心的那兩條線是「轉正了」的回饋，只有真的在轉的時候才該出現。
-               原本只看 straight —— 沒轉過的物件角度本來就是 0，等於一整趟
-               純縮放都掛著那兩條線，看起來莫名其妙。加上 g.rotOn：
-               手指真的轉超過不動區才算在轉。 */
-            nextGuidelines = dedupeGuidelines(straight && g.rotOn
+            nextGuidelines = dedupeGuidelines(straight
               ? [
                   { type: 'vertical', coord: target.x + target.width / 2 },
                   { type: 'horizontal', coord: target.y + target.height / 2 },
@@ -14845,37 +10229,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           queueInteraction(() => {
             setFloatingImages(prev => prev.map(img =>
               img.id === g.floatingId
-                ? { ...img, scale: finalNs, ...(canRotate ? { rotation: finalRot } : {}) }
+                ? { ...img, scale: finalNs, rotation: finalRot }
                 : img
             ));
             if (nextGuidelines) setActiveGuidelines(nextGuidelines);
           });
         } else if (g.kind === 'layout') {
           scaleLayoutSnapped(g.baseScale * k, wsGestureLayoutIdRef.current);
-          /* 整組佈局的兩指旋轉，手感跟一般圖片、文字同一套：
-             ① 先有一段「不動區」——轉不到 ROT_START 度就當成純縮放，
-                免得只是想放大卻不小心歪掉；
-             ② 超過門檻之後把門檻那一段扣掉再開始轉，跨過去的瞬間不會跳一下；
-             ③ 靠近 0/90/180/270 就吸正。 */
-          {
-            const ROT_START = 8, ROT_SNAP = 6;
-            const wrap180 = (v: number) => ((v + 180) % 360 + 360) % 360 - 180;
-            const ang2 = Math.atan2(
-              e.touches[1].clientY - e.touches[0].clientY,
-              e.touches[1].clientX - e.touches[0].clientX
-            ) * 180 / Math.PI;
-            let dRot = wrap180(ang2 - g.startAngle);
-            if (!g.rotOn) {
-              if (Math.abs(dRot) < ROT_START) dRot = 0;
-              else { g.rotOn = true; g.rotBias = dRot > 0 ? ROT_START : -ROT_START; }
-            }
-            if (g.rotOn) {
-              dRot -= (g.rotBias || 0);
-              let rot = ((g.baseLayoutRot + dRot) % 360 + 360) % 360;
-              const nearest = (Math.round(rot / 90) * 90) % 360;
-              if (Math.abs(wrap180(rot - nearest)) <= ROT_SNAP) rot = nearest;
-              patchLayoutT({ rot }, wsGestureLayoutIdRef.current);
-            }
+          // Returning through the dead zone must restore the starting angle.
+          if (Math.abs(angleTravel) > 8 || g.rotOn) {
+            g.rotOn = true;
+            const { rotation: rot } = pinchRotation(g.baseLayoutRot, angleTravel);
+            patchLayoutT({ rot }, wsGestureLayoutIdRef.current);
           }
         } else if (g.kind === 'cell' && g.cellIdx >= 0) {
           applyCellZoom(g.cellIdx, Math.max(1.0, Math.min(5.0, g.baseZoom * k)));
@@ -14962,6 +10327,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     let target = p.startScroll - (x - p.startX);
     if (target < 0) { target = 0; p.startX = x; p.startScroll = 0; }
     else if (target > max) { target = max; p.startX = x; p.startScroll = max; }
+    if(Math.abs(el.scrollLeft-target)>.5){crossSheetIdleAnchorRef.current=null;crossReturnScrollRef.current=null;}
     el.scrollLeft = target;
     // 手指真的把頁面帶動了：這一次手勢從此只能是捲頁
     panMovedRef.current = true;
@@ -14993,11 +10359,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
        此時 kRef 已經等於目標值，所以上面那支縮放動畫的 layout effect
        會判定「沒有變化」直接跳過，不會再補一段動畫。 */
     if (canvasZoomRef.current) {
+      const cz = canvasZoomRef.current;
       canvasZoomRef.current = null;
       panRef.current = null;
-      setPreviewGesture(false);
-      applyStripGeometry(userZoomRef.current, false);
-      setUserZoom(userZoomRef.current);
+      const z0 = userZoomRef.current, zf = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z0));
+      const commit = () => { zoomSpringRef.current = 0; setPreviewGesture(false); applyStripGeometry(userZoomRef.current, false); setUserZoom(userZoomRef.current); };
+      if (Math.abs(zf - z0) < 1e-4) { commit(); return; }
+      if (z0 < ZOOM_MIN - 1e-4) haptic('pageZoomRebound');
+      /* 放手時超出範圍：彈簧回到範圍內（以預覽中央為錨點，跟捏合同一條式子），回完才正式提交 */
+      const t0 = performance.now(); const g = globalThis as any; g.__abaiGridSprings = (g.__abaiGridSprings || 0) + 1;
+      const step = () => { const u = Math.min(1, (performance.now() - t0) / 320), e = 1 - Math.pow(1 - u, 3);
+        zoomFrame(z0 + (zf - z0) * e, cz); if (u < 1) zoomSpringRef.current = requestAnimationFrame(step); else commit(); };
+      zoomSpringRef.current = requestAnimationFrame(step);
       return;
     }
     if (wsGestureRef.current) {
@@ -15146,10 +10519,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     }
   });
 
-  /** 匯出時同一張圖可能要畫在好幾頁上，載一次就好。 */
-  const exportImgCache = useRef<Map<string, HTMLImageElement | null>>(new Map());
-  /* 記憶體吃緊時：沒在存檔就把存檔用的原圖快取清掉 */
-  useEffect(() => registerTrim('grid-export-cache', () => { if (exportStateRef.current !== 'processing') exportImgCache.current.clear(); }), []);
   /**
    * 匯出影片圖層時用的來源：直接拿預覽在播的那個 video 元素，
    * 所以存出來的就是畫面上看到的那一格。
@@ -15162,34 +10531,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setTimeout(on, 3000);
   });
 
-  /** 存成圖片時用完就放掉（見 drawPageLayout 的 release） */
-  /* 12/14 re77（真實素材存檔 JS 大塊 1073MB，其中這裡 884MB／41 張）：以前只從快取拿掉，解碼好的原圖要等網頁自己回收才放 →
-     4800 萬像素一張 190MB，一頁好幾張就疊上去。用完當場放掉解碼像素；下一塊已經先讀的同一張留著給它用 */
-  const nextExportUrl = useRef<string | undefined>(undefined);
-  const dropExportImage = (url: string) => {
-    if (url === nextExportUrl.current) return;
-    const im = exportImgCache.current.get(url); exportImgCache.current.delete(url);
-    if (im) im.removeAttribute('src');
-  };
-  /* 還在讀的那幾張也記著：「先讀下一張」跟「真的要畫時」拿到的是同一次讀取，不會讀兩遍 */
-  const exportImgPending = useRef(new Map<string, Promise<HTMLImageElement | null>>());
-  const loadExportImage = (url: string) => {
-    const cache = exportImgCache.current;
-    if (cache.has(url)) return Promise.resolve(cache.get(url)!);
-    const pending = exportImgPending.current.get(url);
-    if (pending) return pending;
-    const p = new Promise<HTMLImageElement | null>((resolve) => {
-      const i = new Image();
-      i.onload = () => { exportImgPending.current.delete(url); cache.set(url, i); resolve(i); };
-      i.onerror = () => { exportImgPending.current.delete(url); cache.set(url, null); resolve(null); };
-      i.src = url;
-    });
-    exportImgPending.current.set(url, p);
-    return p;
-  };
-  /** 存檔時「畫這一張的同時先讀下一張」：只是先開始讀，不等它 */
-  const prefetchExportImage = (url?: string) => { nextExportUrl.current = url; if (url) void loadExportImage(url); };
-
   /**
    * 匯出時把文字圖層畫上去。字級、字距、行高、換行規則都跟預覽同一套，
    * 位置才會落在一樣的地方。
@@ -15201,7 +10542,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     motionFrame?: ObjectMotionFrame | null,
   ) => {
     const family = fImg.fontFamily || DEFAULT_FONT;
-    await waitForFont(family, fImg.bold ? 700 : 400, !!fImg.italic);
+    await waitForFont(family, fImg.bold ? 700 : 400, !!fImg.italic, fImg.text || '');
 
     const adjustedX = fImg.x;
     const fw = fImg.width * scaleFactor;
@@ -15470,9 +10811,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       ctx.shadowColor = fImg.shapeGlowColor || color;
       for (const r of shapeGlowBlurs(fw, fh)) {
         ctx.shadowBlur = r * gAmt;
+        shadowOnly(ctx, () => {   // 只畫光，本體由後面照常畫一次（跟預覽同一套）
         if (solid && COMPOSITE_SHAPE_KINDS.has(fImg.shape!)) {
           drawCompositeShapeBody(ctx, fImg.shape!, fw, fh, color, fImg.shapeInnerColor || '#FFFFFF', undefined, { innerSize: fImg.shapeInnerSize, outlineWidth: fImg.shapeOutlineWidth });
         } else if (solid) ctx.fill(path); else strokeOutlineBody(ctx, path, fImg.shape, fw, fh, (fImg.shapeTextureBaseW || fImg.width) * scaleFactor, (fImg.shapeTextureBaseH || fImg.height) * scaleFactor);
+        });
       }
       ctx.restore();
     }
@@ -15558,6 +10901,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   previewSeamUnder = previewSeamEdges;
   previewSeamPage = { width: previewW, height: previewH, count: pages.length };
   const drawFloatingLayers = async (
+    sources: ReturnType<typeof createLayoutExportImages>,
     ctx: CanvasRenderingContext2D,
     layers: FloatingImage[],
     scaleFactor: number,
@@ -15655,7 +10999,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         og.clearRect(0, 0, W, H);
         og.save();
         og.translate(W / 2 - cx, H / 2 - cy);
-        await drawFloatingLayers(og, [fImg], scaleFactor, live, null);
+        await drawFloatingLayers(sources, og, [fImg], scaleFactor, live, null);
         og.restore();
 
         const x0 = cx - W / 2;
@@ -15716,8 +11060,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (frame) ctx.restore();
         continue;
       }
-      let img: any = fImg.isVideo ? await loadExportVideo(fImg.src) : await loadExportImage(fImg.src);
-      if (!img) { if (frame) ctx.restore(); continue; }
+      let img: any = fImg.isVideo ? await loadExportVideo(fImg.src) : await sources.load(fImg.src);
+      if (!img) { if (frame) ctx.restore(); throw new Error('Cannot load layout video'); }
       // 存影片時：原生精準讀出的那一格（見 utils/frameExactVideo），沒有就是影片本身
       if (fImg.isVideo) img = currentVideoSource(img);
       /* 影片的構圖是「留著參數、畫的時候才套」（照片是烤成一張新圖）。
@@ -15874,7 +11218,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       if (frame) ctx.restore();
       /* 存成圖片（不是逐格錄影片、也不是一直在重畫的即時預覽）：畫完就把這張原圖放掉，
          同一時間只解開一張。不然 20 幾張圖層的原圖會在存檔時全部同時解開（實測將近 1.5GB） */
-      if (release && !live && !fImg.isVideo && fImg.src) dropExportImage(fImg.src);
+      if (release && !live && !fImg.isVideo && fImg.src) sources.drop(fImg.src);
     }
   };
 
@@ -15906,8 +11250,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      打開「⋯」選單時就先開始算（預熱）：選「預覽」的那一刻多半已經算好，就算還沒好也已經算了一段。
      選單收起來卻沒選預覽，就把算好的丟掉。 */
   type IgBuild = { urls: string[]; live: (LivePage | null)[] } | null;
-  const igWarmRef = useRef<{ p: Promise<IgBuild>; dead: boolean } | null>(null);
-  const buildIgShots = async (): Promise<IgBuild> => {
+  const igWarmRef = useRef<{
+    p: Promise<IgBuild>; controller: AbortController; snapshot: typeof draftSnapshot; claimed: boolean;
+  } | null>(null);
+  const buildIgShots = async (signal: AbortSignal): Promise<IgBuild> => {
     /* 這一疊裡有影片嗎。有的話就走「現場合成」那條路：
        有影片的那幾頁交出一張一直在重畫的畫布，打開的當下就在動。
        不先出靜態圖、背景再用 MediaRecorder 錄一段真正的影片換上去 ——
@@ -15918,16 +11264,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     const needsLivePreview = pages.some((_p, i) => igPageHasVideoRef.current(i)) || anyClassicMotion;
     /* IG 圖片區在 iPhone Retina 上約需 3 倍實體像素。舊的 900px 成品在
        390pt 寬螢幕只有約 2.3 倍，細小圖形會先被壓成低解析再放大。
-       1440px 足以覆蓋 3x 顯示，同時仍遠低於正式匯出的記憶體成本。 */
+       1800px 足以覆蓋 3x 顯示，同時仍遠低於正式匯出的記憶體成本。 */
     const opts = needsLivePreview
-      ? { silent: true as const, previewWidth: 1800, live: true }
-      : { silent: true as const, previewWidth: 1800, stillOnly: true };
+      ? { signal, silent: true as const, previewWidth: 1800, live: true }
+      : { signal, silent: true as const, previewWidth: 1800, stillOnly: true };
     let r = await handleExport(opts);
     let urls = (r && 'urls' in r) ? r.urls : [];
     // 偶爾第一次會算不出來（圖還沒解碼完之類），隔一下再試一次
-    if (!urls.length) {
+    if (!urls.length && !signal.aborted) {
       if (r && 'live' in r && r.live) r.live.forEach(l => l && l.stop());
       await new Promise(res => setTimeout(res, 400));
+      if (signal.aborted) return null;
       r = await handleExport(opts);
       urls = (r && 'urls' in r) ? r.urls : [];
     }
@@ -15936,40 +11283,56 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     /* 先把每一張都解碼完再交給畫面。
        不能拿到網址就立刻 setState，<img> 還在解碼的那幾百毫秒畫面上是空的，
        看起來就是「進 IG 預覽時整片白」。等解碼完再換就沒有那段空窗。 */
-    await Promise.all(urls.map(u => new Promise<void>(res => {
-      const im = new Image();
-      im.onload = () => res();
-      im.onerror = () => res();
-      im.src = u;
-    })));
-    return { urls, live };
+    const build = { urls, live };
+    try {
+      if (!signal.aborted && urls.length === pages.length) {
+        await Promise.all(urls.map(u => {
+          const img = new Image();
+          img.src = u;
+          return img.decode();
+        }));
+        if (!signal.aborted) return build;
+      }
+    } catch { /* 有一頁無法顯示，整批重試或提示使用者。 */ }
+    dropIgBuild(build);
+    return null;
   };
   const dropIgBuild = (b: IgBuild) => { if (!b) return; b.urls.forEach(u => URL.revokeObjectURL(u)); b.live.forEach(l => l && l.stop()); };
   useEffect(() => {
     if (!moreOpen || igPreview || !igPreviewSupported) return;
-    const warm = { p: buildIgShots(), dead: false };
+    const controller = new AbortController();
+    const warm = { p: buildIgShots(controller.signal), controller, snapshot: draftSnapshot, claimed: false };
     igWarmRef.current = warm;
     return () => {
-      // 選單收起來了：是去開預覽就把這一份交給預覽用，不是的話丟掉
-      setTimeout(() => {
-        if (igWarmRef.current !== warm || igPreviewOpeningRef.current) return;
-        igWarmRef.current = null; warm.dead = true;
+      // 同一次 React commit 中，預覽 effect 可接手選單那份工作。
+      queueMicrotask(() => {
+        if (warm.claimed) return;
+        if (igWarmRef.current === warm) igWarmRef.current = null;
+        controller.abort();
         void warm.p.then(dropIgBuild);
-      }, 0);
+      });
     };
-  }, [moreOpen]);
-  const igPreviewOpeningRef = useRef(false);
+  }, [moreOpen, igPreview, igPreviewSupported]);
+  /* 真機測試用：原生選單點不到，直接開關 IG 預覽 */
+  useEffect(() => { (window as any).__abaiQAIgPreview = (on: boolean) => setIgPreview(on); });
   useEffect(() => {
     if (!igPreview) return;
-    igPreviewOpeningRef.current = false;
     let alive = true;
     const stopLive = () => { igLiveRef.current.forEach(l => l && l.stop()); igLiveRef.current = []; };
     const warm = igWarmRef.current;
     igWarmRef.current = null;
+    const useWarm = warm && warm.snapshot === draftSnapshot && !warm.controller.signal.aborted;
+    if (useWarm) warm.claimed = true;
+    const controller = useWarm ? warm.controller : new AbortController();
     (async () => {
-      let b = warm && !warm.dead ? await warm.p : null;
-      if (!b && alive) b = await buildIgShots();
-      if (!alive || !b) { dropIgBuild(b); return; }   // 算不出來就留著備援，不要清成空白
+      let b = useWarm ? await warm.p : null;
+      if (!b && alive) b = await buildIgShots(controller.signal);
+      if (!alive) { dropIgBuild(b); return; }
+      if (!b) {
+        setIgPreview(false);
+        alert('無法完整載入預覽，請檢查照片或影片後重試');
+        return;
+      }
       const { urls, live } = b;
       igShotsRef.current.forEach(u => URL.revokeObjectURL(u));
       igShotsRef.current = urls;
@@ -15978,9 +11341,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setIgShots(urls);
       setIgKinds(urls.map(() => 'image' as const));
       setIgCanvases(urls.map((_u, i) => (live[i] ? live[i]!.canvas : null)));
+      let told = false;
+      live.forEach(l => { if (!l) return; l.onFail = () => {
+        if (!alive) return;
+        setIgCanvases(cs => cs.map(c => (c === l.canvas ? null : c)));   // 換回這一頁的靜態畫面
+        if (!told) { told = true; alert('影片預覽播放失敗，已改顯示靜態畫面。成品不受影響。'); }
+      }; });
     })();
     return () => {
       alive = false;
+      controller.abort();
       stopLive();
       igShotsRef.current.forEach(u => URL.revokeObjectURL(u));
       igShotsRef.current = [];
@@ -16024,7 +11394,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    */
   /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
   const handleExport = async (
-    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean },
+    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean; signal?: AbortSignal },
   ): Promise<{ urls: string[]; kinds: ('image' | 'video')[]; live?: LivePage[] } | void> => {
     if (pages.length === 0) return;
     const silent = !!opts?.silent;
@@ -16033,18 +11403,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setExportState('processing');
       // 按儲存：文字編輯頁一起關掉（存完回來不會還開著）
       setTextSheetId(null); setSelectedFloatingId(null);
+      videoAbortRef.current = false;
     }
-    videoAbortRef.current = false;
-    /* 這一輪的號碼。使用者按「取消匯出」時號碼會被推走，cancelled() 就成立。
-       silent（背景）那幾輪永遠是 false —— 它們沒有取消鍵，也不該被取消。 */
+    // 取消存檔與關閉預覽各有自己的訊號，不相互覆寫。
     const runId = silent ? -1 : ++exportRunRef.current;
-    const cancelled = () => !silent && exportRunRef.current !== runId;
+    const cancelled = () => opts?.signal?.aborted || (!silent && exportRunRef.current !== runId);
     /** 已經產出的網址在中途放棄時要收回去，不然那幾個 blob 會一直留在記憶體 */
     const dropUrls = (list: string[]) => { list.forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } }); };
     /* live = true：有影片的那幾頁不錄影，改成交出一張「一直在重畫的畫布」
        （IG 預覽用）。那幾頁照樣也會出一張靜態圖當底，畫布還沒接上時先頂著。 */
     const live = !!opts?.live;
     const livePages: LivePage[] = [];
+    const sources = createLayoutExportImages();
+    if (cancelled()) return;
+    opts?.signal?.addEventListener('abort', sources.dispose, { once: true });
+    const { load: loadExportImage, prefetch: prefetchExportImage, drop: dropExportImage } = sources;
+    const urls: string[] = [];
+    const previewOf: Record<string, string> = {};
+    let published = false;
+    let running = 0;
     let mainCanvas: HTMLCanvasElement | null = null;
 
     try {
@@ -16078,10 +11455,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         if (f.text !== undefined) {
           const family = f.sym ? SYMBOL_FONT : f.fontFamily || DEFAULT_FONT;
           ensureFont(family);
-          await waitForFont(family, f.bold ? 700 : 400, !!f.italic);
+          await waitForFont(family, f.bold ? 700 : 400, !!f.italic, f.text || '');
           continue;
         }
         if (f.shape) continue;
+        if (cancelled()) return;
         const d = f.isVideo ? await getVideoDimensions(f.src) : await getImageDimensions(f.src);
         // 圖層在版面上只佔一部分寬度，換算回整頁需要的解析度
         const frac = Math.max(0.05, (f.width * f.scale) / previewW);
@@ -16443,7 +11821,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               const frame = motionAt === undefined || !hasConfiguredMotion(fImg)
                 ? null
                 : frameForItem(fImg, i, motionAt);
-              await drawFloatingLayers(c, [fImg], scaleFactor, live, frame, motionAt === undefined);
+              await drawFloatingLayers(sources, c, [fImg], scaleFactor, live, frame, motionAt === undefined);
             } finally {
               c.restore();
             }
@@ -16620,12 +11998,17 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               audioSources: vids.length ? vids : undefined,   // 原聲：App 裡原生編碼時混進成品（這一頁上的影片）
             });
             /* 播不出來的檔案不交出去：當作這條路失敗，改走下面的即時錄影 */
-            if (blob && !videoAbortRef.current && !cancelled() && !(await isPlayableVideo(blob))) blob = null;
+            if (blob && !videoAbortRef.current && !cancelled() && !(await videoReachesEnd(blob, dur))) {
+              throw new IncompleteVideoError(`第 ${pageIdx + 1} 頁影片不完整，請重試`);
+            }
             if (blob || videoAbortRef.current || cancelled()) {
               vidDone++;
               return blob ? URL.createObjectURL(blob) : '';
             }
-          } catch { /* 編碼器中途失敗：退回即時錄影 */ }
+          } catch (error) {
+            if (error instanceof IncompleteVideoError) throw error;
+            // 編碼器不可用時保留既有即時錄影路徑。
+          }
           finally {
             vids.forEach((v, i) => { if (wasPlaying[i]) { try { v.play().catch(() => {}); } catch { /* ignore */ } } });
           }
@@ -16639,22 +12022,27 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           ({ rc, composite, dur, vids } = await preparePageVideo(pageIdx, pageLeft, true));
         }
 
+        if (typeof MediaRecorder === 'undefined') throw new Error('此裝置無法錄製影片');
         const mime = collageVideoMime(videoExportFormat);
         if(!mime)throw Error('此裝置不支援所選的影片格式');
         const stream = rc.captureStream(videoExportFps||preferredVideoFrameRate(vids));
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrateFor(rc.width, rc.height, videoExportFps || preferredVideoFrameRate(vids)) });
-        const chunks: Blob[] = [];
-        rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-        const done = new Promise<Blob>(res => { rec.onstop = () => res(new Blob(chunks, { type: mime || 'video/webm' })); });
+        const finishRecording = collectRecording(rec, mime);
         rec.start();
         // 錄影開始之後才播，第一帧才會剛好是影片的第 0 秒
         vids.forEach(v => { try { v.play().catch(() => {}); } catch { /* ignore */ } });
 
         const t0 = performance.now();
-        await new Promise<void>(resolve => {
+        await new Promise<void>((resolve, reject) => {
           const frame = async () => {
             const el = performance.now() - t0;
-            await composite(el / 1000);
+            try { await composite(el / 1000); }
+            catch (error) {
+              if (rec.state !== 'inactive') rec.stop();
+              stream.getTracks().forEach(track => track.stop());
+              reject(error);
+              return;
+            }
             // 整批的進度＝(已錄完的頁數 + 這一頁錄到幾成) ÷ 總共要錄的頁數
             const local = Math.max(0, Math.min(1, el / (dur * 1000)));
             setVideoProg(Math.max(0, Math.min(1, (vidDone + local) / Math.max(1, vidTotal))));
@@ -16663,14 +12051,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           };
           requestAnimationFrame(frame);
         });
-        rec.stop();
-        /* onstop 不回來的時候（編碼器被系統收走就會這樣）就拿手上已經收到的
-           片段湊一段出來 —— 不要讓整個匯出停在那裡。 */
-        const blob = await Promise.race([
-          done,
-          new Promise<Blob>(res => setTimeout(
-            () => res(new Blob(chunks, { type: mime || 'video/webm' })), 8000)),
-        ]);
+        if (rec.state !== 'inactive') rec.stop();
+        stream.getTracks().forEach(track => track.stop());
+        if (videoAbortRef.current || cancelled()) return '';
+        const blob = await finishRecording();
+        if (!await videoReachesEnd(blob, dur)) throw new Error(`第 ${pageIdx + 1} 頁影片不完整，請重試`);
         vidDone++;
         return URL.createObjectURL(blob);
       };
@@ -16688,26 +12073,38 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const livePageCanvas = async (pageIdx: number, pageLeft: number) => {
         const { rc, composite, vids } = await preparePageVideo(pageIdx, pageLeft);
         vids.forEach(v => { try { v.play().catch(() => {}); } catch { /* ignore */ } });
-        let alive = true, busy = false, raf = 0;
+        let alive = true, busy = false, raf = 0, fails = 0;
         const started = performance.now();
+        /* 偶爾一格合成失敗：下一格照常再畫（會自己恢復）；連續 3 格都失敗就停下不再空轉，改回靜態畫面並告知（R16） */
+        const page: NonNullable<LivePage> = { canvas: rc, stop: () => {
+          if (!alive) return;                     // 停幾次都只釋放一次
+          alive = false;
+          cancelAnimationFrame(raf);
+          rc.width = rc.height = 0;
+          if (--running === 0) { sources.dispose(); const qa = (window as any).__abaiLiveQA; if (qa) qa.disposed++; }
+        } };
         const tick = () => {
           if (!alive) return;
           raf = requestAnimationFrame(tick);
           if (busy) return;                       // 上一格還沒畫完就跳過，不要堆積
           busy = true;
-          composite((performance.now() - started) / 1000).catch(() => { /* ignore */ }).then(() => { busy = false; });
+          const qa = (window as any).__abaiLiveQA; if (qa) qa.calls++;
+          const draw = qa?.failNext > 0 ? (qa.failNext--, Promise.reject(new Error('qa'))) : composite((performance.now() - started) / 1000);
+          draw.then(() => { fails = 0; }, () => {
+            if (++fails >= 3 && alive) { page.failed = true; page.stop(); try { page.onFail?.(); } catch { /* */ } }
+          }).then(() => { busy = false; });
         };
         raf = requestAnimationFrame(tick);
-        return { canvas: rc, stop: () => { alive = false; cancelAnimationFrame(raf); } };
+        running++;
+        return page;
       };
 
       // 每頁各自輸出一張畫布：解析度不再被頁數瓜分，跨頁的東西靠平移座標接續。
-      setVideoProg(null);
-      setVideoLabel('正在匯出成品');
-      const urls: string[] = [];
+      if (!silent) {
+        setVideoProg(null);
+        setVideoLabel('正在匯出成品');
+      }
       const kinds: ('image' | 'video')[] = [];
-      /** 分塊存的那幾頁：存好頁面顯示用的小張（成品太大，網頁整張解開很吃記憶體） */
-      const previewOf: Record<string, string> = {};
       /**
        * 這一頁上面真的有影片嗎。
        * 留 0.5px 的容差：滿版的影片剛好切齊頁面邊界，浮點誤差會讓隔壁那一頁
@@ -16726,7 +12123,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
          有影片也有圖片 → 文案「正在匯出成品」。 */
       /* live 那條路不錄影（改成現場合成），所以也沒有「錄到第幾成」可言 —— 算 0。 */
       const videoPages = (stillOnly || live) ? 0 : pages.reduce(
-        (n, _p, i) => n + (pageHasVideo(i) && typeof MediaRecorder !== 'undefined' ? 1 : 0), 0);
+        (n, _p, i) => n + (pageHasVideo(i) ? 1 : 0), 0);
       vidTotal = videoPages;
       /* stillOnly 時根本不會去錄影片，那個進度畫面就不能跳出來
          （它是整片蓋住的一層，閃一下很明顯）。 */
@@ -16738,14 +12135,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       // 有影片的那一頁輸出影片、沒有影片的那一頁照舊輸出無損 PNG，各出各的
       for (let pageIdx = 0; pageIdx < pages.length; pageIdx++) {
         // 按了取消就別再做下一頁 —— 多頁時剩下的每一頁都要再等一輪錄影
-        if (cancelled()) { dropUrls(urls); livePages.forEach(l => l && l.stop()); setVideoProg(null); return; }
+        if (cancelled()) return;
         const pageLeft = pageIdx * targetW;
         const hasVideo = pageHasVideo(pageIdx);
         if (hasVideo && live) {
           // 現場合成：畫布留給呼叫端，這一頁再往下走一次，出一張靜態圖當底
-          try { livePages[pageIdx] = await livePageCanvas(pageIdx, pageLeft); }
-          catch { livePages[pageIdx] = null; }
-        } else if (hasVideo && !stillOnly && typeof MediaRecorder !== 'undefined') {
+          livePages[pageIdx] = await livePageCanvas(pageIdx, pageLeft);
+        } else if (hasVideo && !stillOnly) {
           urls.push(await recordPageVideo(pageIdx, pageLeft));
           kinds.push('video');
           continue;
@@ -16770,7 +12166,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           }, imageExportFormat === 'jpg' ? 'jpeg' : imageExportFormat, imageExportFormat === 'jpg' ? 1 : 0.97);
           if (!res) {
             stabilityLog(`版面分塊存檔沒成功，改用整張存（${targetW}×${targetH}）：${lastTiledFailure}`);
-            dropUrls(urls); Object.keys(previewOf).map(k => previewOf[k]).forEach(u => { try { URL.revokeObjectURL(u); } catch { /* ignore */ } });
             return handleExport({ ...opts, noTile: true });
           }
           stabilityLog(`ℹ️ 版面分塊存檔：第 ${pageIdx + 1} 頁 ${targetW}×${targetH}（${(targetW * targetH / 1e6).toFixed(1)}MP）`);
@@ -16792,6 +12187,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         for (const [n, job] of onPage.entries()) {
           // 畫這一層的同時先讀下一層的第一張原圖（見 prefetchExportImage）
           prefetchExportImage(onPage[n + 1]?.firstUrl);
+          if (cancelled()) return;
           await job.run(ctx);
         }
         ctx.restore();
@@ -16807,40 +12203,328 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       }
 
       if (urls.length === 0) throw new Error('Blob creation failed');
-      setVideoProg(null);                      // 錄完了，進度畫面收掉
-      if (silent) return { urls, kinds, live: live ? livePages : undefined };
-      /* 使用者在這一輪跑完之前按了「取消匯出」：留在編輯頁，
-         成品直接丟掉（畫面早就退回 idle 了，這裡不要再去動它）。 */
-      if (cancelled()) { dropUrls(urls); return; }
+      if (cancelled()) return;
+      if (silent) {
+        published = true;
+        return { urls, kinds, live: live ? livePages : undefined };
+      }
+      setVideoProg(null);
       finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
       Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
       finalPreviewsRef.current = previewOf; setFinalPreviews(previewOf);
       finalImagesRef.current = urls;
       setFinalImages(urls);
       setFinalKinds(kinds);
+      published = true;
+      setArchiveFailed(false);
       setExportState('success');
+      const snapshot = latestDraftRef.current;
+      const id = projectIdRef.current;
+      const done = archiveLayoutProject(snapshot, id);
+      archivedOutputRef.current = { output: urls[0], done, id };
+      void done.then(ok => {
+        if (exportRunRef.current === runId) setArchiveFailed(!ok);
+      });
     } catch (err) {
-      console.error(err);
-      setVideoProg(null);
-      livePages.forEach(l => l && l.stop());
-      if (silent) return;
-      // 取消掉的那一輪半路壞掉是正常的（來源被收走），不要再彈一次失敗
       if (cancelled()) return;
+      console.error(err);
+      if (silent) return;
+      setVideoProg(null);
       alert('存檔失敗，請重試');
       setExportState('idle');
     } finally {
-      /* 這次匯出讀進來的原圖全部放掉（一直開著的即時預覽畫布還要用，那種才留著）。
-         這個快取一定要清：不清的話匯出過一次之後，每一張原圖都永遠留在記憶體裡 */
-      if (!live) { for (const im of exportImgCache.current.values()) im?.removeAttribute('src'); exportImgCache.current.clear(); nextExportUrl.current = undefined; }
-      /* 成品那張原尺寸畫布（9:16 高解析度約 30～60MB）編碼完就沒用了：立刻還回去，不等回收 */
+      if (!published) {
+        dropUrls(urls);
+        dropUrls(Object.values(previewOf));
+        livePages.forEach(l => l?.stop());
+      }
+      opts?.signal?.removeEventListener('abort', sources.dispose);
+      if (!running) sources.dispose();
       if (mainCanvas) mainCanvas.width = mainCanvas.height = 0;
     }
   };
   /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
   if (import.meta.env.DEV) (window as any).__abaiLayoutExportProbe = handleExport;
+  /* 實機測試掛勾（R27 文字跨頁接縫）：只讀狀態、叫既有的新增文字與靜音匯出，不改任何流程；離開拼圖就拿掉 */
+  useEffect(() => {
+    (window as any).__abaiLayoutQA = {
+      pageAction: (idx: number, id: string) => crossPageActionQA.current(idx, id),
+      stack: () => stackQA.current(),
+      raiseLayout: (id: string) => moveInStackQA.current('layout', id, 1),
+      importMedia: (files: File[]) => importCrossMediaQA.current(files),
+      pages: () => pages.length, previewW, previewH,
+      /* 僅供專業測試：把合成測試浮圖填進指定的空佈局 */
+      filledTestLayout: (id: string) => !floatingImages.length && pages.some(p => p.layouts.some(l =>
+        l.id === id && l.images.length > 0 && l.images.every(c => c.url && c.naturalWidth && c.naturalHeight))),
+      fillTestLayout: async (id: string, files: File[]) => {
+        /* 只在專業測試進行中可用（測試會先掛上 __abaiQAFiles）；一般使用時呼叫一律拒絕 */
+        if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試');
+        const layout = pages.flatMap(p => p.layouts).find(l => l.id === id);
+        if (!layout || !layout.images.length || layout.images.some(c => c.url) ||
+            !files.length || floatingImages.length !== files.length || floatingImages.some(f => !f.src || f.text || f.sym))
+          throw Error('需空白佈局與完整測試照片');
+        const pics = await Promise.all(floatingImages.map(async (f, i) => {
+          const img = new Image();
+          try {
+            img.src = f.src;
+            await img.decode();
+            return {url: f.src, file: files[i], naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight};
+          } finally { img.removeAttribute('src'); }
+        }));
+        setPages(ps => ps.map(p => ({...p, layouts: p.layouts.map(l => l.id !== id ? l : {
+          ...l, images: l.images.map((c, i) => ({...c, ...pics[i % pics.length]}))
+        })})));
+        setFloatingImages([]);
+      },
+      /* 12/21 只讀：佈局每一格現在是哪張照片（長按互換測試核對兩格有沒有對調） */
+      cellUrls: (id: string) => pages.flatMap(p => p.layouts).find(l => l.id === id)?.images.map(c => c.url || '') ?? [],
+      addPage: () => addPageBtnRef.current?.click(),
+      addText: (init?: Partial<FloatingImage>) => handleAddTextLayer(init),
+      floats: () => floatingImages.map(f => ({ id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, text: f.text })),
+      exportStill: () => handleExport({ silent: true, stillOnly: true }),
+    };
+  });
+  useEffect(() => () => { delete (window as any).__abaiLayoutQA; }, []);
 
+  const crossSelected = floatingImages.find(f => f.id === selectedFloatingId);
+  const crossHasSelection = !!(selectedFloatingId || selectedLayoutId || selectedBrushId);
+  const crossToolLabel = crossSelected?.sym ? '符號' : crossSelected?.text !== undefined ? '文字' : crossSelected?.shape ? '貼圖' : crossSelected?.isVideo ? '影片' : selectedLayoutId && selectedIndex === null ? '佈局' : '圖片';
+  const crossClose = () => {
+    clearTimeout(crossCloseTimer.current);setCrossClosing(false);if(!crossPanelState.current.closing)stopPreviewForModeChange();
+    setTextSheetId(null); setInlineEditId(null); setColorPickerActive(false);
+    setActiveTab('ratio'); setCrossPanel('none');
+  };
+  const crossDismiss=()=>{
+    if(crossClosing)return;
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches){crossClose();return;}
+    stopInertia();panRef.current=null;setCrossClosing(true);
+    crossCloseTimer.current=window.setTimeout(crossClose,CROSS_SHEET_MS+100);
+  };
+  const crossDeselect = () => {
+    crossClose(); setSelectedFloatingId(null); setSelectedLayoutId(null); setSelectedIndex(null); setSelectedBrushId(null);
+  };
+  const crossOpen = (id: typeof activeTab, sub: typeof addSub = 'root') => {
+    clearTimeout(crossCloseTimer.current);setCrossClosing(false);
+    if (id !== activeTab) stopPreviewForModeChange();
+    if (id === 'motion') {
+      deferHeavyWork(1500);
+      setSelectedFloatingId(null); setSelectedBrushId(null); setSelectedIndex(null); setSelectedLayoutId(null);
+      if (crossSelected && !crossSelected.isVideo) chooseMotionTarget(crossSelected.id);
+    }
+    setActiveTab(id); setCrossPanel('tools');
+    if (id === 'add') setAddSub(sub);
+    if (id === 'color') setColorPickerActive(true);
+    if (id === 'adjust' && crossSelected?.text !== undefined && !crossSelected.sym) setTextSheetId(crossSelected.id);
+  };
+  const crossOpenLayers = () => { crossClose(); setCrossPanel('layers'); };
+  const crossOpenMedia = () => { crossClose(); setCrossPanel('media'); };
+  const crossChooseLayer = (kind: 'float' | 'layout', id: string) => {
+    crossClose(); setSelectedBrushId(null); setSelectedIndex(null);
+    if (kind === 'float') { setSelectedFloatingId(id); setSelectedLayoutId(null); }
+    else {
+      const page = pages.findIndex(p => p.layouts.some(l => l.id === id));
+      if (page >= 0) handleSwitchPage(page);
+      setSelectedFloatingId(null); setSelectedLayoutId(id);
+    }
+  };
+  const crossElement = (name: string) => gridRootRef.current?.querySelector<HTMLElement>(`[data-cross-ui="${name}"]`) ?? null;
+  const crossClick = (name: string) => {
+    if(name==='menu-background') return crossOpen('color');
+    if(name==='menu-ratio') return crossOpen('ratio');
+    if(name==='menu-pages') return crossOpen('pages');
+    if(name==='menu-motion') return crossOpen('motion');
+    if(name==='menu-preview') {setIgPreview(true);return;}
+    if(name==='menu-snap-on'||name==='menu-snap-off') {
+      const enabled=name==='menu-snap-on'; enableSnappingRef.current=enabled; setEnableSnapping(enabled);
+      if(!enabled){layoutScaleSnapRef.current=null;setActiveGuidelines([]);}return;
+    }
+    crossElement(name)?.click();
+  };
+  const crossPickerOpen=useSyncExternalStore(watchMediaPicker,isMediaPickerOpen,()=>false);
+  const crossIsHeaderActive = !crossPickerOpen && draftReady && exportState === 'idle' && !igPreview && !composeState && !inlineEditId && !moreOpen && !exportOptionsOpen;
+  const crossIdle = crossPanel === 'none' && !crossHasSelection && !composeState;
+  /* 欄位一開始降下去，工具列就從下面滑上來接（不等欄位完全收完）；選中東西時工具列不變，要做的事都在物件旁邊的白色膠囊 */
+  const crossDockActive = crossIsHeaderActive && !composeState && (crossPanel === 'none' || crossClosing);
+  const crossDockGlass = useNativeGlass('crosspage-dock-v4', crossDockActive, () => [
+    {kind:'capsule',el:crossElement('dock-main'),pad:5,buttons:[
+      {id:'media',symbol:'abai.dock.media',accessibilityLabel:'媒體'},
+      {id:'layout',symbol:'abai.dock.layout',accessibilityLabel:'佈局'},
+      {id:'text',symbol:'abai.dock.text',accessibilityLabel:'文字'},
+      {id:'materials',symbol:'abai.dock.materials',accessibilityLabel:'元素'},
+      {id:'background',symbol:'abai.dock.background',accessibilityLabel:'顏色'},
+      {id:'motion',symbol:'abai.dock.motion',accessibilityLabel:'動畫'},
+      {id:'ratio',symbol:'abai.dock.ratio',accessibilityLabel:'比例'},
+    ]},
+  ], crossClick, [], 0, hiding => hiding ? (crossPanel !== 'none' ? CROSS_DOCK_EXIT : null) : crossClosing ? CROSS_DOCK_ENTER : { ...CROSS_DOCK_ENTER, delay: 0 });
+  /* 有原生工具列時，網頁那排從頭到尾不露面（只負責給位置），才不會兩種材質中途交換 */
+  const crossNativeDock = crossDockGlass.native && crossIsHeaderActive && !composeState;
+  const crossSectionTitle = crossPanel === 'layers' ? '圖層' : crossPanel === 'media' ? '媒體' : activeTab==='add'&&addSub!=='root' ? (addSub==='symbol'?'符號':'貼圖') :
+    ({ratio:'比例', pages:'頁面',add:'新增圖層',layout:'佈局',adjust:crossToolLabel+'編輯',color:'顏色',motion:'動畫',brush:'畫筆'} as Record<string,string>)[activeTab];
+
+  const crossPageMode = crossPanel==='tools' && activeTab==='pages';
+  const crossPageActions = (idx:number) => {
+    const count=pages.length;
+    return [
+      ...(count<25?[{id:'left',title:'向左新增',symbol:'rectangle.portrait.badge.plus'},{id:'right',title:'向右新增',symbol:'rectangle.portrait.badge.plus'},{id:'duplicate',title:'複製',symbol:'plus.square.on.square'}]:[]),
+      {id:'move-left',title:'向左移動',symbol:'arrow.left.square',enabled:idx>0},
+      {id:'move-right',title:'向右移動',symbol:'arrow.right.square',enabled:idx<count-1},
+      ...(count>1?[{id:'delete',title:'刪除',symbol:'trash',destructive:true}]:[])
+    ];
+  };
+  const crossScrollTo=(idx:number,animate=true,done?:()=>void)=>{
+    const viewport=containerRef.current;if(!viewport){done?.();return;}
+    if(crossScrollFrame.current)cancelAnimationFrame(crossScrollFrame.current);
+    const from=viewport.scrollLeft, to=Math.max(0,Math.min(viewport.scrollWidth-viewport.clientWidth,pageScrollLeft(idx,viewport.clientWidth,kRef.current)));
+    if(!animate||Math.abs(to-from)<.5||window.matchMedia('(prefers-reduced-motion: reduce)').matches){viewport.scrollLeft=to;positionPageCtls();done?.();return;}
+    const start=performance.now(),duration=330;
+    const tick=(now:number)=>{const t=Math.min(1,(now-start)/duration),ease=1-Math.pow(1-t,3);viewport.scrollLeft=from+(to-from)*ease;positionPageCtls();
+      if(t<1)crossScrollFrame.current=requestAnimationFrame(tick);
+      else{crossScrollFrame.current=undefined;done?.();}};
+    crossScrollFrame.current=requestAnimationFrame(tick);
+  };
+  /* 刪頁：按下去那一格就刪掉，其他頁從原本的位置滑過來補上（220 毫秒，跟排序放手同一條曲線）。
+     以前先捲開 0.33 秒、再等 0.04 秒才真的刪 → 感覺慢半拍。 */
+  const crossRemovePage=(idx:number)=>{
+    if(crossPageBusy.current||dragIdxRef.current!==null||pages.length<=1||idx<0||idx>=pages.length)return;
+    const deletionID=pages[idx].id, currentID=pages[activePageIndex]?.id, viewport=containerRef.current;
+    const target=currentID!==deletionID&&currentID?currentID:pages[idx>0?idx-1:idx+1].id;
+    if(crossScrollFrame.current){cancelAnimationFrame(crossScrollFrame.current);crossScrollFrame.current=undefined;}
+    cancelAnimationFrame(settleFrameRef.current);
+    crossPageBusy.current=true;
+    crossPageScrollPending.current={target,removed:{idx,scroll:viewport?.scrollLeft??0,ids:pages.map(p=>p.id)}};
+    handleDeletePage(idx);
+  };
+  useLayoutEffect(()=>{
+    const pending=crossPageScrollPending.current,viewport=containerRef.current;
+    if(!pending||!viewport)return;
+    crossPageScrollPending.current=null;
+    const target=pages.findIndex(p=>p.id===pending.target);
+    if(pending.removed){
+      const before=pending.removed,k=Math.max(.01,kRef.current);
+      const finish=()=>{pageSlideRef.current=0;setDragSettle(null);setCrossDirectSort(false);crossPageBusy.current=false;};
+      if(target<0){finish();return;}
+      viewport.scrollLeft=Math.max(0,pageScrollLeft(target,viewport.clientWidth,kRef.current));
+      setActivePageIndex(target);
+      /* 每一頁現在該在的位置跟剛剛螢幕上的位置差多少：先停在原處，再滑到定位 */
+      const scrolled=(viewport.scrollLeft-before.scroll)/k;
+      const from=pages.map((p,i)=>(before.ids.indexOf(p.id)-i)*previewW+scrolled);
+      if(window.matchMedia('(prefers-reduced-motion: reduce)').matches||from.every(x=>Math.abs(x)<.5)){finish();positionPageCtls();return;}
+      const pose=(q:number)=>{pageSlideRef.current=from[from.length-1]*q;setDragSettle({page:-1,x:0,s:1,ease:true,slide:from.map(x=>x*q)});};
+      setCrossDirectSort(true);pose(1);positionPageCtls();
+      /* 照片、文字跟頁面同一格就位（不等下一格） */
+      const settlePhotos=()=>pagesContainerRef.current?.parentElement?.dispatchEvent(new Event('abai-preview-transform'));
+      let start=0;
+      const tick=(now:number)=>{
+        if(!start)start=now;
+        const t=Math.min(1,(now-start)/220);
+        flushSync(()=>{if(t<1)pose(Math.pow(1-t,3));else finish();});
+        settlePhotos();
+        positionPageCtls();
+        settleFrameRef.current=t<1?requestAnimationFrame(tick):0;
+      };
+      settleFrameRef.current=requestAnimationFrame(tick);
+      return;
+    }
+    if(target<0)return;
+    if(pending.anchor){const index=pages.findIndex(p=>p.id===pending.anchor);if(index>=0){viewport.scrollLeft=Math.max(0,pageScrollLeft(index,viewport.clientWidth,kRef.current)+(pending.anchorOffset||0));positionPageCtls();}}
+    const r=requestAnimationFrame(()=>crossScrollTo(target,true,()=>setActivePageIndex(target)));
+    return()=>cancelAnimationFrame(r);
+  },[pageOrderKey]);
+  const crossPageAction=(idx:number,id:string)=>{
+    setCrossPageFallback(null);if(crossPageBusy.current||idx<0||idx>=pages.length)return;
+    if(id==='move-left'||id==='move-right'){handleMovePage(idx,idx+(id==='move-left'?-1:1));return;}
+    if(id==='delete'){crossRemovePage(idx);return;}
+    if(!['left','right','duplicate'].includes(id)||pages.length>=25)return;
+    const insert=idx+(id==='left'?0:1), duplicate=id==='duplicate', stride=previewW, source=pages[idx];
+    const uid=(prefix:string)=>prefix+'-'+crypto.randomUUID();
+    const cloneLayout=(l:LayoutItem):LayoutItem=>({...l,id:uid('layout'),t:{...l.t},images:l.images.map(cell=>({...cell,id:uid('cell')}))});
+    const next:PageConfig= duplicate ? {...source,id:uid('page'),layouts:restackCopiedLayouts(source.layouts,floatingImages.flatMap((f,i)=>pageOfFloating(f,stride,pages.length)===idx?[i]:[]),floatingImages.length).map(cloneLayout)} : {id:uid('page'),bgColor:source.bgColor,layouts:[]};
+    const viewport=containerRef.current;
+    const oldAnchor=pages[activePageIndex]?.id;
+    crossPageScrollPending.current={target:next.id,anchor:oldAnchor,anchorOffset:viewport?viewport.scrollLeft-pageScrollLeft(activePageIndex,viewport.clientWidth,kRef.current):0};
+    setPages(prev=>[...prev.slice(0,insert),next,...prev.slice(insert)]);
+    setFloatingImages(prev=>{
+      const shifted=prev.map(f=>pageOfFloating(f,stride,pages.length)>=insert?{...f,x:f.x+stride}:f);
+      if(!duplicate)return shifted;
+      return [...shifted,...prev.filter(f=>pageOfFloating(f,stride,pages.length)===idx).map(f=>({...f,id:uid('float'),x:f.x+(insert-idx)*stride}))];
+    });
+    setBrushStrokes(prev=>{
+      const own=(b:ClassicBrushStroke)=>Math.max(0,Math.min(pages.length-1,Math.floor((b.points[0]?.x??0)/stride)));
+      const shift=(b:ClassicBrushStroke,dx:number)=>({...b,points:b.points.map(p=>({...p,x:p.x+dx}))});
+      const shifted=prev.map(b=>own(b)>=insert?shift(b,stride):b);
+      return duplicate?[...shifted,...prev.filter(b=>own(b)===idx).map(b=>({...shift(b,(insert-idx)*stride),id:uid('brush')}))]:shifted;
+    });
+    setActivePageIndex(insert); haptic('tick');
+  };
+  stackQA.current=()=>pages.map((p,i)=>({id:p.id,order:layerStack.filter(l=>l.kind==='layout'?p.layouts.some(x=>x.id===l.id):floatingImages.some(f=>f.id===l.id&&pageOfFloating(f,previewW,pages.length)===i)).map(l=>l.kind)}));
+  crossPageActionQA.current=crossPageAction;moveInStackQA.current=moveInStack;importCrossMediaQA.current=importCrossMedia;
+  const crossOpenPageMenu=(e:React.MouseEvent,idx:number)=>{
+    e.stopPropagation();const anchor=e.currentTarget as HTMLElement;
+    const items=crossPageActions(idx).map(a=>({...a,type:'action' as const}));
+    const r=anchor.getBoundingClientRect();setCrossPageFallback({idx,x:Math.max(8,Math.min(innerWidth-233,r.left+r.width/2-112)),y:Math.max(8,Math.min(innerHeight-items.length*44-24,r.top-items.length*44-10))});
+  };
+  const crossPageButtonsVisible=activeTab!=='motion' && crossPanel==='none' && (!crossDirectSort||!!dragSettle?.slide) && (crossIdle||pages.length>1);
+  const crossNativePageReady = useCrosspageNativeControls(crossIsHeaderActive && !crossPageFallback, gridRootRef,
+    id=>{const idx=pages.findIndex(p=>p.id===id);return idx<0?[]:crossPageActions(idx).map(a=>({...a,id:'page-action:'+id+':'+a.id}));},
+    id=>{const [,pageID,action]=id.split(':');const idx=pages.findIndex(p=>p.id===pageID);if(idx>=0)crossPageAction(idx,action);},
+    pageOrderKey, crossPageButtonsVisible, activeTab!=='motion',pageDragIdx===null?null:pages[pageDragIdx]?.id??null,
+    (id,phase,x)=>{const pageID=id.slice(5);const idx=pagesRef.current.findIndex(p=>p.id===pageID);
+      if(phase==='begin')beginDirectPageDrag(idx,x);
+      else if(phase==='move')moveDirectPageDrag(x);
+      else if(phase==='end'){moveDirectPageDrag(x);endDirectPageDrag();}
+      else if(phase==='cancel')endDirectPageDrag(true);
+    });
+  useLayoutEffect(()=>{const r=requestAnimationFrame(positionPageCtls);return()=>cancelAnimationFrame(r);},[crossIdle,crossPageMode,crossPageButtonsVisible,pages.length,pageDragIdx,pageDragShift,dragSettle,positionPageCtls]);
+  const crossIdleHeight = `calc(52px + env(safe-area-inset-bottom, 0px))`;
+  // The earlier editor used around 304pt. Allocate only what the active tool needs.
+  const crossPanelBodyHeight = crossPanel==='media'?150:crossPanel==='layers'?225:
+    activeTab==='ratio'?182:activeTab==='layout'?258:activeTab==='add'?(addSub==='root'?224:268):
+    activeTab==='color'?(colorSub!=='bg'?228:patternType==='none'?275:304):
+    activeTab==='adjust'?(textEditMode?316:304):
+    activeTab==='motion'?304:290;
+  const crossPhotoPanel = crossPanel==='tools' && imageEditMode;
+  // Scrollable sheets use the complete surface. Header is a floating blur overlay
+  // and the safe area is scroll-content padding, never a stationary black strip.
+  const crossFullScroll = crossPanel!=='none' && !crossPageMode && !crossPhotoPanel;
+
+  // Old photo editor: 80pt slider + 96pt tools + 71pt category bar, and header.
+  // Keep its exact bottom-based geometry. The category bar already reserves the home indicator.
+  const crossPhotoPanelHeight='max(calc(36dvh - 6px), 304px)';
+  const crossHeight = crossPhotoPanel ? crossPhotoPanelHeight : crossPageMode ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : crossPanel==='none' ? crossIdleHeight
+    : `min(calc(${crossPanelBodyHeight}px + env(safe-area-inset-bottom,0px)), calc(41dvh + env(safe-area-inset-bottom,0px)))`;
+
+  // Measure after the spacer commits, before the browser paints. No second animation
+  // target from the previous, shorter viewport during dismissal.
+  useLayoutEffect(()=>{
+    const el=containerRef.current;if(!el)return;
+    const style=getComputedStyle(el);
+    const height=el.clientHeight-parseFloat(style.paddingTop||'0')-parseFloat(style.paddingBottom||'0');
+    const width=el.clientWidth-parseFloat(style.paddingLeft||'0')-parseFloat(style.paddingRight||'0');
+    if(height<=0||width<=0)return;
+    if(crossPanel==='none'||crossClosing)idleViewportHeight.current=height;
+    setContainerSize(v=>v.width===width&&v.height===height?v:{width,height});
+  },[crossHeight,crossIdleHeight,crossClosing,crossPanel]);
+  const crossToolBodyRef=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(crossFullScroll&&crossToolBodyRef.current)crossToolBodyRef.current.scrollTop=0;
+  },[crossPanel,activeTab,addSub,colorSub,crossFullScroll]);
+  const [crossSheetSettled,setCrossSheetSettled]=useState(false);
+  useLayoutEffect(()=>{
+    setCrossSheetSettled(false);
+    if(crossPanel==='none'||crossClosing)return;
+    const timer=window.setTimeout(()=>setCrossSheetSettled(true),CROSS_SHEET_MS);
+    return()=>clearTimeout(timer);
+  },[crossPanel,crossClosing]);
+  const nativeSheetReady=useCrosspageNativeSheet(!crossPickerOpen&&draftReady&&exportState==='idle'&&!igPreview&&!composeState&&!inlineEditId&&crossPanel!=='none'&&!crossPageMode,gridRootRef,
+    [crossPanel,activeTab,addSub,selectedRatio,isLandscape,crossClosing,crossHeight].join('|'),!crossClosing,
+    id=>{
+      if(id==='close')crossDismiss();
+      else if(id.startsWith('material:'))setAddSub(id==='material:shape'?'shape':'symbol');
+      else if(id.startsWith('ratio:'))changePageShape(id.slice(6));
+      else if(id.startsWith('orientation:'))changePageShape(selectedRatio,id==='orientation:landscape');
+    });
   return (
-    <div ref={gridRootRef} className="safe-top flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden">
+    <div ref={gridRootRef} data-cross-sheet-open={crossPanel!=='none'?'true':undefined} style={{'--cross-sheet-duration':`${CROSS_SHEET_MS}ms`,'--cross-sheet-ease':CROSS_SHEET_EASE} as React.CSSProperties} className={`safe-top crosspage-v3 ${nativeSheetReady?'cross-native-sheet-ready':''} flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden ${crossNativePageReady?'cross-native-page-ready':''}`}>
       <style>{`
         /* 圓球跟「佈局調整」的滑桿一致：沿用原生 thumb + accent-color，不自己畫 */
         /* 顏色滑桿：回到原本那一版 —— 漸層畫在元件上、圓點用瀏覽器原生的
@@ -16961,16 +12645,22 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         }
       `}</style>
       {/* 構圖：跟「編輯」同一個介面，套用後 bake 回這個圖層 */}
-      {composeState && (
+      {composeState && crossSheetSettled && (
+        <div className="cross-compose-shell" style={{'--cross-photo-height':crossPhotoPanelHeight,'--cross-workspace-top':`${containerRef.current?.getBoundingClientRect().top??56}px`} as React.CSSProperties}>
         <ComposeStudio
           image={composeState.img}
           /* 影片不給梯形（見 ComposeStudio 的 hideKeystone），其餘完全一樣 */
           hideKeystone={!!composeState.vid}
+          footerHeight={71}
+          stageInset={16}
+          stageLimit={{width:previewW*pagesScale,height:previewH*pagesScale}}
+          alignCenter={{x:innerWidth/2,y:(containerRef.current?.getBoundingClientRect().top??56)+8+crossTargetTop+previewH*pagesScale/2}}
           geo={composeState.geo}
           onChange={g => setComposeState(st => (st ? { ...st, geo: g } : st))}
           onCancel={() => setComposeState(null)}
           onApply={applyComposeToLayer}
         />
+        </div>
       )}
 
       {exportState === 'success' && finalImages.length > 0 && (
@@ -16998,6 +12688,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                       {finalKinds[i] === 'video' ? (
                         // 這一頁有影片，所以輸出的是影片
                         <video
+                          ref={closeOnLeave}
                           src={src}
                           autoPlay
                           loop
@@ -17035,10 +12726,19 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             )}
           </div>
           <div data-export-actions className="bg-black flex flex-col gap-3 px-6 pb-6 pt-2">
-            <SaveButton urls={finalImages} review />
+            {archiveFailed && <p role="status" className="text-center text-xs text-white/65">可續編草稿未儲存，仍可將成品存入相簿</p>}
+            <SaveButton urls={finalImages} review onSaved={archivedOutputRef.current?.output === finalImages[0] && archivedOutputRef.current ?
+              markArchivedLayoutOutput.bind(null, archivedOutputRef.current) : undefined} />
             <div className="flex items-center justify-center gap-4">
             <button
-              onClick={(e) => { e.stopPropagation(); void revealBack(() => { setExportState('idle'); clearFinalImages(); }); }}
+              onClick={(e) => {
+                e.stopPropagation();
+                let release: (() => void) | undefined;
+                void revealBack(() => {
+                  setExportState('idle');
+                  release = clearFinalImages(true);
+                }).finally(() => release?.());
+              }}
               className="flex-1 h-14 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase hover:bg-white/10 active:scale-95 transition-all text-sm"
             >
               繼續編輯
@@ -17154,7 +12854,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     ...(igPreviewSupported ? [{ id: 'preview', type: 'action' as const, title: '預覽' }] : []),
                     { id: 'snap', type: 'switch' as const, title: '對齊', value: enableSnappingRef.current },
                   ], (id, v) => {
-                    if (id === 'preview') { igPreviewOpeningRef.current = true; setIgPreview(true); }
+                    if (id === 'preview') { setIgPreview(true); }
                     else if (id === 'snap') {
                       const next = v === 'true';
                       enableSnappingRef.current = next;
@@ -17183,7 +12883,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     {igPreviewSupported && (
                       <>
                         <button
-                          onClick={() => { igPreviewOpeningRef.current = true; setMoreOpen(false); setIgPreview(true); }}
+                          onClick={() => { setMoreOpen(false); setIgPreview(true); }}
                           className="w-full h-11 px-4 flex items-center text-[12px] font-bold text-white/90 hover:bg-white/10 transition-colors"
                         >
                           <span>預覽</span>
@@ -17269,6 +12969,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         className="hidden"
       />
 
+      <input type="file" data-document-picker="" data-allow-alpha="" ref={documentInputRef} multiple accept={MEDIA_ACCEPT} onChange={e=>handleFileChange(e,true)} className="hidden" />
+
       {/* 主要工作區版面 */}
       {/* 整個工作區的空白（含頁面上下的黑底）都能用來取消選取：
           佈局放大時幾乎蓋滿整頁，只靠頁面內的細長空白很難點到 */}
@@ -17337,7 +13039,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                只會迫使 React 重算所有向量畫布；圖片本身沒變，文字／符號／
                圖形卻被重新配置 backing store，視覺上就會抖動甚至偏一格。
                手勢結束後再由既有收尾決定頁面即可。 */
-            if (canvasZoomRef.current || kAnimRef.current) return;
+            if (canvasZoomRef.current || kAnimRef.current || crossScrollFrame.current || dragIdxRef.current!==null) return;
             if (!containerRef.current || pages.length <= 1) return;
             const scrollLeft = e.currentTarget.scrollLeft;
             const initialLeftOffset = stripOffset(containerSize.width, pagesScale);
@@ -17358,7 +13060,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           }}
           /* iOS WebKit 會先把 touchstart 送給格子／文字等子層。改在 capture 階段
              先決定手勢歸屬，子層仍可處理單指長按，但再也不能搶走雙指縮放。 */
-          onTouchStartCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchStart}
+          onTouchStartCapture={activeTab === 'motion' ? () => {crossSheetIdleAnchorRef.current=null;} : handleWorkspaceTouchStart}
           onTouchMoveCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchMove}
           onTouchEndCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchEnd}
           onTouchCancelCapture={activeTab === 'motion' ? undefined : handleWorkspaceTouchEnd}
@@ -17638,7 +13340,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                         opacity={(c.opacity ?? 100)/100} preserveAspectRatio="none"
                                         transform={`translate(${x+w/2+place.dx} ${y+h/2+place.dy}) rotate(${place.rotation}) scale(${s})`}/>
                                     </g> : <rect x={x} y={y} width={w} height={h} fill="#0c0c0c"/>}
-                                    {isThisLayoutSelected && selectedIndex===idx && !selectionDragging && <rect x={x} y={y} width={w} height={h} fill="none" stroke="white" strokeDasharray={`${4 / Math.max(0.0001, kRef.current)} ${4 / Math.max(0.0001, kRef.current)}`} style={{strokeWidth:'var(--layout-grid-stroke, 1px)'}}/>}
+                                    {isThisLayoutSelected && selectedIndex===idx && !selectionDragging && !chromeLayer && <rect shapeRendering="crispEdges" x={x} y={y} width={w} height={h} fill="none" stroke="white" strokeDasharray={`${4 / Math.max(0.0001, kRef.current)} ${4 / Math.max(0.0001, kRef.current)}`} style={{strokeWidth:'var(--layout-grid-stroke, 1px)'}}/>}
                                   </g>;
                                 })}
                                 {layout.images.some(c=>!c.url) && <path
@@ -18143,7 +13845,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                     strokeDasharray={`${3 / V} ${3 / V}`}
                                     style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) / ${V})` }}
                                   />
-                                  {selectedEmpty && (
+                                  {selectedEmpty && !chromeLayer && (
                                     <rect
                                       x={selectedEmpty.x} y={selectedEmpty.y}
                                       width={selectedEmpty.w} height={selectedEmpty.h}
@@ -18197,10 +13899,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                     <div data-layout-chrome-motion={layout.id} className="absolute inset-0 pointer-events-none" style={{ transformOrigin: '50% 50%' }}>
                                     {/* 選取框跟一般圖片同款：細白線 + 陰影 */}
                                     <div
+                                      data-frame-line
                                       className="absolute inset-0 pointer-events-none z-[55] border-solid border-white/95"
                                       style={{
                                         borderWidth: 0,
-                                        outline: `${0.75 * layoutUiInv}px solid rgba(255,255,255,0.95)`,
+                                        outline: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(0.75)}) solid rgba(255,255,255,0.95)`,
                                         boxShadow: `0 0 ${4 * layoutUiInv}px rgba(0,0,0,0.3)`,
                                       }}
                                     />
@@ -18214,7 +13917,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                         按鈕仍然是正的（只有選取框跟角球跟著轉）。 */}
                                     <div
                                       className="absolute left-1/2 top-1/2 flex items-center gap-0.5 bg-white rounded-full p-0.5 pointer-events-auto z-[60]"
-                                      data-layout-pill={layout.id}
+                                      data-layout-pill={layout.id} data-cross-context-pill=""
                                       style={(() => {
                                         // 用「現在真正的」尺寸算（縮放手勢中 lw／lh 是手勢開始時的尺寸，藥丸會停在原地）
                                         return {
@@ -18335,14 +14038,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                   不再畫在格子裡面 —— 格子是內容的一部分，放大預覽時被當成一張圖拉大，線就糊了；
                                   而且線不能壓在照片內側最外圈。現在框線的內緣剛好貼著照片外緣，
                                   不管放多大都是 1 個螢幕像素、清楚的。 */}
-                              {chromeLayer && isThisLayoutSelected && selectedIndex !== null && !selectionDragging && draggedIndex === null && touchDraggedIndex === null && !!layout.images[selectedIndex]?.url && (() => {
+                              {chromeLayer && isThisLayoutSelected && selectedIndex !== null && !selectionDragging && draggedIndex === null && touchDraggedIndex === null && (() => {
                                 const raw = pageActiveTemplate.rects[selectedIndex];
                                 if (!raw) return null;
-                                const inset = gap / 2, areaW = Math.max(1, lw - gap), areaH = Math.max(1, lh - gap);
+                                const gapF = nativeInset ? 0 : gap, inset = gapF / 2, areaW = Math.max(1, lw - gapF), areaH = Math.max(1, lh - gapF);
                                 const rr = resolveLayoutRect(raw, areaW, areaH, layout.overlaySize);
-                                const px = inset + rr.x * areaW + gap / 2, py = inset + rr.y * areaH + gap / 2;
-                                const pw = Math.max(0, rr.w * areaW - gap), ph = Math.max(0, rr.h * areaH - gap);
-                                const ui = 1 / Math.max(0.0001, kRef.current), off = ui / 2;
+                                const px = inset + rr.x * areaW + gapF / 2, py = inset + rr.y * areaH + gapF / 2;
+                                const pw = Math.max(0, rr.w * areaW - gapF), ph = Math.max(0, rr.h * areaH - gapF);
+                                const kF = Math.max(0.0001, kRef.current), half = `var(--layout-grid-stroke, 1px) / 2`;
+                                const fw = pw / lw * lwTrue, fh = ph / lh * lhTrue;
                                 const cr = Math.min(radius, pw / 2, ph / 2) * (lwTrue / Math.max(1e-6, lw));
                                 const mvC = pageContentShift(pageIdx);
                                 return createPortal(
@@ -18356,12 +14060,13 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                       ...((layout.t?.rot || 0) !== 0 ? { transform: `rotate(${layout.t!.rot}deg)`, transformOrigin: 'center center' } : null),
                                     }}>
                                       <svg data-cell-selection-frame aria-hidden className="absolute pointer-events-none" style={{
-                                        left: `calc(${(px / lw) * 100}% - ${off}px)`, top: `calc(${(py / lh) * 100}% - ${off}px)`,
-                                        width: `calc(${(pw / lw) * 100}% + ${off * 2}px)`, height: `calc(${(ph / lh) * 100}% + ${off * 2}px)`,
+                                        left: `calc(${(px / lw) * 100}% - ${half})`, top: `calc(${(py / lh) * 100}% - ${half})`,
+                                        width: `calc(${(pw / lw) * 100}% + var(--layout-grid-stroke, 1px))`, height: `calc(${(ph / lh) * 100}% + var(--layout-grid-stroke, 1px))`,
                                         overflow: 'visible',
                                       }}>
-                                        <rect x="0" y="0" width="100%" height="100%" rx={cr > 0 ? cr + off : 0} fill="none" stroke="white"
-                                          strokeWidth={ui} strokeDasharray={`${4 * ui} ${4 * ui}`} />
+                                        <rect width="100%" height="100%" rx={cr > 0 ? cr + .5 / kF : 0} fill="none" stroke="white"
+                                          ref={el => snapFrame(el)} data-frame-snap={axisAligned(layout.t?.rot) ? 'on' : 'off'} data-frame-w={fw} data-frame-h={fh} data-frame-r={cr} strokeDasharray={frameDash(fw * kF, fh * kF, 4, 1 / kF, cr * kF)}
+                                          style={{ strokeWidth: 'var(--layout-grid-stroke, 1px)' }} />
                                       </svg>
                                     </div>
                                   </div>,
@@ -18386,8 +14091,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         sceneMotionFrame={sceneMotionFrame}
                         image={fImg}
                         // 向量線條在場景裡動，它看不見的點擊範圍要維持固定的物件邏輯邊界
-                        motionFrame={activeTab === 'motion' && needsDomMotion(fImg)
-                          ? frameForItem(fImg, fIdx, motionTime)
+                        motionFrame={(activeTab === 'motion' || motionEaseRef.current?.out) && needsDomMotion(fImg)
+                          ? easedFrame(frameForItem(fImg, fIdx, motionTime), classicObjectMotionOf(fImg.mo).in)
                           : null}
                         motionPickOnly={activeTab === 'motion'}
                         motionTargetFlash={activeTab === 'motion' && motionFlash?.id === fImg.id ? motionFlash.nonce : null}
@@ -18635,8 +14340,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               const otherBottom = otherCenterY + otherH / 2;
 
                               // 檢查跟 otherLeft 的垂直對齊：拖的是 'tr' 或 'br'（右緣）時，把右緣對到 otherLeft；
-                              // 要出血就對 otherLeft + 1，不然就是 otherLeft
-                              const targetLeft = (corner === 'tr' || corner === 'br') ? (otherLeft + 1) : otherLeft;
+                              const targetLeft = otherLeft;   // 邊緣跟對齊線完全重合
                               const diffLeft = rawCornerX - targetLeft;
                               if (Math.abs(diffLeft) < SNAP_THRESHOLD && Math.abs(diffLeft) < Math.abs(minDiffX)) {
                                 if (Math.abs(K_x) > 1e-5) {
@@ -18651,8 +14355,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               }
 
                               // 檢查跟 otherRight 的垂直對齊：拖的是 'tl' 或 'bl'（左緣）時，把左緣對到 otherRight；
-                              // 要出血就對 otherRight - 1，不然就是 otherRight
-                              const targetRight = (corner === 'tl' || corner === 'bl') ? (otherRight - 1) : otherRight;
+                              const targetRight = otherRight;   // 邊緣跟對齊線完全重合
                               const diffRight = rawCornerX - targetRight;
                               if (Math.abs(diffRight) < SNAP_THRESHOLD && Math.abs(diffRight) < Math.abs(minDiffX)) {
                                 if (Math.abs(K_x) > 1e-5) {
@@ -18667,8 +14370,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               }
 
                               // 檢查跟 otherTop 的水平對齊：拖的是 'bl' 或 'br'（下緣）時，把下緣對到 otherTop；
-                              // 要出血就對 otherTop + 1，不然就是 otherTop
-                              const targetTop = (corner === 'bl' || corner === 'br') ? (otherTop + 1) : otherTop;
+                              const targetTop = otherTop;   // 邊緣跟對齊線完全重合
                               const diffTop = rawCornerY - targetTop;
                               if (Math.abs(diffTop) < SNAP_THRESHOLD && Math.abs(diffTop) < Math.abs(minDiffY)) {
                                 if (Math.abs(K_y) > 1e-5) {
@@ -18683,8 +14385,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               }
 
                               // 檢查跟 otherBottom 的水平對齊：拖的是 'tl' 或 'tr'（上緣）時，把上緣對到 otherBottom；
-                              // 要出血就對 otherBottom - 1，不然就是 otherBottom
-                              const targetBottom = (corner === 'tl' || corner === 'tr') ? (otherBottom - 1) : otherBottom;
+                              const targetBottom = otherBottom;   // 邊緣跟對齊線完全重合
                               const diffBottom = rawCornerY - targetBottom;
                               if (Math.abs(diffBottom) < SNAP_THRESHOLD && Math.abs(diffBottom) < Math.abs(minDiffY)) {
                                 if (Math.abs(K_y) > 1e-5) {
@@ -18867,11 +14568,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                       if (!stroke) return null;
                       const b = brushBounds(stroke);
                       return (
-                        <div data-brush-id={stroke.id} className="absolute pointer-events-none border border-dashed border-white/95"
-                          style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: 500001,
+                        <div data-brush-id={stroke.id} className="absolute pointer-events-none border-dashed border-white/95"
+                          style={{ left: b.x, top: b.y, width: b.w, height: b.h, zIndex: 500001, borderWidth: 'var(--layout-grid-stroke, 1px)',
                             boxShadow: '0 1px 3px rgba(0,0,0,.42)' }}>
                           <div
-                            className="absolute left-1/2 top-full mt-2 -translate-x-1/2 h-9 px-1 rounded-full bg-white text-black flex items-center pointer-events-auto"
+                            data-cross-context-pill="" className="absolute left-1/2 top-full mt-2 -translate-x-1/2 h-9 px-1 rounded-full bg-white text-black flex items-center pointer-events-auto"
                             style={{ boxShadow: `0 ${3 / Math.max(0.0001, kRef.current)}px ${10 / Math.max(0.0001, kRef.current)}px rgba(0,0,0,0.22)` }}
                           >
                             <button className="w-8 h-8 rounded-full flex items-center justify-center" title="下移一層"
@@ -18907,7 +14608,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     // 填滿頁面的照片的白色選取框不能在內容開始過渡時在頁面周圍閃一下。子元素明確設了 visibility:visible，
                     // 會蓋過繼承的 hidden，所以模式過渡期間直接拿掉整個介面繪製的子樹
                     display: pagesMode || pagesVisual ? 'none' : undefined,
-                    left: stripSubpixelXRef.current,
+                    left: 0,   // 真正的位置只由 applyStripPose 寫，這裡固定不變 React 才不會蓋掉
                     top: 0,
                     width: `${pages.length * previewW}px`,
                     height: `${previewH}px`,
@@ -18924,9 +14625,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     data-classic-add-page="1"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setAddedPagesCount(prev => prev + 1);
+                      crossPageAction(pages.length-1,'right');
                     }}
-                    className="flex-shrink-0 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/25 flex items-center justify-center text-white ml-3 cursor-pointer shadow-lg"
+                    className="cross-page-plus flex-shrink-0 w-10 h-10 ml-3 cursor-pointer" data-cross-native-page="plus"
                     title="新增一頁"
                   >
                     <Plus size={20} />
@@ -18945,18 +14646,37 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           })()}
         </div>
 
+      </div>
+
+      {/* 底部分頁控制區 */}
+      {/* 高度所有分頁都一樣：切到圖片編輯時畫布不會突然變小。
+          下限是編輯那組操作欄的實際高度（分頁列＋80＋96＋71），
+          螢幕夠高就用 36dvh − 6px（分類列改成純文字、高度 44＋26，比舊的圖示列矮 6px）。 */}
+      <div className="cross-footer-slot shrink-0" style={{height:crossClosing?crossIdleHeight:crossHeight}} aria-hidden="true"/>
+      <div data-cross-dock-layer data-cross-dock-return={crossClosing?'true':undefined} className={`cross-dock-layer cross-compact ${crossNativeDock?'cross-dock-native':''} ${crossPanel==='none'||crossClosing?'cross-dock-shown':'cross-dock-hidden'}`}
+        aria-hidden={crossPanel!=='none'} inert={crossPanel!=='none'} style={{height:crossIdleHeight,visibility:igPreview?'hidden':undefined}}>
+          <div className={`cross-idle-dock ${crossNativeDock ? 'cross-native-hidden' : ''}`}>
+            <div data-cross-ui="dock-main" className="cross-capsule cross-main-dock">
+              <button data-cross-ui="media" aria-label="媒體" onClick={crossOpenMedia}><ImageIcon/></button>
+              <button data-cross-ui="layout" aria-label="新增佈局" onClick={()=>crossOpen('layout')}><LayoutGrid/></button>
+              <button data-cross-ui="text" aria-label="新增文字" onClick={()=>{setCrossPanel('tools');handleAddTextLayer();}}><Type/></button>
+              <button data-cross-ui="materials" aria-label="元素" onClick={()=>crossOpen('add','shape')}><Blocks/></button>
+              <button data-cross-ui="background" aria-label="顏色" onClick={()=>crossOpen('color')}><Palette/></button>
+              <button data-cross-ui="motion" aria-label="動畫" onClick={()=>crossOpen('motion')}><Film/></button>
+              <button data-cross-ui="ratio" aria-label="比例" onClick={()=>crossOpen('ratio')}><Crop/></button>
+            </div>
+          </div>
+      </div>
+      <footer
+        className={`cross-footer flex flex-col z-[50] no-select shrink-0 ${crossPanel==='none'||crossPageMode?'cross-compact':'cross-expanded'}  ${crossClosing?'cross-closing':''}`}
+        data-classic-controller data-cross-panel={crossPanel} data-cross-tab={activeTab} data-cross-sub={addSub} onAnimationEnd={e=>{if(e.target===e.currentTarget&&crossClosing&&e.animationName==='cross-v14-exit')crossClose();}} data-cross-photo-panel={crossPhotoPanel?'true':undefined} data-cross-full-scroll={crossFullScroll?'true':undefined} data-cross-sheet-settled={crossSheetSettled&&!crossClosing?'true':undefined} data-cross-text-panel={textEditMode&&crossFullScroll?'true':undefined} data-cross-motion-panel={activeTab==='motion'&&crossPanel==='tools'?'true':undefined}
+        style={{ height:crossHeight,minHeight:crossHeight,maxHeight:crossHeight, visibility: igPreview ? 'hidden' : undefined }}
+      >
         {/* 與創意拼圖同款播放列：從工具列下方滑入，預覽同時平順縮小讓位。 */}
-        {motionBarMounted && (
+        {crossPanel==='tools' && activeTab==='motion' && (
           <div
-            ref={motionBarRef}
             data-classic-motion-time={motionTime.toFixed(3)}
-            className="absolute left-3 right-3 bottom-3 z-40 flex items-center gap-2 rounded-2xl bg-black/55 backdrop-blur-md border border-white/10 px-3 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.5)]"
-            style={{
-              opacity: motionBarIn ? 1 : 0,
-              transform: motionBarIn ? 'translateY(0)' : 'translateY(130px)',
-              transition: 'transform 420ms cubic-bezier(0.22, 0.61, 0.36, 1), opacity 420ms cubic-bezier(0.22, 0.61, 0.36, 1)',
-              pointerEvents: motionBarIn ? 'auto' : 'none',
-            }}
+            className="cross-motion-bar flex items-center gap-2 rounded-2xl bg-[#101010] border border-white/10 px-3 py-2"
             onPointerDown={e => e.stopPropagation()}
           >
             <button
@@ -18996,21 +14716,38 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             </div>
           </div>
         )}
-      </div>
-
-      {/* 底部分頁控制區 */}
-      {/* 高度所有分頁都一樣：切到圖片編輯時畫布不會突然變小。
-          下限是編輯那組操作欄的實際高度（分頁列＋80＋96＋71），
-          螢幕夠高就用 36dvh − 6px（分類列改成純文字、高度 44＋26，比舊的圖示列矮 6px）。 */}
-      <footer
-        className="bg-[#0a0a0a] border-t border-[#1a1a1a] flex flex-col z-[50] no-select shrink-0 transition-transform duration-300 ease-out"
-        data-classic-controller
-        style={{ height: 'max(calc(36dvh - 6px), 304px)', visibility: igPreview ? 'hidden' : undefined }}
-      >
-        <div className="flex-1 flex flex-col h-full overflow-hidden">
+        {crossPageMode && <div className="cross-page-stepper-row"><button className="cross-circle" aria-label="結束頁面排序" onClick={crossDismiss}><X size={24}/></button><div className="cross-capsule cross-page-stepper">
+          <button disabled={pages.length<=1} aria-label="減少一頁" onClick={()=>crossRemovePage(pages.length-1)}><Minus size={21}/></button><span>{pages.length}</span><button disabled={pages.length>=25} aria-label="新增一頁" onClick={()=>crossPageAction(pages.length-1,'right')}><Plus size={21}/></button>
+        </div><div style={{width:44}}/></div>}
+        {crossPanel !== 'none' && !crossPageMode && <div key={crossPanel+activeTab} className="cross-sheet-head">
+          {activeTab==='add' && addSub!=='root' ? <div className="cross-material-tabs cross-native-segment" data-cross-segment="material"><button data-cross-segment-id="material:shape" aria-pressed={addSub==='shape'} onClick={()=>setAddSub('shape')}>貼圖</button><button data-cross-segment-id="material:symbol" aria-pressed={addSub==='symbol'} onClick={()=>setAddSub('symbol')}>符號</button></div> : <strong>{crossSectionTitle}</strong>}
+          <button className="cross-circle cross-sheet-close" aria-label="關閉面板" onClick={crossDismiss}><X size={22}/></button>
+        </div>}
+        {crossPanel!=='none'&&!crossPageMode&&<div className="cross-header-edge-blur" aria-hidden="true"/>}
+        {crossPanel === 'media' && <div className="cross-media-scroll"><div className="cross-media-cards">
+          <button onClick={()=>{fileInputRef.current?.click();crossClose();}}><ImageIcon/><span>圖片</span></button>
+          <button onClick={()=>{vidInputRef.current?.click();crossClose();}}><Film/><span>影片</span></button>
+          <button onClick={openCrossDocuments}><FileImage/><span>檔案</span></button>
+        </div></div>}
+        {crossPanel === 'layers' && <div className="cross-layer-list">
+          {[...layerStack].reverse().map(entry => {
+            const f = entry.kind==='float' ? floatingImages.find(x=>x.id===entry.id) : undefined;
+            const label = f ? (f.sym ? '符號' : f.text!==undefined ? f.text || '文字' : f.shape ? '貼圖' : f.isVideo ? '影片' : '圖片') : '佈局';
+            return <div key={entry.kind+entry.id} className="cross-layer-row">
+              <button className="cross-layer-select" onClick={()=>crossChooseLayer(entry.kind,entry.id)}>
+                {f?.src && !f.isVideo ? <img src={f.src} alt="" /> : <Layers size={19}/>}
+                <span>{label}</span>
+              </button>
+              <button aria-label="向前一層" disabled={stackPos(entry.kind,entry.id)>=layerStack.length-1} onClick={()=>{moveInStack(entry.kind,entry.id,1);haptic('tick');}}><ArrowUp size={18}/></button>
+              <button aria-label="向後一層" disabled={stackPos(entry.kind,entry.id)<=0} onClick={()=>{moveInStack(entry.kind,entry.id,-1);haptic('tick');}}><ArrowDown size={18}/></button>
+            </div>;
+          })}
+          {layerStack.length===0 && <p className="cross-empty">尚未加入圖層</p>}
+        </div>}
+        {crossPanel === 'tools' && !crossPageMode && <div className="cross-tool-shell flex-1 flex flex-col min-h-0 overflow-hidden">
           {/* 分頁列表 */}
           {/* 六個分類：一開始只看得到前五個，左右滑才看到動畫頁。點第五、六個自動捲到最右，點第一、二個捲到最左 */}
-          <div ref={mainToolsRef} className="flex px-4 pt-1 border-b border-[#1a1a1a] shrink-0 overflow-x-auto overflow-y-hidden no-scrollbar overscroll-x-contain" style={{ touchAction: 'pan-x' }} data-main-tools>
+          <div ref={mainToolsRef} className="hidden px-4 pt-1 border-b border-[#1a1a1a] shrink-0 overflow-x-auto overflow-y-hidden no-scrollbar overscroll-x-contain" style={{ touchAction: 'pan-x' }} data-main-tools>
             {['ratio', 'pages', 'add', 'adjust', 'color', 'motion'].map((id, tabIndex) => {
               let iconEl = null;
               let titleText = '';
@@ -19040,6 +14777,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 <button 
                   key={id} 
                   onClick={() => {
+                    setCrossPanel('tools');
                     if (id !== activeTab) stopPreviewForModeChange();
                     // 進動畫頁：先把背景暖機（著色器編譯）往後推，進場動畫播完再說
                     if (id === 'motion') deferHeavyWork(1500);
@@ -19073,7 +14811,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           </div>
 
           {/* 分頁內容 */}
-          <div style={imageEditMode || textEditMode ? undefined : { '--pt': '16px', '--pb': '16px' } as React.CSSProperties} className={`flex-1 min-h-0 no-scrollbar ${imageEditMode ? '' : textEditMode ? 'px-4 py-0' : 'p-4 pb-4'} ${['ratio', 'color', 'layout', 'adjust', 'pages'].includes(activeTab) ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'}`}>
+          <div ref={crossToolBodyRef} style={imageEditMode || textEditMode ? undefined : { '--pt': '16px', '--pb': '16px' } as React.CSSProperties} className={`cross-tool-body flex-1 min-h-0 no-scrollbar ${imageEditMode ? '' : textEditMode ? 'px-4 py-0' : 'p-4 pb-4'} ${['ratio', 'color', 'layout', 'adjust', 'pages'].includes(activeTab) ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'}`}>
 
             {activeTab === 'motion' && (() => {
               // 佈局當成一張圖片：同一套面板，寫回去的時候導到佈局上
@@ -19227,8 +14965,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 }
                 replayMotion();
               };
-              const chip = (on: boolean) => `px-3 h-8 shrink-0 rounded-[8px] border text-[11px] font-bold tracking-wider transition-all flex items-center gap-1.5 ${on ? 'bg-[#222] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]' : 'border-[#1a1a1a] text-[#555] hover:bg-[#111] hover:text-[#888]'}`;
-              const cell = (on: boolean) => `h-9 rounded-[8px] border text-[10px] font-bold tracking-wider transition-all ${on ? 'bg-[#222] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]' : 'border-[#1a1a1a] text-[#555] hover:bg-[#111] hover:text-[#888]'}`;
+              const chip = (on: boolean) => `px-3 h-8 shrink-0 rounded-[8px] border text-[11px] font-bold tracking-wider transition-all flex items-center gap-1.5 ${on ? 'bg-[#3a3a3c] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]' : 'border-white/10 text-white/60'}`;
+              const cell = (on: boolean) => `h-9 rounded-[8px] border text-[10px] font-bold tracking-wider transition-all ${on ? 'bg-[#3a3a3c] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]' : 'border-white/10 text-white/60'}`;
               return (
                 <div className="max-w-md mx-auto pb-5 animate-in fade-in duration-300">
                   <div ref={el => centerActiveChip(el, motionTargetId)} data-classic-motion-targets="1" className="relative flex gap-2 overflow-x-auto no-scrollbar [&::-webkit-scrollbar]:hidden pb-1">
@@ -19250,7 +14988,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                       );})}
                   </div>
                   {!target ? <p data-no-motion-items="1" className="text-[11px] text-white/40 text-center pt-8">沒有可編輯項目</p> : <>
-                    <p className="text-[10px] font-bold text-[#666] uppercase tracking-widest mb-2 mt-4">進場動畫</p>
+                    <p className="text-[10px] font-bold text-[#8e8e93] uppercase tracking-widest mb-2 mt-4">進場動畫</p>
                     <div className="grid grid-cols-4 gap-2">{introKinds.map(([id,name]) => <button key={id} className={cell(cfg.in===id)} onClick={()=>pickIntro(id)}>{name}</button>)}</div>
                     <div className="grid grid-cols-2 gap-x-7 gap-y-4 mt-3">
                       <CompactSlider label="起始" value={delayToUi(cfg.delay)} min={0} max={100} step={1} onCommit={replayMotion} onChange={(v:number)=>patchMotion({delay:delayFromUi(v)})}/>
@@ -19259,7 +14997,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         min={0} max={100} step={1} onCommit={replayMotion}
                         onChange={(v:number)=>patchMotion(shFrom('inSpeed', v, cfg))}/>
                     </div>
-                    <p className="text-[10px] font-bold text-[#666] tracking-widest mb-2 mt-4">常駐動畫</p>
+                    <p className="text-[10px] font-bold text-[#8e8e93] tracking-widest mb-2 mt-4">常駐動畫</p>
                     <div className="grid grid-cols-4 gap-2">{idleKinds.map(([id,name]) => <button key={id} className={cell(cfg.idle===id)} onClick={()=>pickIdle(id)}>{name}</button>)}</div>
                     {cfg.idle !== 'none' && <div className="grid grid-cols-2 gap-x-7 gap-y-4 mt-3">
                       {cfg.idle !== 'lab-T-L04' && <CompactSlider key={`${target.id}-${cfg.idle}-amp`} label="幅度"
@@ -19305,22 +15043,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                   <TextEditorPanel
                     key={`text-editor-${layer.id}-${objectEditorRevision}`}
                     layer={layer}
-                    symbol={!!layer.sym}
+                    symbol={!!layer.sym} initialTab="font" crosspageFixedFontTabs
                     onChange={patch => patchTextLayer(layer.id, withGlowInit(layer, patch))}
                     onTuningChange={active => handleVectorTuning(layer.id, active)}
                   />
                 );
-                // 一般文字：編輯頁從下面冒出來（打字中先收起來，不擋鍵盤）；符號照舊放在原本的面板
-                if (layer.sym) return panel;
-                if (inlineEditId === layer.id) return null;
-                if (!textSheetId) return (
-                  <div className="h-full flex items-center justify-center pb-6">
-                    <button onClick={() => setTextSheetId(layer.id)}
-                      className="h-10 px-6 rounded-full border border-white/20 text-[13px] font-bold tracking-wider text-white active:scale-95 transition-transform">編輯文字</button>
-                  </div>
-                );
-                // 同一個面板（key 固定）：編輯頁開著時換選另一段文字，只是換編輯對象，不會重新滑入
-                return <TextEditSheet key="text-sheet" onDone={() => { setTextSheetId(null); setSelectedFloatingId(null); }}>{panel}</TextEditSheet>;
+                return panel;
               }
 
               // 選到圖形：顏色／粗細／虛線
@@ -19400,7 +15128,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             {activeTab === 'add' && (
               <div className="max-w-md mx-auto space-y-4 animate-in fade-in duration-300">
                 {addSub === 'symbol' ? (
-                  <SymbolPicker
+                  <SymbolPicker hideBack hideHeader
                         onBack={() => setAddSub('root')}
                         onPrepare={(symbol) => { prepareAddSymbolLayer(symbol); }}
                         onPick={handleAddSymbolLayer}
@@ -19418,66 +15146,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                      <button> 被留下來直接變成這一頁的按鈕，而按鈕上掛著
                      transition-all，就從「返回鍵那個大小」一路補間到正常大小。
                      那就是返回時看到的抖動。給了 key 就是整片換掉，不會補間。 */
-                  <div key="add-root" className="flex flex-col gap-1.5 mt-6">
-                  <div className="flex justify-center gap-1.5">
-                  <button
-                    onClick={() => {
-                      setActiveTab('layout');
-                    }}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Icon name="grid_view" className="text-[24px] text-white/80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增佈局</span>
-                  </button>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Icon name="add_photo_alternate" className="text-[24px] text-white/80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">匯入圖片</span>
-                  </button>
-                  {/* 影片：圖示用 lucide 的 Film，跟創意拼圖那顆同一個 */}
-                  <button
-                    onClick={() => vidInputRef.current?.click()}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Film size={24} strokeWidth={1.5} className="text-white opacity-80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">匯入影片</span>
-                  </button>
-                  </div>
-                  <div className="flex justify-center gap-1.5">
-                  <button
-                    onClick={() => handleAddTextLayer()}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    {/* 跟文字編輯面板裡「字體」那一顆同一個圖示。
-                        線寬調細對齊旁邊兩顆 Material 圖標；透明度改成掛在整個
-                        圖示上（opacity-80）而不是筆畫顏色上（text-white/80）——
-                        半透明的筆畫在交疊處會疊出更亮的一塊，看起來就是發白。 */}
-                    <Type size={24} strokeWidth={1.5} className="text-white opacity-80" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增文字</span>
-                  </button>
-                  {/* 新增符號：內容之後再補，先把位置與外觀定下來 */}
-                  <button
-                    onClick={() => setAddSub('symbol')}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    {/* 圖示不能用 Material 的 emoji_symbols：專案裡那份是**子集**，
-                        只打包了真的有用到的 73 顆，emoji_symbols 不在裡面 ——
-                        用了會直接把「emoji_symbols」這串英文字印在按鈕上、
-                        還會撐爆格子蓋到隔壁兩顆。改用跟旁邊「新增文字」「新增圖形」
-                        同一套的 lucide 線條圖示。 */}
-                    <span className="text-white opacity-80 h-6 flex items-center" data-add-symbol-icon="vortex" style={{transform:'translateX(-1.125px)'}}><VortexIcon size={18} /></span>
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增符號</span>
-                  </button>
-                  <button
-                    onClick={() => setAddSub('shape')}
-                    className="flex flex-col items-center justify-center py-4 px-1 bg-white/[0.012] border border-white/10 hover:border-white/30 hover:bg-white/10 rounded-2xl transition-all gap-2 active:scale-95 flex-1 max-w-[130px]"
-                  >
-                    <Blocks size={24} strokeWidth={1.5} className="text-white opacity-80 translate-x-px" />
-                    <span className="text-[11px] font-bold tracking-widest text-white/90 whitespace-nowrap">新增貼圖</span>
-                  </button>
-                  </div>
+                  <div key="add-root" className="cross-add-root">
+                    {([
+                      ['媒體',ImageIcon,()=>{setCrossPanel('media');}],
+                      ['文字',Type,()=>{handleAddTextLayer();}],
+                      ['符號',Sticker,()=>setAddSub('symbol')],
+                      ['貼圖',Shapes,()=>setAddSub('shape')],
+                      ['佈局',LayoutGrid,()=>setActiveTab('layout')],
+                    ] as const).map(([label,G,action])=><button key={label} aria-label={'新增'+label} onClick={action}><div><G/></div><span>{label}</span></button>)}
                   </div>
                 ) : (
                   /* 點進「新增圖形」才看得到的圖案清單。
@@ -19485,18 +15161,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                      不會跳去編輯頁，所以可以連著加好幾個。
                      （key 的理由見上面那一頁） */
                   <div key="add-shape" className="pt-1">
-                    <div className="flex items-center gap-2 mb-3">
-                      {/* 跟登入／帳號頁那顆同款：只有一個箭頭，沒有底下的圓 */}
-                      <button
-                        onClick={() => setAddSub('root')}
-                        aria-label="返回"
-                        title="返回"
-                        className="shrink-0 w-9 h-9 -ml-2 flex items-center justify-center text-white/60 hover:text-white active:scale-90 transition-[color,transform]"
-                      >
-                        <Icon name="arrow_back" className="text-[20px]" />
-                      </button>
-                      <span className="text-[10px] font-bold text-[#888] uppercase tracking-widest">新增貼圖</span>
-                    </div>
                     {(shapePickRef.current = handleAddShapeLayer, null)}
                     <GridShapePicker onPick={onGridShapePick} />
                   </div>
@@ -19664,11 +15328,11 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             )}
 
             {activeTab === 'ratio' && (
-              <div data-page-ratio-panel="1" className="w-full min-w-0 mx-auto space-y-1.5 animate-in fade-in duration-300">
-                <div className="grid grid-cols-5 gap-1.5">
+              <div data-page-ratio-panel="1" className="w-full min-w-0 mx-auto space-y-[23px] animate-in fade-in duration-300">
+                <div className="cross-ratio-segment cross-native-segment" data-cross-segment="ratio">
                   {RATIOS.map((item) => (
                     <button
-                      key={item.id}
+                      key={item.id} data-cross-segment-id={'ratio:'+item.id} aria-pressed={selectedRatio===item.id}
                       onClick={() => changePageShape(item.id)}
                       className={`p-1 py-3 rounded-xl border text-center transition-all flex items-center justify-center ${
                         selectedRatio === item.id
@@ -19690,9 +15354,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                   ))}
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="cross-ratio-segment cross-native-segment" data-cross-segment="orientation">
                   <button
-                    onClick={() => changePageShape(selectedRatio, false)}
+                    data-cross-segment-id="orientation:portrait" aria-pressed={!isLandscape} onClick={() => changePageShape(selectedRatio, false)}
                     className={`py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
                       !isLandscape
                         ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
@@ -19703,7 +15367,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                     <span>直式</span>
                   </button>
                   <button
-                    onClick={() => changePageShape(selectedRatio, true)}
+                    data-cross-segment-id="orientation:landscape" aria-pressed={isLandscape} onClick={() => changePageShape(selectedRatio, true)}
                     className={`py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
                       isLandscape
                         ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
@@ -19769,7 +15433,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
             {activeTab === 'color' && colorSub === 'bg' && (
               /* 工具欄維持共用高度；套用紋理才讓此頁捲動，不縮小預覽。 */
-              <div ref={colorTabRef} data-classic-background-panel data-texture-active={patternType !== 'none'} className={`max-w-md mx-auto animate-in fade-in duration-300 no-scrollbar ${patternType !== 'none' ? 'edge-scroll overflow-y-auto overflow-x-hidden overscroll-contain' : 'h-full overflow-hidden'}`}>
+              <div ref={colorTabRef} data-classic-background-panel data-texture-active={patternType !== 'none'} className={`max-w-md mx-auto animate-in fade-in duration-300 no-scrollbar ${'h-full edge-scroll overflow-y-auto overflow-x-hidden overscroll-contain'}`}>
                 {/* 外面包一層高度 auto 的盒子：ColorPickerEmbedded 的根是 h-full，
                      直接放在這個「有固定高度」的捲動格裡會整個撐滿，把下面的紋理
                      推到很遠。包一層之後 100% 會解析成 auto，它就只佔自己需要的高度。 */}
@@ -19860,11 +15524,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
 
           </div>
-        </div>
+        </div>}
       </footer>
 
       {/* 頁面順序模式：每一頁正下方的握把與刪除鍵（貼在畫面上，不受畫布裁切影響） */}
-      {pagesMode && pages.map((pg, ctlIdx) => {
+      <div data-cross-page-control-layer className={`cross-page-control-layer ${crossPageButtonsVisible?'cross-page-controls-in':'cross-page-controls-out'}`}>
+      {pages.map((pg, ctlIdx) => {
         const dragging = pageDragIdx === ctlIdx;
         const ctl = { id: pg.id, idx: ctlIdx };
         // 拖曳的位移走 React、跟頁面內容同一次 render 寫出來：
@@ -19874,6 +15539,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             const off = pageDragOffset(ctl.idx);
             return { x: off.x * pagesScale, live: off.live, scale: off.live ? PAGE_DRAG_SCALE : 1 };
           }
+          if (dragSettle?.slide) return { x: (dragSettle.slide[ctl.idx] ?? 0) * pagesScale, live: false, scale: 1 };
           if (dragSettle && ctl.idx === dragSettle.page) {
             return { x: dragSettle.x * pagesScale, live: true, scale: dragSettle.s };
           }
@@ -19891,7 +15557,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             style={{ visibility: 'hidden' }}
           >
             <div
-              className="flex items-center gap-1.5"
+              className="flex items-center gap-2"
               style={{
                 transform: shift
                   ? `translate(${shift.x}px, ${(shift.scale - 1) * pagesScale * previewH / 2}px)`
@@ -19899,30 +15565,26 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 transition: pagesMode ? 'none' : undefined,
               }}
             >
-            <div
-              title="拖曳調整順序"
-              data-page-id={ctl.id}
+            {pages.length>1 && <button
+              title="拖曳調整順序" aria-label={`拖曳第 ${ctl.idx+1} 頁`}
+              data-page-id={ctl.id} data-cross-active-grip={dragging?"true":"false"} data-cross-native-page={`drag:${ctl.id}`}
               onPointerDown={(e) => handlePageDragStart(e, ctl.idx)}
-              className={`w-9 h-[22px] rounded-full flex flex-col items-center justify-center gap-[3px] touch-none cursor-grab active:cursor-grabbing transition-colors shadow-lg ${
+              className={`cross-page-grip rounded-full flex flex-col items-center justify-center gap-[3px] touch-none cursor-grab active:cursor-grabbing transition-colors shadow-lg ${
                 dragging ? 'bg-white' : 'bg-white/15 hover:bg-white/25'
               }`}
             >
-              <span className={`block w-4 h-[1.5px] rounded-full ${dragging ? 'bg-black' : 'bg-white/80'}`} />
-              <span className={`block w-4 h-[1.5px] rounded-full ${dragging ? 'bg-black' : 'bg-white/80'}`} />
-            </div>
-            <button
-              onClick={(e) => { e.stopPropagation(); handleDeletePage(ctl.idx); }}
-              disabled={pages.length <= 1}
-              title={`刪除第 ${ctl.idx + 1} 頁`}
-              className="w-[22px] h-[22px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-all active:scale-90 disabled:opacity-25 shadow-lg"
-            >
-              <Trash2 size={11} />
+              <span className={`block w-3.5 h-[1.5px] rounded-full ${dragging ? 'bg-black' : 'bg-white/80'}`} />
+              <span className={`block w-3.5 h-[1.5px] rounded-full ${dragging ? 'bg-black' : 'bg-white/80'}`} />
+            </button>}
+            <button onClick={e=>crossOpenPageMenu(e,ctl.idx)} title={`第 ${ctl.idx+1} 頁更多`} aria-label={`第 ${ctl.idx+1} 頁更多`} data-cross-native-page={ctl.id} className="cross-page-menu"><MoreHorizontal size={16}/>
             </button>
             </div>
           </div>
         );
       })}
+      </div>
 
+      {crossPageFallback && <><div className="fixed inset-0 z-[70]" onClick={()=>setCrossPageFallback(null)}/><div className="cross-page-fallback fixed z-[71]" style={{left:crossPageFallback.x,top:crossPageFallback.y}}>{crossPageActions(crossPageFallback.idx).map(a=><button key={a.id} disabled={a.enabled===false} className={a.destructive?'text-red-400':''} onClick={()=>crossPageAction(crossPageFallback.idx,a.id)}>{a.title}</button>)}</div></>}
       {/* IG 貼文預覽：照著 IG 動態上的版位做一次（滿版、不圓角），看發出去長怎樣 */}
       {/* IG 貼文預覽：整組抽到 components/IgPreview.tsx，兩個拼圖工具共用同一份 */}
       {igPreview && (
@@ -19932,6 +15594,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           canvases={igCanvases}
           frame={{ w: previewW, h: previewH }}
           pageCount={pages.length}
+          pageNumberBelow
           faces={igFaces}
           hasVideo={igPageHasVideo}
           supported={igPreviewSupported}
@@ -19996,33 +15659,6 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     </div>
   );
 };
-
-
-/* ── 圖形當圖案用（排序工具裡「加到圖案」選的那幾個） ───────────────────
-   雙層星星與幾個模糊圖形沒辦法用一條路徑表示（一個有兩圈、一個是糊的），
-   所以照圖形自己的畫法畫成一張「只有透明度」的圖，交給圖案現成的圖片圖案那一套
-   （挖空、實心、發光、點選範圍全部都是同一條路）。第一次用到才畫，畫好就留著。 */
-export const SHAPE_PATTERNS: Record<string, string> = {
-  'p-blur-star': 'blur-star', 'p-blur-star-rounded': 'blur-star-rounded',
-  'p-blur-cross-star': 'blur-cross-star', 'p-blur-sparkle4': 'blur-sparkle4', 'p-blur-heart': 'blur-heart',
-};
-const shapePatternUrl = (kind: string) => {
-  const S = 1024, blur = isBlurShape(kind), pad = blur ? Math.round(S * 0.12) : 4, body = S - pad * 2;
-  const c = document.createElement('canvas'); c.width = c.height = S;
-  const g = c.getContext('2d')!;
-  g.translate(pad, pad);
-  drawFeatheredShapeBody(g, kind, body, body, blurLookValue(kind), '#000000');
-  // 裁到看得見的那一塊（圖片圖案的大小與點選範圍都以圖的外框為準）
-  const d = g.getImageData(0, 0, S, S).data;
-  let x0 = S, y0 = S, x1 = -1, y1 = -1;
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (d[(y * S + x) * 4 + 3] > 6) {
-    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-  }
-  if (x1 < 0) return c.toDataURL();
-  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
-  o.getContext('2d')!.drawImage(c, -x0, -y0);
-  return o.toDataURL();
-};
 for (const [id, kind] of Object.entries(SHAPE_PATTERNS)) {
   let url = '';
   Object.defineProperty(SHAPE_IMAGES, id, {
@@ -20030,98 +15666,10 @@ for (const [id, kind] of Object.entries(SHAPE_PATTERNS)) {
     get: () => url || (typeof document === 'undefined' ? '' : (url = shapePatternUrl(kind))),
   });
 }
-/** 從圖形借來的圖案，按鈕上用那個圖形自己的小圖（跟圖形選單一模一樣） */
-/* 從圖形借來的圖案在按鈕上的大小（傳給 ShapeGlyph 的 size）。
-   模糊的那幾個有一圈淡淡的光暈，看得見的本體比較小，要給大一點才跟旁邊一樣大。 */
-export const SHAPE_PATTERN_ICON_SIZE: Record<string, number> = {
-  'star-rounded': 20, 'p-star-double': 18.5, 'p-blur-star': 19.5, 'p-blur-star-rounded': 20,
-  'p-blur-cross-star': 22.5, 'p-blur-sparkle4': 25, 'p-blur-heart': 14.5,
-};
-export const shapePatternIconItem = (s: string): ShapeItem | null =>
-  s === 'star-rounded' ? { id: 'pat-star-rounded', kind: 'star-rounded', filled: true }
-  // 雙層星星圖案已經改成向量，按鈕小圖照舊用「雙層星星」圖形自己的那一顆
-  : s === 'p-star-double' ? { id: 'pat-p-star-double', kind: 'star-double', filled: true }
-  : SHAPE_PATTERNS[s] ? { id: 'pat-' + s, kind: SHAPE_PATTERNS[s], filled: true } : null;
-
-/* ── 用路徑畫的圖案（圓、方、愛心、星星…）的按鈕小圖 ──────────────────
-   不用圖示庫的「空心外框」圖示，那跟真正灑出來的實心圖案長得不一樣。
-   改成直接拿畫圖案的那一支（fillShapePath）畫一次，縮到按鈕大小 ——
-   按鈕上看到的就是畫面上會出現的樣子。顏色一樣跟著按鈕走（currentColor）。 */
-export const PATH_PATTERN_ICONS = new Set(['circle', 'square', 'heart', 'star', 'star-rounded', 'sparkle4', 'cross-star', 'hexstar', 'burst-dash', 'spinner',
-  'q-mark', 'anger-mark', 'excl-mark', 'p-star-o', 'p-sparkle4-o']);
-/* 不畫在 canvas 上再當 CSS 遮罩貼到按鈕上 —— 有些手機遮罩沒載到，
-   按鈕上就只剩一整塊方框。改成跟圖形的圖標一樣用 SVG：
-   拿一個「只記錄路徑」的假畫布跑一次畫圖案的那一支（fillShapePath），
-   把路徑原封不動轉成 SVG 的 path，形狀還是跟畫面上灑出來的一模一樣。 */
-type PatternIconPart = { d: string; alpha: number };
-const pathPatternIconCache = new Map<string, PatternIconPart[]>();
-const pathPatternIconParts = (s: string) => {
-  const cached = pathPatternIconCache.get(s);
-  if (cached) return cached;
-  const parts: PatternIconPart[] = [];
-  const f = (v: number) => String(Math.round(v * 1000) / 1000);
-  let d = '';
-  const rec = {
-    globalAlpha: 1,
-    beginPath() { d = ''; },
-    moveTo(x: number, y: number) { d += `M${f(x)} ${f(y)}`; },
-    lineTo(x: number, y: number) { d += `L${f(x)} ${f(y)}`; },
-    quadraticCurveTo(a: number, b: number, x: number, y: number) { d += `Q${f(a)} ${f(b)} ${f(x)} ${f(y)}`; },
-    bezierCurveTo(a: number, b: number, c: number, e: number, x: number, y: number) { d += `C${f(a)} ${f(b)} ${f(c)} ${f(e)} ${f(x)} ${f(y)}`; },
-    closePath() { d += 'Z'; },
-    rect(x: number, y: number, w: number, h: number) { d += `M${f(x)} ${f(y)}h${f(w)}v${f(h)}h${f(-w)}Z`; },
-    arc(cx: number, cy: number, r: number, a0: number, a1: number, ccw = false) {
-      const pt = (a: number) => `${f(cx + r * Math.cos(a))} ${f(cy + r * Math.sin(a))}`;
-      d += (d ? 'L' : 'M') + pt(a0);
-      const span = ccw ? a0 - a1 : a1 - a0, sweep = ccw ? 0 : 1;
-      if (span >= Math.PI * 2 - 1e-9) {
-        const mid = a0 + (ccw ? -Math.PI : Math.PI);
-        d += `A${f(r)} ${f(r)} 0 1 ${sweep} ${pt(mid)}A${f(r)} ${f(r)} 0 1 ${sweep} ${pt(a0)}`;
-      } else {
-        const sp = ((span % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-        d += `A${f(r)} ${f(r)} 0 ${sp > Math.PI ? 1 : 0} ${sweep} ${pt(a1)}`;
-      }
-    },
-    fill() { parts.push({ d, alpha: rec.globalAlpha }); },
-  };
-  fillShapePath(rec as unknown as CanvasRenderingContext2D, s, 0, 0, 100);
-  pathPatternIconCache.set(s, parts);
-  return parts;
-};
-/* 每顆圖標的長邊（px）。實心又飽滿的（圓、方、愛心）同樣長邊看起來會大很多，
-   所以照「看起來一樣大」個別縮 —— 對齊旁邊那些符號圖標（大約 15～17px）。 */
-const PATH_PATTERN_ICON_FIT: Record<string, number> = {
-  circle: 14, square: 12.5, heart: 15.5, star: 17, 'star-rounded': 17,
-  sparkle4: 19.5, 'cross-star': 18, hexstar: 16.5, 'burst-dash': 18, spinner: 17,
-  'p-star-o': 17, 'p-sparkle4-o': 19.5,
-  'q-mark': 16, 'anger-mark': 17, 'excl-mark': 18,
-};
-export const PathPatternIcon: React.FC<{ s: string }> = ({ s }) => {
-  const BOX = 26, FIT = PATH_PATTERN_ICON_FIT[s] ?? 16;
-  const b = patternPathBounds(s, 100), side = Math.max(b.w, b.h, 1e-6) * BOX / FIT;
-  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-  return (
-    <svg aria-hidden width={BOX} height={BOX} viewBox={`${cx - side / 2} ${cy - side / 2} ${side} ${side}`} style={{ display: 'block' }}>
-      {pathPatternIconParts(s).map((p, i) => <path key={i} d={p.d} fill="currentColor" opacity={p.alpha < 1 ? p.alpha : undefined} />)}
-    </svg>
-  );
-};
 
 // 散落圖形邊框畫圖形時要用到 shapePathD
 setFrameShapeD((kind, w, h) => shapePathD(kind, w, h));
 setFrameShapeItem(id => { const it = ADD_SHAPE_ITEMS.find(i => i.id === id); return it ? { kind: it.kind, filled: it.filled } : null; });
-/* 散落圖形邊框裡的每一顆：用跟「新增圖形」完全一樣的畫法（paintClassicSceneVector）先畫成小圖再貼上去，
-   所以長相跟一般生成的一模一樣。尺寸取到 2^(n/4) 的格子快取，縮放時不會每一幀重畫。 */
-const spriteCache = new Map<string, FrameSprite>();
-export const scatterShapeItems = (): ShapeItem[] => {
-  const secs = shapePickerSections();
-  return secs.filter(([label]) => ['實心', '空心', '星芒'].includes(label)).flatMap(([, items]) => items as ShapeItem[]);
-};
-let scatterItemMap: Map<string, any> | null = null;
-const scatterItemOf = (id: string) => {
-  if (!scatterItemMap) scatterItemMap = new Map(scatterShapeItems().map(i => [i.id, i]));
-  return scatterItemMap.get(id) || scatterItemMap.get(`${id}-f`) || null;
-};
 const shapeSprite = (id: string, color: string, px: number, glintGlow?: number): FrameSprite | null => {
   const it = scatterItemOf(id);
   if (!it) return null;
@@ -20172,8 +15720,6 @@ const shapeSprite = (id: string, color: string, px: number, glintGlow?: number):
   return sp;
 };
 setFrameSprite(shapeSprite);
-/** 選單小圖：同一張小圖（白色）轉成 data URL，當遮罩用；一次做好之後捲動就不用重畫 SVG */
-const scatterIconCache = new Map<string, string>();
 export const scatterIconURL = (id: string) => {
   let u = scatterIconCache.get(id);
   if (u === undefined) {

@@ -52,7 +52,9 @@ final class ABAICollageRenderer {
         let rects = ABAICollageLayout.regionRects(region, width: w, height: h)
         struct U { var clip: SIMD4<Int32>; var map: SIMD4<Float>; var size: SIMD2<Float>; var empty: UInt32; var pad: UInt32 }
         for (i, r) in rects.enumerated() where i < region.photos.count {
-            let dx = x + r.x * w, dy = y + r.y * h, dw = r.w * w, dh = r.h * h
+            /* 網頁 12/9 起每一格的邊先對齊整數像素、裁切也用對齊後的大小算（相鄰兩格剛好接上）；這裡同一套，不然差半個像素 */
+            func snap(_ v: Double) -> Double { (v + 0.5).rounded(.down) }
+            let dx = snap(x + r.x * w), dy = snap(y + r.y * h), dw = snap(x + (r.x + r.w) * w) - dx, dh = snap(y + (r.y + r.h) * h) - dy
             if dw <= 0 || dh <= 0 { continue }
             let left = ABAICollageLayout.scenePixelEdge(dx), top = ABAICollageLayout.scenePixelEdge(dy)
             let right = ABAICollageLayout.scenePixelEdge(dx + dw), bottom = ABAICollageLayout.scenePixelEdge(dy + dh)

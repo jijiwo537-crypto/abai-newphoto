@@ -29,21 +29,37 @@ export type LocalBase = { data: Float32Array; w: number; h: number;
 
 /** 一張圖的保邊亮度底圖（0…1，編碼後的亮度），每張來源只需要算一次 */
 export function buildLocalBase(src: Uint8ClampedArray | Uint8Array, w: number, h: number): LocalBase {
+  const job = startLocalBase(src, w, h);
+  job.rows(h);
+  return job.finish();
+}
+
+/** 同一份底圖，分段算（空檔時一次幾百列，不佔住整格）：加總的順序跟一次算完相同，結果逐位元一樣。
+ *  rows(n)：再加 n 列，回傳是不是全部加完；finish()：加完後做引導濾波 */
+export function startLocalBase(src: Uint8ClampedArray | Uint8Array, w: number, h: number) {
   const k = Math.min(1, LOCAL_BASE_MAX / Math.max(w, h));
   const bw = Math.max(1, Math.round(w * k)), bh = Math.max(1, Math.round(h * k)), n = bw * bh;
   const sum = new Float32Array(n), cnt = new Float32Array(n);
   const sx = bw / w, sy = bh / h;
-  for (let y = 0; y < h; y++) {
-    const row = Math.min(bh - 1, (y * sy) | 0) * bw;
-    let i = y * w * 4;
-    for (let x = 0; x < w; x++, i += 4) {
-      const j = row + Math.min(bw - 1, (x * sx) | 0);
-      sum[j] += LR * src[i] + LG * src[i + 1] + LB * src[i + 2]; cnt[j]++;
-    }
-  }
-  const I = new Float32Array(n);
-  for (let j = 0; j < n; j++) I[j] = cnt[j] ? sum[j] / cnt[j] / 255 : 0;
-  return { data: guided(I, bw, bh, Math.max(2, Math.round(Math.max(bw, bh) / 20)), 0.01), w: bw, h: bh };
+  let y = 0;
+  return {
+    rows(count: number) {
+      for (const end = Math.min(h, y + count); y < end; y++) {
+        const row = Math.min(bh - 1, (y * sy) | 0) * bw;
+        let i = y * w * 4;
+        for (let x = 0; x < w; x++, i += 4) {
+          const j = row + Math.min(bw - 1, (x * sx) | 0);
+          sum[j] += LR * src[i] + LG * src[i + 1] + LB * src[i + 2]; cnt[j]++;
+        }
+      }
+      return y >= h;
+    },
+    finish(): LocalBase {
+      const I = new Float32Array(n);
+      for (let j = 0; j < n; j++) I[j] = cnt[j] ? sum[j] / cnt[j] / 255 : 0;
+      return { data: guided(I, bw, bh, Math.max(2, Math.round(Math.max(bw, bh) / 20)), 0.01), w: bw, h: bh };
+    },
+  };
 }
 
 /** 方框平均（積分圖，O(n)），邊界自動縮小視窗 */

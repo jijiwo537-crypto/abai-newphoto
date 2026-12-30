@@ -58,7 +58,9 @@
          看起來就是文字剛生成時抖一下。 -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap">
+    <!-- media="print"＝先不擋：這份要連網，以前是一般樣式表，網路差時整個 App 都要等它，一直停在黑畫面。
+         到了再換成 all，並且馬上去抓字身（warmDefaultFont），第一次加文字還是不會抖 -->
+    <link rel="stylesheet" media="print" onload="this.media='all';window.__abaiWarmFont&amp;&amp;window.__abaiWarmFont()" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap">
     <script>
         /* 字型還沒好之前先把畫面壓著，避免「先用系統字型畫一次、字型到了再跳一次」。
 
@@ -71,19 +73,25 @@
             var root = document.documentElement;
             if (!document.fonts) return;
             root.classList.add('fonts-loading');
-            /* 主畫面不會自然用到 Noto Sans TC，所以只等 fonts.ready 並不會
-               下載它；主動要求預設文字的兩個字重，開場的三秒同時完成暖機。 */
-            try {
-                document.fonts.load('400 40px "Noto Sans TC"');
-                document.fonts.load('700 40px "Noto Sans TC"');
-            } catch (e) { /* 舊版 WebKit 沒有完整 FontFaceSet 時照常啟動 */ }
             var done = false;
             function reveal() {
                 if (done) return;
                 done = true;
                 root.classList.remove('fonts-loading');
                 root.classList.add('fonts-loaded');
+                /* 文字工具預設的字體（首頁沒用到，要連網）：首頁要的字型好了才開始抓。
+                   以前一開始就抓，網路慢時 fonts.ready 會連它一起等，開場就被拖到 1.2 秒上限。 */
+                warmDefaultFont();
             }
+            /* 樣式表到了、首頁字型也好了，兩個都有才抓（先到的那次什麼都不會發生） */
+            function warmDefaultFont() {
+                if (!done) return;
+                try {
+                    document.fonts.load('400 40px "Noto Sans TC"');
+                    document.fonts.load('700 40px "Noto Sans TC"');
+                } catch (e) { /* 舊版 WebKit 沒有完整 FontFaceSet 時照常啟動 */ }
+            }
+            window.__abaiWarmFont = warmDefaultFont;
             /* 一定要等 document.fonts.ready，不能用 document.fonts.check 輪詢：
                這支腳本比 CSS 早執行，那時候 @font-face 還不存在，
                check() 查一個不存在的字型會直接回 true（它認為退回系統字型就算可用），
@@ -100,12 +108,12 @@
 
             /* ── 開場畫面 ────────────────────────────────────────────────
                ① 一點開就在（它是寫死在 HTML 裡的，第一次繪製就有）。
-               ② **至少停 3 秒**，保留原本完整的品牌動畫節奏。
-               ③ 3 秒到了還沒就緒就繼續顯示 Logo，等到 React 真的畫出
-                  東西了才掀開（只等字型會在 App 還沒畫出來時掀開，中間閃一格空白）。
-               ④ 這 3 秒不是白等的：底下的 warmUp() 會趁機把後面才要用到的
-                  東西先弄好，之後進工具時就不會卡在那裡。 */
-            var BOOT_MIN_MS = 3000;
+               ② **準備好就進**（使用者 12/25 決定，以前固定停 3 秒）：首頁畫好、而且所有工具的
+                  程式都載好才掀開，進了首頁點任何功能都不會轉圈（見 App.tsx 的 warmTools）。
+                  在這個前提下越短越好；標誌淡入完至少看得到 0.35 秒，不會剛出現就消失。
+               ③ 工具最多等到 3 秒（不會比以前久）；真的還沒好，點下去也是停在首頁等它載好。
+               ④ 其餘的準備工作（warmUp）改到首頁出現、手指沒在動時才做。 */
+            var LOGO_IN_MS = 220, LOGO_HOLD_MS = 350, TOOLS_MAX_MS = 3000;
             var bootT0 = Date.now();
 
             /* 開場畫面在的時候，手勢一律吃掉：不捲動、不縮放、不傳下去。
@@ -157,8 +165,13 @@
                 });
             }
             function tryHide() {
-                var wait = BOOT_MIN_MS - (Date.now() - bootT0);
+                /* 標誌還沒開始淡入就先等它；開始了就等到它看得清楚為止 */
+                var logo = document.querySelector('#boot .boot-logo'), logoAt = window.__abaiBootLogoAt;
+                var wait = !logo ? 0 : logoAt ? logoAt + LOGO_IN_MS + LOGO_HOLD_MS - Date.now() : Date.now() - bootT0 < 1500 ? 30 : 0;
                 if (wait > 0) { setTimeout(tryHide, wait); return; }
+                if (!window.__abaiToolsReady && Date.now() - bootT0 < TOOLS_MAX_MS) { setTimeout(tryHide, 16); return; }
+                /* 給專業測試看：開場停了多久、那時工具載好了沒（只記第一次） */
+                if (window.__abaiBootMs == null) { window.__abaiBootMs = Date.now() - bootT0; window.__abaiBootTools = !!window.__abaiToolsReady; }
                 // 收掉之前先讓瀏覽器畫兩格，確定首頁那一屏已經在畫面上了
                 requestAnimationFrame(function () { requestAnimationFrame(hideBoot); });
             }
@@ -258,9 +271,18 @@
                     }
                 } catch (e) { /* ignore */ }
             }
-            /* 晚一點才開始暖機：讓主程式先下載、先畫出首頁，
-               不要跟它搶同一段時間 —— 暖機是拿來填剩下那幾秒的。 */
-            setTimeout(warmUp, 700);
+            /* 首頁出現、進場動畫播完（約 0.6 秒）之後，手指沒在動才暖機 */
+            var lastTouch = 0;
+            ['pointerdown', 'pointermove', 'scroll'].forEach(function (n) {
+                document.addEventListener(n, function () { lastTouch = Date.now(); }, { passive: true, capture: true });
+            });
+            (function warmLater() {
+                if (root.classList.contains('booting')) { setTimeout(warmLater, 200); return; }
+                setTimeout(function idle() {
+                    if (Date.now() - lastTouch < 700) { setTimeout(idle, 300); return; }
+                    warmUp();
+                }, 1500);
+            })();
         })();
     </script>
     <style>
@@ -459,7 +481,7 @@
             max-width: none;
             box-sizing: border-box;
             /* 啟動時原生那一層是純黑的，網頁一畫出來 logo 就「突然出現」：改成很快地淡入（0.22 秒）。
-               開機畫面的最短顯示時間（BOOT_MIN_MS）照舊，總時長不變 */
+               開機畫面會等它淡入完再停一下才收（見 tryHide） */
             /* logo 是向量（跟首頁字標同一組輪廓）：不用解碼、第一格就畫得出來。
                一開始先藏著，等畫面真的在跑、而且 iOS 打開 App 的放大動畫走完（見 #boot 後面那段小程式）才淡入 ——
                以前一載入就播，0.22 秒在 App 還沒真正顯示出來時就播完了，看起來還是「直接跳出來」 */
@@ -498,11 +520,11 @@
     <script>
         /* logo 淡入的起跑點：畫面真的開始跑（兩格）之後，再等 0.3 秒 ——
            iOS 從主畫面打開 App 時有一段放大的轉場，那段時間 App 的畫面還在動、看不清楚，淡入如果在那時候播完就等於沒播。
-           保險：1 秒內還沒開始就直接開始。開機畫面的最短時間照舊從載入算，總時長不變 */
+           保險：1 秒內還沒開始就直接開始。開始的時間記下來，開機畫面會等標誌看得清楚了才收 */
         (function () {
             var el = document.querySelector('#boot .boot-logo');
             if (!el) return;
-            var on = function () { el.classList.add('boot-in'); };
+            var on = function () { if (!window.__abaiBootLogoAt) window.__abaiBootLogoAt = Date.now(); el.classList.add('boot-in'); };
             requestAnimationFrame(function () { requestAnimationFrame(function () { setTimeout(on, 300); }); });
             setTimeout(on, 1000);
         })();

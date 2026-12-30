@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 const read=p=>readFileSync(new URL(p,import.meta.url),'utf8');
-const collage=read('../components/CollageTool.tsx'),fx=read('../utils/photoFx.ts'),gl=read('../utils/glEffects.ts'),panel=read('../components/GridLayoutTool.tsx');
+const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),fx=read('../utils/photoFx.ts'),gl=read('../utils/glEffects.ts'),panel=read('../components/GridLayoutTool.tsx');
 test('background work cannot force itself through a held interaction timeout',async()=>{
  let time=0;const queue=[];
  const context={performance:{now:()=>time},setTimeout:(fn,ms)=>queue.push({at:time+ms,fn}),Symbol,Set,Date};
@@ -20,7 +20,7 @@ test('filter thumbnails invalidate only their own decoded LUT and yield before p
  assert.match(panel,/releaseBackgroundHold.current=holdPhotoInteraction\(\)/);
 });
 test('spatial base sliders keep an immutable input and a resident final scene',()=>{
- assert.match(fx,/effectInputs = new WeakMap/);assert.match(fx,/d.params.map\(e => e.id\)/);
+ assert.match(fx,/class TrackedInputs extends WeakMap<HTMLCanvasElement,EffectInput>/);assert.match(fx,/effectInputs = new TrackedInputs\(\)/);assert.match(fx,/d.params.map\(e => e.id\)/);
  assert.match(fx,/retained.source.getContext\('2d'\).*inputKey, retained.surface, false, opts\?\.scene/);
  assert.match(collage,/regionSpatialActive.current=activeTab!=='motion'&&activeTab!=='setting'&&\(baseSelected\|\|selectedRegionPhoto!==null\);/);
  assert.match(collage,/targetCanvas===canvasRef.current&&!previewCapture/);
@@ -78,13 +78,13 @@ test('320 optical changes allocate one renderer and update the correct effect ea
  let allocations=0,disposals=0,sourcePaints=0;const calls=[];
  const canvas=()=>({width:1,height:1,getContext:()=>({})});
  class Layer{
-  lost=false;constructor(){allocations++;}setScene(){}dispose(){disposals++;}
+  lost=false;releaseUnusedFor(){}constructor(){allocations++;}setScene(){}dispose(){disposals++;}
   renderSoft(){calls.push('soft');return canvas();}render(){calls.push('halo');return canvas();}
   renderLeak(){calls.push('leak');return canvas();}
  }
- const context={opticalInputs:new WeakMap(),opticalKeys:new Set(['soft','softThreshold','softRadius','softColor','fringeIntensity','fringeSize','fringeFeather','fringeHue','leakOpacity','leakAngle','leakHue','blur','colorNoise','vignette']),HalationLayer:Layer,document:{createElement:canvas},hasActiveFx:()=>false,effectInputKey:(_s,w,h,p)=>JSON.stringify([w,h,p]),applyPhotoFx:(_s,_w,_h,_p,o)=>{sourcePaints++;return o.out;},releasePhotoFxSurface:()=>{},toParams:()=>({}),hslToRgb:()=>[],getNoisePattern:canvas,newSurface:canvas,getLoadedLut:()=>null,ADJUST_KEYS:[['brightness'],['exposure']],surfaceColourImage:()=>null};
+ const context={stabilityCrumb(){},trimIdlePipes(){},opticalSurface:canvas,effectInputs:new WeakMap(),lastFxCrumb:"",opticalInputs:new WeakMap(),opticalKeys:new Set(['soft','softThreshold','softRadius','softColor','fringeIntensity','fringeSize','fringeFeather','fringeHue','leakOpacity','leakAngle','leakHue','blur','colorNoise','vignette']),HalationLayer:Layer,document:{createElement:canvas},hasActiveFx:()=>false,effectInputKey:(_s,w,h,p)=>JSON.stringify([w,h,p]),applyPhotoFxRaw:(_s,_w,_h,_p,o)=>{sourcePaints++;return o.out;},releasePhotoFxSurface:()=>{},toParams:()=>({}),hslToRgb:()=>[],getNoisePattern:canvas,newSurface:canvas,getLoadedLut:()=>null,ADJUST_KEYS:[['brightness'],['exposure']],surfaceColourImage:()=>null};
  vm.createContext(context);
- const code='this.run=function(source,out,fx){const oW=100,oH=100,opts={scene:{},cacheSource:true,gpuSurface:true};'+branch+'};';
+ const code='this.run=function(source,out,fx){const w=100,h=100,oW=w,oH=h,opts={scene:{},cacheSource:true,gpuSurface:true};'+branch+'};';
  vm.runInContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}),context);
  const out=canvas(),source=canvas();
  for(let i=0;i<320;i++)context.run(source,out,[{soft:40},{fringeIntensity:20},{leakOpacity:50}][i%3]);

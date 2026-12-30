@@ -11,19 +11,20 @@ test('occupancy edits retain pixel density without per-frame capacity changes',(
  assert.equal(cap,2304);
  assert.equal(photoPreviewCapacity(8000,cap,4096),4096);
  assert.equal(photoPreviewCapacity(900,0,1200),1200);
- const collage=read('../components/CollageTool.tsx');
- assert.match(collage,/!previewCapture && !isPhotoInteractionBusy\(\)/);
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
+ // 放手後把整張換成預先畫好的圖塊：12/22 拿掉（縮放不再重畫畫布，換圖塊只會讓文字、毛玻璃位移不到一個像素）
+ assert.doesNotMatch(collage,/StableSceneTiles|stableScene/);
  assert.match(collage,/release.current=holdPhotoInteraction\(\)/);
 });
 test('effects preflight uses the real persistent surface and shares captured endpoints',()=>{
- const collage=read('../components/CollageTool.tsx'),fx=read('../utils/photoFx.ts');
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),fx=read('../utils/photoFx.ts');
  assert.match(fx,/warmFx\(id,retained.surface\)/);
  assert.match(collage,/await awaitPhotoIdle\(\);if\(cancelled\)return/);
  assert.match(collage,/scene:\{black:scenes\[1\],white:scenes\[2\],placements\}/);
  assert.match(collage,/input:resident\?\.input\|\|regionSpatialInput.current/);
 });
 test('tab changes retain one bounded warm pipeline and snapshots keep geometry pixels',()=>{
- const collage=read('../components/CollageTool.tsx'),gl=read('../utils/glEffects.ts');
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),gl=read('../utils/glEffects.ts');
  assert.match(collage,/snapshot.width=cached.cv.width;snapshot.height=cached.cv.height/);
  assert.match(collage,/releasePhotoFxSurface\(surface\)/);
  assert.match(collage,/regionColour.current\?\.hide\(\)/);
@@ -32,10 +33,10 @@ test('tab changes retain one bounded warm pipeline and snapshots keep geometry p
  assert.match(collage,/const releaseRegionPresentation = \(\) => \{\s*regionColour.current\?\.dispose\(\)/);
  assert.match(collage,/useEffect\(\(\) => \(\) => releaseRegionPresentation\(\), \[\]\)/);
  assert.match(collage,/ImageAdjustPanel, FX_PARAM_DEFAULTS/);
- assert.match(read('../components/GridLayoutTool.tsx'),/export const FX_PARAM_DEFAULTS/);
+ assert.match(read('../utils/fxParamDefaults.ts'),/export const FX_PARAM_DEFAULTS/); // 預設值已移到獨立檔案
  assert.match(collage,/regionSpatialActive.current=activeTab!=='motion'/);
  assert.match(collage,/regionColourActive.current=activeTab!=='motion'/);
- assert.match(gl,/getExtension\('WEBGL_lose_context'\)\?\.loseContext\(\)/);
+ assert.match(gl,/disposeFxSurface\(canvas:HTMLCanvasElement\)[\s\S]*?surfaces.delete\(canvas\)[\s\S]*?releaseSharedGl\(gl\)/);
 });
 test('returning camera controls has stable thermostat geometry without entry translation',()=>{
  const ui=read('../components/CameraInterface.tsx');
@@ -43,7 +44,7 @@ test('returning camera controls has stable thermostat geometry without entry tra
  assert.doesNotMatch(row,/animate-in/);assert.match(row,/aria-label="色溫".*w-\[52px\] h-\[52px\]/);
 });
 test('continuous geometry gestures release native effect pools without waiting for idle',()=>{
- const collage=read('../components/CollageTool.tsx');
+ const collage=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8');
  const start=collage.indexOf('if(regionPhoto&&isMain&&reuse&&base!==reuse');
  assert.ok(start>=0);
  const block=collage.slice(start,collage.indexOf('objFxCache.current.set(o.id',start));

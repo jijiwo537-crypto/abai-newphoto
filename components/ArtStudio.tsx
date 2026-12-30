@@ -7,7 +7,8 @@ import {TransformWrapper,TransformComponent} from 'react-zoom-pan-pinch';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ASCII_DEFAULTS} from '../utils/asciiRenderer';
 import {ASCII_PRESETS,withAsciiPreset,withAsciiCoverage,withAsciiMetric} from '../utils/asciiControls';
-import {SVGContext,asciiVector,paintAsciiViewport,releaseArtSampling} from '../utils/artVector';
+import {SVGContext,paintAsciiViewport,paintAsciiExport,releaseArtSampling,hasArtSubject,setArtSubject} from '../utils/artVector';
+import {selectNatively,selectFailText} from '../utils/subjectSelect';
 import {MATERIALS} from '../utils/artMaterials';
 import {trackingDefaults,renderTracking,invalidateTracking,redistributeRegions,trackingChainAngle} from '../utils/artTracking';
 import {ArtColorControls} from './ArtColorControls';
@@ -78,7 +79,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   });
   return()=>cleanups.forEach(cleanup=>cleanup());
  },[effect,tab,section]);
- const [exportFormat,setExportFormat]=useState<'jpg'|'png'|'heic'>('png'),[formatOpen,setFormatOpen]=useState(false),[exportPreview,setExportPreview]=useState('');
+ const [exportFormat,setExportFormat]=useState<'jpg'|'png'|'heic'>('png'),[formatOpen,setFormatOpen]=useState(false),[exportPreview,setExportPreview]=useState<Blob|null>(null);
  const formatMenu=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!formatOpen)return;const close=(e:PointerEvent)=>{if(!formatMenu.current?.contains(e.target as Node))setFormatOpen(false);};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setFormatOpen(false);};document.addEventListener('pointerdown',close);document.addEventListener('keydown',escape);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',escape);};},[formatOpen]);
  const [asciiCanvas,attachAscii]=useArtCanvas(),[trackingCanvas,attachTracking]=useArtCanvas(),vector=useRef<SVGSVGElement>(null);
@@ -99,7 +100,14 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  useEffect(()=>{if(restoring.current){restoring.current=false;return;}if(!timeline.current.length)timeline.current.push(snapshot);historyTimer.current=setTimeout(remember,250);return()=>{if(historyTimer.current)clearTimeout(historyTimer.current);};},[snapshot]);
  const travel=(redo=false)=>{if(historyTimer.current)clearTimeout(historyTimer.current);if(timeline.current.at(-1)!==snapshot)remember();let next:string|undefined;if(redo){next=future.current.pop();if(next)timeline.current.push(next);}else if(timeline.current.length>1){future.current.push(timeline.current.pop()!);next=timeline.current.at(-1);}if(!next)return;restoring.current=true;const s=JSON.parse(next);if(s.effect!==effect)setTab('效果');setEffect(s.effect);setSettings(s.settings);setTracking(s.tracking);setPlacing(false);refreshHistory(n=>n+1);};
  const options=useRef(settings);options.current=settings;
+ const [previewUrl,setPreviewUrl]=useState('');
  const [exportFile,setExportFile]=useState<File|null>(null),[exportUrl,setExportUrl]=useState('');
+ useEffect(()=>{
+  if(!exportFile || !exportPreview){setPreviewUrl('');if(!exportFile)setExportPreview(null);return;}
+  const url=URL.createObjectURL(exportPreview);
+  setPreviewUrl(url);
+  return()=>URL.revokeObjectURL(url);
+ },[exportFile,exportPreview]);
  useEffect(()=>{if(!exportFile){setExportUrl('');return;}const url=URL.createObjectURL(exportFile);setExportUrl(url);return()=>URL.revokeObjectURL(url);},[exportFile]);
  useEffect(()=>()=>{importRevision.current++;invalidateTracking();},[]);
  useEffect(()=>{
@@ -107,9 +115,9 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   let cancelled=false;const im=new Image();
   im.onload=async()=>{if(cancelled)return;
    // 手機上照片太大先縮到安全尺寸（見 utils/exportLimits）：畫布超過上限是空的、存檔會閃退
-   const im2=await safeImage(im,MOBILE_MAX_PIXELS);if(cancelled)return;try{
+   const im2=await safeImage(im,MOBILE_MAX_PIXELS);if(cancelled){im2.removeAttribute("src");return;}try{
    const im=im2;image.current=im;invalidateTracking();setDimensions({w:im.naturalWidth,h:im.naturalHeight});
-   for(const c of [asciiCanvas.current!,trackingCanvas.current!]){c.width=im.naturalWidth;c.height=im.naturalHeight;}setReady(true);
+   setReady(true);
   }catch(e){setError(String(e));}};
   im.onerror=()=>{if(!cancelled)setError('照片無法讀取，請重新選擇。');};im.src=src;
   /* 12/14 實機：離開藝術效果後這張照片（1200 萬像素解碼 47MB）一直留著（回主頁後還佔），之後開 4800 萬像素就容易頂到網頁程序上限。
@@ -118,34 +126,101 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
    try{im.removeAttribute('src');}catch{/* 放不掉就交給回收 */}
    if(cur&&cur!==im){try{cur.removeAttribute('src');}catch{/* 同上 */}}};
  },[src,sourceRevision]);
+ /* 範圍「主體」：用 iOS 原生辨識。一打開範圍分頁就先在背景選好，按下去通常馬上就有；
+    還沒好時畫面維持原本的樣子，好了才一次換過去，不會先空一下 */
+ const subjectJob=useRef<{image:HTMLImageElement;run:Promise<string>}|null>(null),subjectPick=useRef(0),[subjectWait,setSubjectWait]=useState(false);
+ const findSubject=useCallback((im:HTMLImageElement):Promise<string>=>{
+  if(hasArtSubject(im))return Promise.resolve('');
+  if(subjectJob.current?.image===im)return subjectJob.current.run;
+  const run=(async()=>{try{
+   const mask=await selectNatively(im.naturalWidth,im.naturalHeight,(g,w,h)=>g.drawImage(im,0,0,w,h),'subject');
+   if(!mask)return '這張照片裡沒有找到明顯的主體';
+   if(image.current===im)setArtSubject(im,mask);mask.close();return '';
+  }catch(e){return selectFailText(e);}})();
+  subjectJob.current={image:im,run};
+  void run.then(()=>{if(subjectJob.current?.run===run)subjectJob.current=null;});
+  return run;
+ },[]);
+ const pickMetric=async(metric:number)=>{
+  const im=image.current,pick=++subjectPick.current;setSubjectWait(false);
+  if(metric===4&&im&&!hasArtSubject(im)){
+   setSubjectWait(true);const failed=await findSubject(im);
+   if(pick!==subjectPick.current||image.current!==im)return;
+   setSubjectWait(false);if(failed){setError(failed);return;}
+  }
+  setSettings(s=>withAsciiMetric(s,metric));
+ };
+ useEffect(()=>{if(ready&&isNative()&&effect==='ascii'&&tab==='範圍'&&image.current)void findSubject(image.current);},[ready,effect,tab,sourceRevision,findSubject]);
+ // 選著「主體」換了照片：新照片重新選，選不到就回到亮部
+ useEffect(()=>{
+  const im=image.current;subjectPick.current++;setSubjectWait(false);
+  if(!ready||settings.metric!==4||!im||hasArtSubject(im))return;
+  void findSubject(im).then(failed=>{if(image.current!==im)return;if(failed){setError(failed);setSettings(s=>s.metric===4?withAsciiMetric(s,0):s);}else setSettings(s=>({...s}));});
+ },[ready,settings.metric,sourceRevision,findSubject]);
  const drawn=useRef({source:null as HTMLImageElement|null,raster:'',vector:''});
  const draw=useCallback((original=false)=>{
   if(!ready)return;
   const im=image.current;if(!im||!vector.current)return;
-  const c=(effect==='ascii'?asciiCanvas.current:trackingCanvas.current)!.getContext('2d')!;
+  // 顯示和匯出共用同一張原尺寸畫布。沒有顯示的後端不保留整張像素。
+  const release = (canvas: HTMLCanvasElement | null) => {
+   if (canvas && (canvas.width || canvas.height)) canvas.width = canvas.height = 0;
+  };
+  const raster = (canvas: HTMLCanvasElement) => {
+   if (canvas.width !== im.naturalWidth) canvas.width = im.naturalWidth;
+   if (canvas.height !== im.naturalHeight) canvas.height = im.naturalHeight;
+   return canvas.getContext('2d')!;
+  };
   if(drawn.current.source!==im)drawn.current={source:im,raster:'',vector:''};
  const rasterKey=JSON.stringify(original?['original',effect]:effect==='ascii'?['ascii',settings.background]:['tracking',...['materials','zones','count','size','sizeVariation','pixels','blur','seed','nodeSeed','variation','imageOpacity','detection','threshold','circles','minDistance','maxRadius','minRadius','shapes'].map(k=>tracking[k])]);
   if(drawn.current.raster!==rasterKey){
-   if(original||effect==='ascii'){c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);if(original||settings.background)c.drawImage(im,0,0);}
-   else if(trackingGpu.current&&paintTrackingMaterials(trackingGpu.current,im,tracking)){trackingGpu.current.style.display='block';trackingCanvas.current!.style.visibility='hidden';}
-   else{if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';renderTracking(c,im,.6,{...tracking,rasterOnly:true});}
+   const ascii = asciiCanvas.current!, tracking2d = trackingCanvas.current!, gpu = trackingGpu.current;
+   if (effect === 'ascii') {
+    release(gpu);
+    release(tracking2d);
+    const c = raster(ascii);
+    c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);
+    if(original||settings.background)c.drawImage(im,0,0);
+   } else {
+    release(ascii);
+    // 對比沿用同一張 sRGB 紋理，只畫底圖。放手不必重建原尺寸畫布。
+    const material = original
+     ? { ...tracking, shapes: [], materials: [], imageOpacity: 1, background: '#080808' }
+     : tracking;
+    if (gpu && paintTrackingMaterials(gpu,im,material)) {
+     release(tracking2d);
+     gpu.style.display='block';tracking2d.style.visibility='hidden';
+    } else {
+     if(gpu)gpu.style.display='none';
+     release(gpu);
+     tracking2d.style.visibility='visible';
+     const c = raster(tracking2d);
+     if (original) {
+      c.fillStyle='#080808';c.fillRect(0,0,im.width,im.height);c.drawImage(im,0,0);
+     } else renderTracking(c,im,.6,{...tracking,rasterOnly:true});
+    }
+   }
    drawn.current.raster=rasterKey;
   }
-  if(original||effect==='ascii'){if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';}
-  const vectorKey=JSON.stringify(original?['original']:effect==='ascii'?['ascii',settings]:['tracking',{...tracking,opacity:1}]);
-  vector.current.style.opacity=original?'1':effect==='tracking'?String(tracking.opacity):'1';
-  if(drawn.current.vector!==vectorKey){
-   if(original||effect==='ascii')vector.current.innerHTML='';else{const ctx=new SVGContext(vector.current);renderTracking(ctx,im,.6,{...tracking,opacity:1,vectorOnly:true});ctx.flush();}
+  if(effect==='ascii'){if(trackingGpu.current)trackingGpu.current.style.display='none';trackingCanvas.current!.style.visibility='visible';}
+  // 原圖只暫時隱藏向量層，設定和照片沒變時放手直接復用。
+  vector.current.style.visibility=original?'hidden':'visible';
+  const vectorKey=JSON.stringify(effect==='ascii'?['ascii',settings]:['tracking',{...tracking,opacity:1}]);
+  vector.current.style.opacity=effect==='tracking'?String(tracking.opacity):'1';
+  if(!original && drawn.current.vector!==vectorKey){
+   if(effect==='ascii')vector.current.innerHTML='';else{const ctx=new SVGContext(vector.current);renderTracking(ctx,im,.6,{...tracking,opacity:1,vectorOnly:true});ctx.flush();}
    drawn.current.vector=vectorKey;
   }
   if(effect==='ascii')syncVector();
  },[ready,effect,settings,tracking]);
  const paintLatest=useRef({draw,compare});
+ const lastEffect=useRef(effect);
  useLayoutEffect(()=>{
   // 只有一條繪製佇列：滑桿新來的值直接蓋掉還沒畫的設定，不會取消已經準備好要畫的那一格
   paintLatest.current={draw,compare};
+  // 切換後端時在瀏覽器顯示前填好新畫布，避免露出空白一格。
+  if(lastEffect.current!==effect){lastEffect.current=effect;draw(compare);return;}
   if(!frame.current)frame.current=requestAnimationFrame(()=>{frame.current=0;const next=paintLatest.current;next.draw(next.compare);});
- },[draw,compare]);
+ },[draw,compare,effect]);
  useEffect(()=>()=>cancelAnimationFrame(frame.current),[]);
  const updateTracking=(key:string,value:any)=>setTracking(s=>({...s,[key]:value}));
  const randomizeFeedback=(button:HTMLButtonElement)=>{
@@ -178,15 +253,18 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   try{
    /* 先讓「儲存中」轉圈畫上螢幕，再開始算（以前按下去要等整張算完才有反應，像延遲了一下） */
    await afterBusyPainted();
+   if(effect==='ascii'&&settings.metric===4&&image.current){const failed=await findSubject(image.current);if(failed)throw Error(failed);}
    draw(false);const raster=(effect==='ascii'?asciiCanvas.current:trackingGpu.current?.style.display==='block'?trackingGpu.current:trackingCanvas.current)!;
    const c=document.createElement('canvas'),scale=Math.max(1,3200/Math.max(dimensions.w,dimensions.h));exportCanvas=c;c.width=Math.round(dimensions.w*scale);c.height=Math.round(dimensions.h*scale);
    const ctx=c.getContext('2d')!;ctx.drawImage(raster,0,0,c.width,c.height);
-   const ink=effect==='ascii'?asciiVector(image.current!,settings):vector.current!.innerHTML;
+   if(effect==='ascii')paintAsciiExport(ctx,c.width,c.height,image.current!,settings);
+   else{const ink=vector.current!.innerHTML;
    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${dimensions.w} ${dimensions.h}"><g opacity="${effect==='tracking'?tracking.opacity:1}">${ink}</g></svg>`;
-   url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));const overlay=new Image();await new Promise<void>((resolve,reject)=>{overlay.onload=()=>resolve();overlay.onerror=()=>reject(Error('向量圖層無法匯出'));overlay.src=url;});ctx.drawImage(overlay,0,0,c.width,c.height);overlay.removeAttribute('src');/* 12/15 re79：向量圖層解碼成 4032×3024（47MB）畫完就放，不然回主頁後還佔著 */
+   url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));const overlay=new Image();try{await new Promise<void>((resolve,reject)=>{overlay.onload=()=>resolve();overlay.onerror=()=>reject(Error('向量圖層無法匯出'));overlay.src=url;});ctx.drawImage(overlay,0,0,c.width,c.height);}finally{overlay.onload=overlay.onerror=null;overlay.removeAttribute('src');}}/* 12/15 re79：向量圖層解碼成 4032×3024（47MB）畫完就放，不然回主頁後還佔著 */
    let blob:Blob|null;
-   if(exportFormat==='heic'){heicUrl=await exportHeic(c);blob=await (await fetch(heicUrl)).blob();setExportPreview(c.toDataURL('image/png'));}
-   else{blob=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,exportFormat==='jpg'?'image/jpeg':'image/png',1));setExportPreview('');}
+   if(exportFormat==='heic'){heicUrl=await exportHeic(c);blob=await (await fetch(heicUrl)).blob();const preview=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,'image/png'));
+    if(!preview)throw Error('無法產生預覽，請重試');setExportPreview(preview);}
+   else{blob=await new Promise<Blob|null>(resolve=>c.toBlob(resolve,exportFormat==='jpg'?'image/jpeg':'image/png',1));setExportPreview(null);}
    if(!blob)throw Error('無法儲存圖片');setExportFile(new File([blob],`${effect==='ascii'?'ABAI-ASCII':'ABAI-Vision'}.${exportFormat}`,{type:blob.type}));
   }catch(e){setError(String(e));}finally{if(exportCanvas)exportCanvas.width=exportCanvas.height=0;if(url)URL.revokeObjectURL(url);if(heicUrl)URL.revokeObjectURL(heicUrl);setBusy(false);setSaving(false);}
  };
@@ -216,7 +294,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   <section className="art-panel" onPointerDownCapture={()=>{if(historyTimer.current)clearTimeout(historyTimer.current);remember();}}><nav aria-label="藝術工具">{tabs.map(label=><button key={label} aria-pressed={tab===label} onClick={()=>selectTab(label)}>{label}</button>)}</nav><div className={'art-controls'+(effect==='tracking'&&tab!=='效果'?' art-tracking-controls':'')}>
    {tab==='效果'&&<div className="art-effect-list art-presets">{EFFECTS.map(item=><button key={item.id} aria-pressed={effect===item.id} onClick={()=>{setEffect(item.id);setPlacing(false);}}>{item.name}</button>)}</div>}
    {effect==='ascii'&&tab==='字符'&&<><label className="art-chars">自訂字符<KeyboardSafeInput aria-label="字符序列" value={settings.characters} maxLength={48} onChange={e=>setSettings(s=>({...s,characters:e.target.value}))}/></label><div className="art-presets art-character-presets">{ASCII_PRESETS.map(x=><button key={x} aria-pressed={settings.characters===x} onClick={()=>setSettings(s=>withAsciiPreset(s,x))}>{x}</button>)}</div>{range('密度','columns',24,180)}</>}
-   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{['亮部','暗部','邊緣','色彩'].map((x,index)=><button key={x} aria-pressed={settings.metric===[0,3,1,2][index]} onClick={()=>setSettings(s=>withAsciiMetric(s,[0,3,1,2][index]))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
+   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{[['亮部',0],['暗部',3],...(isNative()?[['主體',4]]:[]),['邊緣',1],['色彩',2]].map(([x,metric])=><button key={x} aria-pressed={(subjectWait?4:settings.metric)===metric} aria-busy={metric===4&&subjectWait} onClick={()=>void pickMetric(Number(metric))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
    {effect==='ascii'&&tab==='外觀'&&<><div className="art-color"><span>字符顏色</span><div className="art-presets"><button aria-pressed={settings.color} onClick={()=>setSettings(s=>({...s,color:true}))}>原色</button><button aria-pressed={!settings.color} onClick={()=>setSettings(s=>({...s,color:false}))}>白色</button></div></div>{binary('保留底圖',settings.background,value=>setSettings(s=>({...s,background:value})))}{binary('發光',!!settings.glow,value=>setSettings(s=>({...s,glow:value?50:0})))}</>}
    {effect==='tracking'&&tab==='節點'&&<>{groups(['偵測','輪廓','連線','顏色'])}
     {section==='顏色'&&<ArtColorControls value={tracking.palette} onChange={color=>updateTracking('palette',color)}/>}
@@ -237,7 +315,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   </div></section>
   <input hidden ref={input} type="file" accept="image/*" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const revision=++importRevision.current;setBusy(true);setReady(false);setError('');setCompare(false);try{const next=(isNative()?await import('../utils/nativeImage').then(m=>m.nativeImportCapped(f,MOBILE_MAX_PIXELS)).catch(()=>null):null)??await processImageFile(f);if(revision===importRevision.current){setSrc(next);setSourceRevision(revision);setTracking(s=>({...s,zones:[]}));}}catch(err){if(revision===importRevision.current)setError(String(err));}finally{if(revision===importRevision.current)setBusy(false);}}}/>
   {saving&&<HeldBusy label="儲存中"/>}
-  {exportFile&&<div data-export-screen className="art-export" role="dialog" aria-modal="true" aria-label="儲存預覽"><ExportActionLift/><header><button aria-label="返回主頁" onClick={onClose}><ChevronLeft size={22}/></button></header><div data-export-media className="art-export-image">{exportUrl&&<img ref={dropImgOnUnmount} className="allow-callout" src={exportPreview||exportUrl} alt="匯出預覽"/>}</div><footer data-export-actions>{exportUrl&&<SaveButton urls={[exportUrl]}/>}<div><button onClick={()=>void revealBack(()=>setExportFile(null))}>繼續編輯</button><button onClick={()=>{setExportFile(null);input.current?.click();}}>修下一張</button></div></footer></div>}
+  {exportFile&&<div data-export-screen className="art-export" role="dialog" aria-modal="true" aria-label="儲存預覽"><ExportActionLift/><header><button aria-label="返回主頁" onClick={onClose}><ChevronLeft size={22}/></button></header><div data-export-media className="art-export-image">{(exportPreview?previewUrl:exportUrl)&&<img ref={dropImgOnUnmount} className="allow-callout" src={exportPreview?previewUrl:exportUrl} alt="匯出預覽"/>}</div><footer data-export-actions>{exportUrl&&<SaveButton urls={[exportUrl]}/>}<div><button onClick={()=>void revealBack(()=>setExportFile(null))}>繼續編輯</button><button onClick={()=>{setExportFile(null);input.current?.click();}}>修下一張</button></div></footer></div>}
   {error&&<div role="alert" className="art-error" onClick={()=>setError('')}>{error}</div>}
  </div>;
 }

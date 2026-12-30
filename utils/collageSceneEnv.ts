@@ -2,7 +2,6 @@
    網頁的 CollageTool 自己有這些狀態；這裡照它的初始值建一份「存檔路線」（不是主畫面：沒有選取、手勢、預覽快取）的版本，
    作品內容（排版、照片、遮罩、紋理、圖案、物件、發光、連線、動畫）從 st 取。
    正確性由 tests/native-parity/scene/ 驗證：同一份作品，網頁 CollageTool 自己存檔畫的 vs 這裡＋renderCollageScene 畫的，逐像素相同。 */
-import { StableSceneTiles } from './stableSceneTiles';
 import { regionRects, photoCrop } from './creativePhotoLayout';
 import { photoPreviewCapacity } from './photoPreviewResolution';
 import { texDotColorFor } from './texColor';
@@ -170,10 +169,8 @@ export function collageSceneEnv(st: CollageSceneState, targetCanvas: any, render
     regionPhotoEditingRef: { current: false },
     motionTargetFlashRef: { current: null },
     interactionRef: { current: null },
-    stableScene: { current: new StableSceneTiles() },
     drawnScaleRef: { current: 1 },
     lastMainDrawRef: { current: 0 },
-    pinchSnapRef: { current: null },
     lastPatternPaintRef: { current: null },
     hideChromeRef: { current: false },
     patternBaseRef: { current: null },

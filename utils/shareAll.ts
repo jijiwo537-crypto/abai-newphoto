@@ -45,7 +45,10 @@ export async function prepareFiles(urls: string[], baseName = 'abai'): Promise<F
       out.push(f);
       continue;
     }
-    const blob = await (await fetch(urls[i])).blob();
+    const response = await fetch(urls[i]);
+    if (!response.ok) throw new Error(`第 ${i + 1} 個檔案讀取失敗`);
+    const blob = await response.blob();
+    if (!blob.size) throw new Error(`第 ${i + 1} 個檔案沒有內容`);
     const type = blob.type || 'image/png';
     out.push(new File([blob], `${baseName}-${i + 1}.${extFor(type, urls[i])}`, { type }));
   }
