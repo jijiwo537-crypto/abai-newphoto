@@ -434,10 +434,14 @@
 .crosspage-v3 [data-tool-glyph="off"]{opacity:.68}
 .crosspage-v3 [data-tool-label="off"]{color:rgba(255,255,255,.48)}
 /* 構圖的比例、翻轉、旋轉：沒選中只比背景亮一點；選中只有外框變亮，不整顆變白。最底下裁切／角度／翻轉／梯形照原本 */
-.cross-compose-shell [data-compose-chip="off"]{background:#161616;border-color:rgba(255,255,255,.14);color:rgba(255,255,255,.68)}
+.cross-compose-shell [data-compose-chip="off"]{background:#161616;border-color:transparent;color:rgba(255,255,255,.68)}
+/* 角度、翻轉、梯形的那兩顆：比例那排再暗一階 */
+.cross-compose-shell [data-compose-chip="off"][data-compose-pair]{background:#121212;color:rgba(255,255,255,.42)}
+/* 滑桿右邊的數字：不要底下那一塊 */
+.crosspage-v3 [data-adjust-number]{background:transparent}
 .cross-compose-shell [data-compose-chip="on"]{background:#161616;border-color:#fff;color:#fff}
 /* 構圖從標題列到螢幕最下面同一片黑：以前上半是漸層深灰、最底下分頁那一條是玻璃，接起來有色差，兩側還露出玻璃的邊 */
 .cross-compose-shell>div{top:var(--cross-workspace-top,56px)!important;background:#000!important}
 .crosspage-v3:has(.cross-compose-shell) .cross-expanded::after{content:'';position:absolute;z-index:0;inset:0 0 -60px;background:#000;pointer-events:none}
-/* 佈局、動畫、貼圖、符號裡的按鈕：玻璃底上白 10% 的邊框幾乎看不到 */
-.crosspage-v3 .cross-expanded:is([data-cross-tab=layout],[data-cross-tab=motion],[data-cross-tab=add]) .cross-tool-body button:is([class*="border-white/10"],[class*="border-white/5"]){border-color:rgba(255,255,255,.24)}
+/* 動畫、貼圖、符號裡的按鈕邊框：10% 幾乎看不到、24% 太搶眼，取中間。佈局的按鈕不要外框 */
+.crosspage-v3 .cross-expanded:is([data-cross-tab=motion],[data-cross-tab=add]) .cross-tool-body button[class*="border-white/10"]{border-color:rgba(255,255,255,.15)}

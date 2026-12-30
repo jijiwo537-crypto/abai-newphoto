@@ -1,3 +1,4 @@
+import { haptic } from '../utils/haptics';
 import { EDIT_BAR_H } from './EditBar';
 import { riseIn, fadeIn } from '../utils/tabEntrance';
 import { edgeFadeRef } from '../utils/edgeFade';
@@ -148,7 +149,6 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
     root.querySelectorAll('[data-compose-corner]').forEach((el, k) => fadeIn(el, { scale: 1.35, dur: 420, delay: 140 + k * 25 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, keystoneAxis]);
-  const audioRef = useRef<AudioContext | null>(null);
   const lastTickRef = useRef<number | null>(null);
   const rulerDragRef = useRef<{ startX: number; startValue: number; width: number } | null>(null);
   const [rulerVisual, setRulerVisual] = useState<number | null>(null);
@@ -431,25 +431,8 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
 
   const dirty = !isGeoIdentity(geo);
 
-  const tickFeedback = useCallback((_zero: boolean) => {
-    try {
-      const AudioCtor = window.AudioContext || (window as any).webkitAudioContext;
-      const ctx = audioRef.current || (audioRef.current = new AudioCtor());
-      if (ctx.state === 'suspended') void ctx.resume();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const now = ctx.currentTime;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1280, now);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.018, now + 0.002);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.03);
-    } catch { /* 靜音模式或瀏覽器限制時保留觸覺回饋 */ }
-    try { navigator.vibrate?.(4); } catch { /* iOS 网页可能不提供 vibration */ }
-  }, []);
+  /* 角度、梯形的刻度：只有震動、沒有聲音。每一格是系統轉盤那種乾脆的一小格（跟 iOS 的滾輪選單同一種），回到 0 明顯一下 */
+  const tickFeedback = useCallback((zero: boolean) => haptic(zero ? 'detentMajor' : 'dial'), []);
 
   const tickSlider = (
     value: number,
@@ -753,7 +736,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
               <div className="flex gap-2 mx-auto pr-6">
               {ASPECT_PRESETS.map(a => (
                 <button
-                  key={a.id} data-compose-chip={geo.aspect === a.id ? 'on' : 'off'}
+                  key={a.id} data-haptic="tick" data-compose-chip={geo.aspect === a.id ? 'on' : 'off'}
                   onClick={() => applyAspect(a.id)}
                   className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border transition-[background-color,color,border-color] duration-200 ${
                     geo.aspect === a.id
@@ -772,7 +755,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             <div className="w-full flex items-center gap-3 px-5 -translate-y-1">
                 <button
                   onClick={() => setGeo({ quarter: (geo.quarter + 3) % 4 })}
-                  data-compose-chip="off" aria-label="逆時針旋轉 90 度"
+                  data-compose-chip="off" data-compose-pair="" data-haptic="turn" aria-label="逆時針旋轉 90 度"
                   className="w-12 h-11 shrink-0 rounded-full bg-white/[0.06] border border-white/10 text-white/70 hover:text-white flex items-center justify-center"
                 >
                   <Icon name="rotate_left" className="text-xl" />
@@ -780,7 +763,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                 {tickSlider(geo.angle, -45, 45, 1, v => setGeo({ angle: v }))}
                 <button
                   onClick={() => setGeo({ quarter: (geo.quarter + 1) % 4 })}
-                  data-compose-chip="off" aria-label="順時針旋轉 90 度"
+                  data-compose-chip="off" data-compose-pair="" data-haptic="turn" aria-label="順時針旋轉 90 度"
                   className="w-12 h-11 shrink-0 rounded-full bg-white/[0.06] border border-white/10 text-white/70 hover:text-white flex items-center justify-center"
                 >
                   <Icon name="rotate_right" className="text-xl" />
@@ -792,7 +775,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             <div className="w-full h-full relative">
               <div className="absolute left-0 right-0 flex justify-center gap-2 px-4 [&>*]:shrink-0" style={{ top: BUTTON_ROW_TOP }}>
               <button
-                data-compose-chip={geo.flipH ? 'on' : 'off'} onClick={() => setGeo({ flipH: !geo.flipH })}
+                data-compose-pair="" data-haptic="turn" data-compose-chip={geo.flipH ? 'on' : 'off'} onClick={() => setGeo({ flipH: !geo.flipH })}
                 className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border flex items-center gap-1.5 transition-[background-color,color,border-color] duration-200 ${
                   geo.flipH ? 'bg-white text-black border-white' : 'bg-white/[0.06] text-white/60 border-white/10'
                 }`}
@@ -800,7 +783,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                 <Icon name="flip" className="text-base" />水平翻轉
               </button>
               <button
-                data-compose-chip={geo.flipV ? 'on' : 'off'} onClick={() => setGeo({ flipV: !geo.flipV })}
+                data-compose-pair="" data-haptic="turn" data-compose-chip={geo.flipV ? 'on' : 'off'} onClick={() => setGeo({ flipV: !geo.flipV })}
                 className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border flex items-center gap-1.5 transition-[background-color,color,border-color] duration-200 ${
                   geo.flipV ? 'bg-white text-black border-white' : 'bg-white/[0.06] text-white/60 border-white/10'
                 }`}
@@ -815,10 +798,10 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             keystoneAxis === null ? (
               <div className="w-full h-full relative">
               <div className="absolute left-0 right-0 flex justify-center gap-2 px-4 [&>*]:shrink-0" style={{ top: BUTTON_ROW_TOP }}>
-                <button data-compose-chip="off" onClick={() => setKeystoneAxis('v')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
+                <button data-compose-chip="off" data-compose-pair="" data-haptic="turn" onClick={() => setKeystoneAxis('v')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
                   垂直
                 </button>
-                <button data-compose-chip="off" onClick={() => setKeystoneAxis('h')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
+                <button data-compose-chip="off" data-compose-pair="" data-haptic="turn" onClick={() => setKeystoneAxis('h')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
                   水平
                 </button>
               </div>
@@ -826,7 +809,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             ) : (
               <div className="w-full flex items-center gap-3 px-5 -translate-y-1">
                 <button
-                  onClick={() => setKeystoneAxis(null)}
+                  data-haptic="turn" onClick={() => setKeystoneAxis(null)}
                   aria-label="返回梯形方向选择"
                   className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 transition-colors text-white active:scale-[0.96]"
                 >

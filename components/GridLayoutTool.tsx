@@ -524,7 +524,8 @@ const toolBtn = (id: string, label: string, icon: string | React.ReactNode, acti
 const editorSlider = (
   label: string, value: number, min: number, max: number,
   onVal: (v: number) => void,
-  swatches?: React.ReactNode,
+  /** 放在滑桿左邊、取代名稱的東西（濾鏡、特效的禁止圖標） */
+  lead?: React.ReactNode,
   hideChrome = false,
   /* 一格多大。預設 1；羽化這種「低段位差一點就差很多」的用 0.5 才調得準。 */
   step = 1,
@@ -570,21 +571,25 @@ const editorSlider = (
   /* 排成一排：名稱在左、軌道在中間、數值在右，上面那一排字整個拿掉。
      軌道用 dense 那一版 —— 原本那版刻意往左右各溢出 32px（讓圓點可以滑到
      邊緣外），排成一排時會壓到兩邊的字。 */
+  /* 左右兩欄同寬，滑桿剛好在螢幕正中間；不管左邊有沒有字、是字還是圖標，每一頁的滑桿都一樣長、停在同一個地方。
+     外層左右各留 32，這裡往外借 16：線的長度＝以前最長的那一根（調節頁），沒有變短。 */
   if (inlineSlider) return (
-    <div className="w-full flex items-center gap-3" data-adjust-slider>
-      <span className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] pointer-events-none shrink-0">{label}</span>
-      {swatches}
+    <div className="flex items-center" style={{ marginInline: -16, columnGap: 2.8 }} data-adjust-slider>
+      <div className="shrink-0 flex items-center justify-center" style={{ width: 46 }}>
+        {lead ?? <span className="text-[10px] font-black text-white/40 uppercase pointer-events-none whitespace-nowrap" style={label.length > 3 ? { letterSpacing: '.04em' } : { letterSpacing: '.2em', marginRight: '-.2em' }}>{label}</span>}
+      </div>
       <div className="slider-wrap relative flex-1 min-w-0 h-11 flex items-center touch-none">
         {input('custom-range dense')}
       </div>
-      <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded shrink-0 text-center min-w-[2.6rem]">{shown(value)}</span>
+      <div className="shrink-0 flex items-center justify-center" style={{ width: 46 }}>
+        <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded text-center min-w-[2.6rem]">{shown(value)}</span>
+      </div>
     </div>
   );
   return (
     <div className="w-full pt-1.5" data-adjust-slider>
       <div className="flex items-center justify-between gap-2 mb-0.5">
         <span className="text-[10px] font-black text-white/40 uppercase tracking-[0.2em] pointer-events-none shrink-0">{label}</span>
-        {swatches}
         <span data-adjust-number className="text-xs font-sans tabular-nums font-bold bg-white/10 px-2 py-0.5 rounded shrink-0">{whole ? shown(value) : value}</span>
       </div>
       <div className="slider-wrap relative h-11 flex items-center justify-center touch-none">
@@ -603,6 +608,35 @@ const detailTools = (FX_DETAIL[effectCard] || (FX_SUB_TOOLS[effectCard] || []).m
  .map(t => { const r = FX_ROOT_PARAM[effectCard]; return r && t[0] === effectCard ? [r.id, r.label, r.min, r.max, r.def] as [string,string,number,number,number] : t; });
 const detailActive = detailTools.find(t=>t[0]===detailTool) || detailTools[0];
 
+const pickLut = async (l: (typeof lutList)[number]) => {
+  const request=++lutChoiceSerial.current;
+  // eager：使用者正在等這一顆，不排隊（背景預載那一支才要等空檔）
+  if (l.url && !getLoadedLut(l.id)) {
+    setLoadingLut(l.id);
+    const loaded=await loadLut(l.id,l.url,true);
+    if(request!==lutChoiceSerial.current)return;
+    setLoadingLut(null);
+    if(!loaded)return;
+  } else setLoadingLut(null);
+  /* 強度用跟編輯頁同一份預設值（F3 是 70、F12 是 50…）——
+     這裡不能一律 100，不然同一顆濾鏡在拼圖裡就比編輯頁濃。 */
+  setFx({ lut: l.id, lutAmount: lutDefaultAmount(l.id) }, true);
+  /* lutRevision 在整個跨頁拼圖那一層：同一次點擊裡一起更新的話，面板（卡片框、滑桿）要等整個
+     編輯器重畫完才一起出來。低優先度：面板先換好，其他的下一刻跟上（跟特效卡片同一招）。 */
+  startTransition(() => setLutRevision(n => n + 1));
+};
+/** 滑桿左邊的禁止圖標：回到沒套濾鏡、沒開特效的樣子（以前要捲到最前面按「原始」） */
+const resetLook = (kind: 'filter' | 'effect') => (
+  <button type="button" data-reset-look={kind} data-fx-card={kind === 'effect' ? '' : undefined} data-haptic="tick" aria-label="原始"
+    onClick={() => {
+      if (kind === 'filter') { const none = lutList.find(l => !l.url); if (none) void pickLut(none); return; }
+      setEffectCard(''); setEffectDetail(false); setFx({ ...FX_PARAM_DEFAULTS }, true);
+    }}
+    className="w-11 h-11 flex items-center justify-center text-white/60 active:scale-90 transition-transform">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6" /><path d="M5.92 5.92 18.08 18.08" /></svg>
+  </button>
+);
+
 // 目前這一段要放什麼
 const sliderArea = (() => {
   if (adjustSub === 'filter') {
@@ -610,7 +644,7 @@ const sliderArea = (() => {
     /* 滑桿一律 0～100；存的是實際強度（0～這顆濾鏡的最大強度，見 LUT_MAX_AMOUNT） */
     const cap = lutMaxAmount(fx.lut);
     return editorSlider('強度', Math.min(100, Math.round((fx.lutAmount ?? cap) * 100 / cap)), 0, 100,
-      v => setFx({ lutAmount: v * cap / 100 }), undefined, false, 1, 100);
+      v => setFx({ lutAmount: v * cap / 100 }), inlineSlider ? resetLook('filter') : undefined, false, 1, 100);
   }
   if (adjustSub === 'tune') {
     const t = TUNE_TOOLS.find(x => x[0] === tuneTool && (x[0] !== 'opacity' || (!styleMoved && (img.opacity ?? 100) !== 100))) || (deferSlider ? null : TUNE_TOOLS[0]);
@@ -634,12 +668,12 @@ const sliderArea = (() => {
     if (rootP) {
       return editorSlider(
         rootP.label, fxVal(rootP.id, rootP.def), rootP.min, rootP.max,
-        v => setFx({ [rootP.id]: v }), undefined, false, 1, rootP.def,
+        v => setFx({ [rootP.id]: v }), inlineSlider ? resetLook('effect') : undefined, false, 1, rootP.def,
       );
     }
     // 其餘一律只有一根「強度」，跟編輯一樣
     const amountId = fxAmountId(effectCard);
-    return editorSlider('強度', fxVal(amountId, 0), 0, 100, v => setFx({ [amountId]: v }), undefined, false, 1, FX_ON_AMOUNT[effectCard] ?? 100);
+    return editorSlider('強度', fxVal(amountId, 0), 0, 100, v => setFx({ [amountId]: v }), inlineSlider ? resetLook('effect') : undefined, false, 1, FX_ON_AMOUNT[effectCard] ?? 100);
   }
   if (adjustSub === 'shape') {
     if (styleOnly && shapeMenu === 'blend')
@@ -771,30 +805,14 @@ return (
       {/* 濾鏡卡片：外觀跟「編輯」完全一樣 —— 縮圖是這張照片套上這顆濾鏡的樣子，
           名稱壓在下緣，選中的那顆是內描邊的白框（不佔版面、不會位移）。 */}
       {adjustSub === 'filter' && lutList.map((l, li) => {
+        if (!l.url) return null;   // 「原始」改成滑桿左邊的禁止圖標
         const active = (fx.lut || 'none') === l.id;
         return (
           <button
             key={l.id}
             data-lut-card={l.id}
             aria-pressed={active}
-            onClick={async () => {
-              if (active) return;
-              const request=++lutChoiceSerial.current;
-              // eager：使用者正在等這一顆，不排隊（背景預載那一支才要等空檔）
-              if (l.url && !getLoadedLut(l.id)) {
-                setLoadingLut(l.id);
-                const loaded=await loadLut(l.id,l.url,true);
-                if(request!==lutChoiceSerial.current)return;
-                setLoadingLut(null);
-                if(!loaded)return;
-              } else setLoadingLut(null);
-              /* 強度用跟編輯頁同一份預設值（F3 是 70、F12 是 50…）——
-                 這裡不能一律 100，不然同一顆濾鏡在拼圖裡就比編輯頁濃。 */
-              setFx({ lut: l.id, lutAmount: lutDefaultAmount(l.id) }, true);
-              /* lutRevision 在整個跨頁拼圖那一層：同一次點擊裡一起更新的話，面板（卡片框、滑桿）要等整個
-                 編輯器重畫完才一起出來。低優先度：面板先換好，其他的下一刻跟上（跟特效卡片同一招）。 */
-              startTransition(() => setLutRevision(n => n + 1));
-            }}
+            onClick={() => { if (!active) void pickLut(l); }}
             className="flex flex-col items-center gap-2 shrink-0 group w-[64px]"
           >
             <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
@@ -809,7 +827,7 @@ return (
               )}
               <div className="absolute inset-x-0 bottom-0 h-[16px] bg-[#0b0b0b]/90 flex items-center justify-center pb-[4px]">
                 <span className={`text-[8px] font-black uppercase tracking-widest leading-none ${active ? 'text-white' : 'text-white/60'}`}>
-                  {l.url ? l.name : '原始'}
+                  {l.name}
                 </span>
               </div>
               {active && <span data-sel-ring="wide" aria-hidden="true" />}
@@ -840,32 +858,6 @@ return (
       </>}
       {/* 特效卡片：跟「編輯」同一份清單、同一種卡片外觀。
           縮圖是這個特效的預設效果，選中的那顆右上角會多一顆編輯鍵（有細項才有）。 */}
-      {/* 「原始」：跟編輯一樣排在第一張，按下去把所有特效（連細項）打回預設＝全部關掉。
-          一個特效都沒開的時候它亮白框。 */}
-      {adjustSub === 'effect' && !fxDetailOpen && (() => {
-        /* 滑桿拉到 0 的那一顆仍然是選中的特效 —— 那時「原始」不能亮；
-           只有按了「原始」（或一開始什麼都沒選）才亮。 */
-        const cardPicked = !!effectCard && FX_ROOT_TOOLS.some(([id]) => id === effectCard);
-        const none = !cardPicked && !FX_ROOT_TOOLS.some(([id]) => fxVal(fxAmountId(id), 0) !== 0);
-        return (
-          <button
-            key="__fx-none"
-            data-fx-card=""
-            aria-pressed={none}
-            onClick={() => { setEffectCard(''); setEffectDetail(false); if (!none) setFx({ ...FX_PARAM_DEFAULTS }, true); }}
-            className="flex flex-col items-center gap-2 shrink-0 group w-[64px]"
-          >
-            <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
-              <div className="absolute inset-0 bg-[#1a1a1a]" />
-              <CardThumbFast src={cardSrc} delay={0} cacheKey={`${cardSrc}|fx:none`} fx={{} as PhotoFx} />
-              <div className="absolute inset-x-0 bottom-0 h-[16px] bg-[#0b0b0b]/90 flex items-center justify-center pb-[4px]">
-                <span style={{textTransform:'none'}} className={`text-[8px] font-black tracking-widest leading-none whitespace-nowrap ${none ? 'text-white' : 'text-white/60'}`}>原始</span>
-              </div>
-              {none && <span data-sel-ring="wide" aria-hidden="true" />}
-            </div>
-          </button>
-        );
-      })()}
       {adjustSub === 'effect' && !fxDetailOpen && FX_ROOT_TOOLS.map(([id, label], fi) => {
         const amountId = fxAmountId(id);
         const on = fxVal(amountId, 0) !== 0;
@@ -16015,7 +16007,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               onClick={() => {
                                 handleAddLayoutToPage(activePageIndex, idx, count);
                               }}
-                              className="p-1.5 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition-all text-center aspect-square bg-white/[0.02] border-white/5 hover:border-white/15 hover:bg-white/[0.04] opacity-90"
+                              className="p-1.5 rounded-xl border flex flex-col items-center justify-center gap-1.5 transition-all text-center aspect-square border-transparent active:scale-[0.97] opacity-90"
                               title={`${count}張: ${tmpl.name}`}
                             >
                               <svg viewBox="0 0 100 100" className="w-full h-full text-white/60">
@@ -16027,8 +16019,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                     width={rect.w * 100 - 8}
                                     height={rect.h * 100 - 8}
                                     rx={4}
-                                    fill="currentColor"
-                                    fillOpacity="0.1"
+                                    fill="none"
                                     stroke="currentColor"
                                     strokeWidth="2.5"
                                     className="opacity-80"

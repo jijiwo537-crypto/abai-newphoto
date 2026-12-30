@@ -2385,12 +2385,12 @@ async function scenarioPro(run: string) {
       if (rapid) {
         /* 12/7 實機清單「創意拼圖連按柔光閃退」：使用者是快速連按，不是一個一個等。柔光 ↔ 原始 每 0.15 秒切一次（20 下），
            再前 8 個特效每 0.3 秒換一個（兩輪）；每一段後記可用記憶體，閃退時最後的足跡會停在哪一下 */
-        const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'), none = document.querySelector('[data-fx-card=""]') as HTMLElement | null;
+        const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'), none = () => document.querySelector('[data-fx-card=""]') as HTMLElement | null;
         /* 12/8 使用者回報：連按柔光時照片四周黑邊閃白（WebView 每切一次不透明會先畫一格白底）。量連按期間切了幾次（舊版沒有這個數字就略過） */
         const flips = async () => { try { const t = await nativePlugin<{ timing(): Promise<any> }>('NativeCollageLayer').then(a => a.timing()); return typeof t?.opaqueFlips === 'number' ? t.opaqueFlips as number : null; } catch { return null; } };
         const flip0 = await flips();
-        if (soft && none) for (let i = 0; i < 20; i++) { crumb(`快速連按：柔光 ↔ 原始 第 ${i + 1} 下`); click(i % 2 ? none : soft); await sleep(150); }
-        await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft && none ? '' : '（找不到柔光或原始，略過）'}：可用 ${await memMB()}MB`);
+        if (soft) for (let i = 0; i < 20; i++) { crumb(`快速連按：柔光 ↔ 原始 第 ${i + 1} 下`); click(i % 2 ? none() ?? soft : soft); await sleep(150); }
+        await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft ? '' : '（找不到柔光，略過）'}：可用 ${await memMB()}MB`);
         for (let round = 0; round < 2; round++) for (const c of cards) { crumb(`快速連按：第 ${round + 1} 輪 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(300); }
         await sleep(3000); lines.push(`前 8 個特效每 0.3 秒換一個（兩輪）：可用 ${await memMB()}MB`);
         const flip1 = await flips(), flipN = flip0 != null && flip1 != null ? flip1 - flip0 : null;
@@ -5534,7 +5534,7 @@ async function scenarioPro(run: string) {
             const soft = buttons().find(b => /柔光/.test(b.textContent || '') && visible(b));
             if (soft) { click(soft); let gone = false; for (let i = 0; i < 30 && !gone; i++) { await sleep(100); gone = !state()?.shown; }
               if (!gone) { ok = false; lines.push('✗ 點了柔光：原生沒讓回網頁（柔光不是純顏色，原生畫不出來）'); } else lines.push('✓ 點了柔光：讓回網頁畫特效');
-              const none = buttons().find(b => /^原始$/.test((b.textContent || '').trim()) && visible(b));
+              const none = buttons().find(b => (/^原始$/.test((b.textContent || '').trim()) || !!b.dataset.resetLook) && visible(b));
               if (none) { click(none); let back = false; for (let i = 0; i < 60 && !back; i++) { await sleep(100); const s2 = state(); back = !!s2?.shown && s2.drawn >= s2.seq; }
                 if (!back) { ok = false; lines.push('✗ 按「原始」關掉特效後原生沒再接手'); } else lines.push('✓ 按「原始」後原生再接手'); }
               else lines.push('（找不到「原始」）'); }

@@ -46,6 +46,13 @@ test('全 App 的滑桿：只有一份樣子，一根都沒漏，看得到的線
  assert.match(read('ios/App/App/ABAICollagePanels.swift'),/CGSize\(width: 23, height: 15\), line: CGFloat = 11\.0 \/ 3/);
  assert.match(read('ios/App/App/ABAIColorPicker.swift'),/thumb = ABAISliderKnob\(\)/);
 });
+test('構圖的角度、梯形只有震動沒有聲音，每顆按鈕都有震動；拼圖的照片編輯滑桿左右對稱',()=>{
+ const c=read('components/ComposeStudio.tsx'),h=read('utils/haptics.ts'),g=read('components/GridLayoutTool.tsx');
+ assert.doesNotMatch(c,/AudioContext|createOscillator/);assert.match(c,/haptic\(zero \? 'detentMajor' : 'dial'\)/);
+ assert.equal((c.match(/data-compose-pair="" data-haptic="turn"/g)||[]).length,6);assert.match(h,/case 'turn': api\.impact/);assert.match(h,/k === 'turn'/);
+ const row=g.slice(g.indexOf('if (inlineSlider) return ('),g.indexOf('if (inlineSlider) return (')+1700);
+ assert.equal((row.match(/style=\{\{ width: 46 \}\}/g)||[]).length,2);assert.match(g,/data-reset-look=\{kind\}/);
+});
 test('網頁重新開始時，原生那一側全部收掉（開頭 logo 還在，底下按鈕、＋、✕ 不能先出現）',()=>{
  const m=read('ios/App/App/MainViewController.swift'),g=read('ios/App/App/NativeGlassPlugin.swift');
  assert.match(m,/observe\(\\\.isLoading/);for(const k of ['glass.webRestarted()','run(stage.watch,','run(swap.watch,','run(zoom.off)','run(raw.closeEditor)','run(camera.stop)','run(collage.hide)','run(preview.hide)'])assert.ok(m.includes(k),k);
