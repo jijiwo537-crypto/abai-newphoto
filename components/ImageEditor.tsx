@@ -48,7 +48,7 @@ import { LutGpu } from '../utils/lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from '../utils/fxSurfaceGl';
 import { FX_DEFS, FX_DEFAULTS, applyGlEffects, releaseLargeFxBuffers, presentFxSource, disposeFxSurface, hasActiveFx, startFx, warmFx, type FxDef } from '../utils/glEffects';
 import {warmLowfiLut} from '../utils/lowfiLut';
-import { editorTurn, watchEditorTouches } from '../utils/editorWarmup';
+import { editorTurn, editorQueue, watchEditorTouches } from '../utils/editorWarmup';
 import { isPhotoInteractionBusy, awaitPhotoIdle, deferHeavyWork as deferHeavyWorkIdle } from '../utils/photoInteractionIdle';
 import { orderEffectCards } from '../utils/effectDisplayOrder';
 import {effectControlValue,effectStoredValue,effectControlMin,effectControlStep,isContinuousEffectControl} from '../utils/effectControlValues';
@@ -2777,12 +2777,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 測試：這一輪準備卡在哪（最近 24 筆） */
     const why = (what: string) => { const g = window as any; const l = g.__abaiMaskWarmWhy as string[] | undefined; if (l) { l.push(`${Math.round(performance.now())} ${what}`); if (l.length > 24) l.shift(); } };
     let asked = false;
+    { const q = editorQueue(); why(`開始（前面排 ${q.waiting} 個${q.blocked ? '、手勢擋著' : ''}）`); }
     void (async () => {
       for (let step = 0, tries = 0; step < 2 && tries < 40; tries++) {
-        await editorTurn(() => dead);
+        await editorTurn(() => dead, true);
         if (dead) return;
         if (!idle()) { why('手還沒空'); await new Promise(r => setTimeout(r, 120)); continue; }
-        if (step === 0) { if (!maskGpu()) return; step = 1; continue; }   // 建 GPU、編著色器自己一格
+        if (step === 0) { if (!maskGpu()) { why('沒有顯示卡'); return; } step = 1; why('輪到'); continue; }   // 建 GPU、編著色器自己一格
         const p = paramsRef.current, m = snapOf(p), base = maskNoActiveRef.current;
         if (!m.maskCreated) return;
         const { list, active } = maskList(p);

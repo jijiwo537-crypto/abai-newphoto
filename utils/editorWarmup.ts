@@ -51,7 +51,7 @@ function frame(t: number) {
   steady30 = free && dt >= 29 && dt <= 37 ? steady30 + 1 : 0;
   smooth = free && (dt <= 22 || steady30 >= 5) ? smooth + 1 : 0;
   lastFrame = t;
-  const overdue = free && t >= nextSlowTurn && t - waiting[0].queuedAt >= MAX_WAIT_MS;
+  const overdue = free && t >= nextSlowTurn && waiting.some(w => t - w.queuedAt >= MAX_WAIT_MS);
   if (smooth < 2 && !overdue) { requestAnimationFrame(frame); return; }
   // 先讓當前畫格送出，再確認這段期間沒有新手勢。
   setTimeout(() => {
@@ -74,10 +74,14 @@ function frame(t: number) {
 
 const turnLog = () => (window as any).__abaiTurnLog as { at: number; ms: number; who: string }[] | undefined;
 
-export function editorTurn(foreground: () => boolean = () => false) {
+/** 測試：現在排了幾個、有沒有被手勢擋著 */
+export const editorQueue = () => ({ waiting: waiting.length, blocked: blocked() });
+
+/** next：使用者下一個動作馬上要用的（例如剛選好的遮色片），排到最前面，不等不急的預熱 */
+export function editorTurn(foreground: () => boolean = () => false, next = false) {
   if (foreground()) return Promise.resolve();
   return new Promise<void>(resume => {
-    waiting.push({ queuedAt: performance.now(), foreground, resume, who: turnLog() && String(new Error().stack ?? '').split('\n').slice(1, 5).map(l => l.replace(/https?:\/\/[^/]*\//, '').replace(/\?[^:]*/, '')).join('<') });
+    waiting[next ? 'unshift' : 'push']({ queuedAt: performance.now(), foreground, resume, who: turnLog() && String(new Error().stack ?? '').split('\n').slice(1, 5).map(l => l.replace(/https?:\/\/[^/]*\//, '').replace(/\?[^:]*/, '')).join('<') });
     if (!running) { running = true; requestAnimationFrame(frame); }
   });
 }
