@@ -104,14 +104,18 @@ final class ABAIObjectLift {
     private func paint(_ still: Bool) {
         guard let m = mix, let h = host, let p = plain, cfg.cw > 0 else { return }
         /* 手勢途中一直是直接上屏；放手（stop）才改成跟系統畫面同一次更新，換手不會差一格 */
-        if !due { guard still ? loose : warm > 0 else { return } }
-        if !still, warm > 0 { warm -= 1 }
-        due = false; loose = !still
+        if !due { guard still ? loose : warm > 0 else { m.rested(); return } }
+        loose = !still
+        /* 畫布還沒到：留著，下一格畫那時最新的位置 */
+        let drew = render(m, h, p, still); due = !drew
+        if !still, drew, warm > 0 { warm -= 1 }
+    }
+    private func render(_ m: ABAIMixLayer, _ h: CALayer, _ p: Picture, _ still: Bool) -> Bool {
         let u = h.bounds.width / CGFloat(cfg.cw)
-        if m.isGlass { m.draw(nil, corners: [], pose: .init(cx: cfg.cx * u, cy: cfg.cy * u, w: cfg.w * u, h: cfg.h * u, rot: cfg.rot), still: still); return }
+        if m.isGlass { return m.draw(nil, corners: [], pose: .init(cx: cfg.cx * u, cy: cfg.cy * u, w: cfg.w * u, h: cfg.h * u, rot: cfg.rot), still: still) }
         let (pic, _, frame, home, move, turn) = spot(p, h.bounds, fitted: false)
         let c = [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY), CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY)].map { q -> CGPoint in let r = CGPoint(x: q.x - home.x, y: q.y - home.y).applying(turn); return CGPoint(x: r.x + home.x + move.x, y: r.y + home.y + move.y) }
-        m.draw(pic.tex, corners: c, pose: .init(cx: 0, cy: 0, w: 1, h: 1, rot: 0), still: still)
+        return m.draw(pic.tex, corners: c, pose: .init(cx: 0, cy: 0, w: 1, h: 1, rot: 0), still: still)
     }
 
     // MARK: 圖層
@@ -388,7 +392,7 @@ final class ABAIObjectLift {
     var drive: Drive?
     private func step(_ l: CADisplayLink) {
         if var d = drive {
-            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); spent = [:]; watch(true) } else { d.gaps.append(now - d.last); if now - d.last > 20 { spent["慢格晚叫"] = max(spent["慢格晚叫"] ?? 0, CACurrentMediaTime() * 1000 - now) } }; d.last = now
+            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); mix?.screen = (0, 0); spent = [:]; watch(true) } else { d.gaps.append(now - d.last); if now - d.last > 20 { spent["慢格晚叫"] = max(spent["慢格晚叫"] ?? 0, CACurrentMediaTime() * 1000 - now) } }; d.last = now
             let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
             let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
             drive = d; move(p)
@@ -396,7 +400,7 @@ final class ABAIObjectLift {
             if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
             if t >= 1 {
                 drive = nil; watch(false); let g = d.gaps.sorted(), sum = g.reduce(0, +)
-                let w = mix?.slow; d.done(["spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+                let w = mix?.slow; d.done(["screenGap": mix?.screen.gap ?? 0, "late": mix?.screen.late ?? 0, "spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
             } else { drive = d }
             return
         }
