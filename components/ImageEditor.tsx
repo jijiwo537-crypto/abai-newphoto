@@ -2754,10 +2754,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const { width, height } = pre;
     if (!gpu || gpu.lost || !gpu.fits(width, height)) return null;
     const sourceKey = `${preKey}|${width}x${height}`;
+    const log = (window as any).__abaiMaskLog as string[] | undefined;   // 測試：這一次重傳了什麼、鑰匙從哪裡開始不同、各花多久
+    const apart = (a: string, b: string) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a ? `第 ${i} 字「${a.slice(Math.max(0, i - 24), i + 24)}」→「${b.slice(Math.max(0, i - 24), i + 24)}」` : '原本是空的'; };
+    const t0 = log ? performance.now() : 0, was = maskGpuSrcRef.current, wasSel = maskLiveSelKeyRef.current;
     if (maskGpuSrcRef.current !== sourceKey && gpu.setSourceImage(pre, width, height)) maskGpuSrcRef.current = sourceKey;
+    const t1 = log ? performance.now() : 0;
     if (maskGpuSrcRef.current !== sourceKey || !gpu.setLut(maskLutFor(m).tex, 33)) return null;
+    const t2 = log ? performance.now() : 0;
     const sel = liveAlpha(m, width, height, pre, false, preKey);
-    return gpu.drawMasked(sel, maskLiveSelKeyRef.current);
+    const t3 = log ? performance.now() : 0, out = gpu.drawMasked(sel, maskLiveSelKeyRef.current);
+    if (log && log.length < 8) log.push(`${Math.round(t0)}：底圖 ${(t1 - t0).toFixed(0)}、色表 ${(t2 - t1).toFixed(0)}、選取 ${(t3 - t2).toFixed(0)}、畫 ${(performance.now() - t3).toFixed(0)} 毫秒${was !== sourceKey ? `；底圖重傳 ${apart(was, sourceKey)}` : ''}${wasSel !== maskLiveSelKeyRef.current ? `；選取重算 ${apart(wasSel, maskLiveSelKeyRef.current)}` : ''}`);
+    return out;
   };
   const maskWarmRef = useRef(0);
   useEffect(() => {
