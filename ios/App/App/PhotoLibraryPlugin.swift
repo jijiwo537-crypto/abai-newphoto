@@ -90,8 +90,13 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     public func photoLibraryDidChange(_ changeInstance: PHChange) {
-        cacheLock.lock(); fetchCache.removeAll(); cacheLock.unlock()
-        notifyListeners("libraryChanged", data: [:])
+        /* 系統的通知很多跟清單無關（剛給權限、iCloud 在同步、背景分析照片）。只有列過的清單真的變了才通知畫面重來 ——
+           以前每次都整個重來，第一次給權限時清單快好了又被丟掉，黑很久才出現照片 */
+        cacheLock.lock()
+        let touched = fetchCache.isEmpty || fetchCache.values.contains { changeInstance.changeDetails(for: $0) != nil }
+        if touched { fetchCache.removeAll() }
+        cacheLock.unlock()
+        if touched { notifyListeners("libraryChanged", data: [:]) }
     }
 
     // MARK: 相簿與照片
@@ -165,8 +170,9 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
             let end = min(r.count, offset + limit)
             var items: [[String: Any]] = []
             if offset < end {
-                for i in offset..<end {
-                    let a = r.object(at: i)
+                let page = r.objects(at: IndexSet(integersIn: offset..<end))
+                self.learnKinds(page)
+                for a in page {
                     items.append([
                         "id": a.localIdentifier,
                         "w": a.pixelWidth, "h": a.pixelHeight,
@@ -206,13 +212,35 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
         return u.contains("png") || u.contains("webp") || u.contains("gif") || u.contains("tiff")
     }
 
+    /* 每張照片的檔案類型只問系統一次（一次要好幾毫秒，相簿一頁 150 張；去背、RAW 兩個判斷共用），好幾張同時問 */
+    private struct Kind { let alpha: Bool; let raw: Bool }
+    private var kinds: [String: Kind] = [:]
+    private func kind(_ a: PHAsset) -> Kind {
+        let key = alphaKey(a)
+        cacheLock.lock(); let known = kinds[key]; cacheLock.unlock()
+        if let k = known { return k }
+        let k: Kind = autoreleasepool {
+            let res = PHAssetResource.assetResources(for: a)
+            let main = res.first(where: { $0.type == .photo }) ?? res.first(where: { $0.type == .fullSizePhoto }) ?? res.first
+            let edited = res.contains { $0.type == .fullSizePhoto || $0.type == .adjustmentData }
+            let raw = !edited && ((res.first(where: { $0.type == .photo }) ?? res.first).flatMap { UTType($0.uniformTypeIdentifier) }?.conforms(to: .rawImage) ?? false)
+            return Kind(alpha: main.map { alphaCapableType($0.uniformTypeIdentifier) } ?? false, raw: raw)
+        }
+        cacheLock.lock(); kinds[key] = k; cacheLock.unlock()
+        return k
+    }
+    private func learnKinds(_ list: [PHAsset]) {
+        cacheLock.lock(); let todo = list.filter { $0.mediaType == .image && kinds[alphaKey($0)] == nil }; cacheLock.unlock()
+        guard !todo.isEmpty else { return }
+        DispatchQueue.concurrentPerform(iterations: todo.count) { _ = self.kind(todo[$0]) }
+    }
+
     fileprivate func mayHaveAlpha(_ a: PHAsset) -> Bool {
         guard a.mediaType == .image else { return false }
         loadAlphaCache()
         cacheLock.lock(); let known = alphaCache[alphaKey(a)]; cacheLock.unlock()
         if let k = known { return k }
-        guard let r = photoResource(a) else { return false }
-        return alphaCapableType(r.uniformTypeIdentifier)
+        return kind(a).alpha
     }
 
     private func loadAlphaCache() {
@@ -376,10 +404,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     /// 匯出用的是「目前版本」（exportPhoto 的 version = .current）：在「照片」App 編輯過的 RAW，匯出的是編輯後的 JPEG ——
     /// 判斷要跟實際拿到的一致，不然會先顯示「正在解析RAW」、拿到的卻是一般照片
     fileprivate func importsAsRaw(_ a: PHAsset) -> Bool {
-        let res = PHAssetResource.assetResources(for: a)
-        if res.contains(where: { $0.type == .fullSizePhoto || $0.type == .adjustmentData }) { return false }
-        guard let r = res.first(where: { $0.type == .photo }) ?? res.first, let t = UTType(r.uniformTypeIdentifier) else { return false }
-        return t.conforms(to: .rawImage)
+        kind(a).raw
     }
 
     /// rawIds({ ids }) → { raw: [id] }：其中哪幾張導入時是 RAW（只看檔案類型與有沒有編輯過，很快）
@@ -452,6 +477,8 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
                     guard let img = img, let data = img.jpegData(compressionQuality: 0.82) else { return }
                     try? data.write(to: url)
                     lock.lock(); out.append(["id": id, "path": url.path]); lock.unlock()
+                    /* 好一張先送一張：同一批裡有張要從 iCloud 下載，別張不用等它 */
+                    self.notifyListeners("thumb", data: ["id": id, "path": url.path, "size": size])
                 }
                 request(a, network: false) { img in
                     if img != nil { finish(img) } else { request(a, network: true, done: finish) }

@@ -28,7 +28,7 @@ test('deforming a path does not switch its acute corners to a bevel', () => {
   assert.ok(readFileSync(new URL('../utils/gridShapePaint.ts', import.meta.url), 'utf8').includes('target.miterLimit = shapeMiterLimit(w, h, 12)'));
 });
 test('pattern pages restore the original left icon rail and independent content scroll', () => {
-  const block = creative.slice(creative.indexOf("{activeTab === 'shape' && <div"));
+  const block = creative.slice(creative.indexOf("{tabPanel('shape', () => <div"));
   assert.match(block, /title="圖案" aria-label="圖案"/);
   assert.match(block, /title="參數" aria-label="參數"/);
   assert.match(block, /w-11 -ml-5 border-r/);

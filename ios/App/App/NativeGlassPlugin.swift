@@ -1869,6 +1869,26 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 還在滑的時候要做別的事（刪頁、排頁）：讓系統停在現在這裡
     @objc func haltScroll(_ call: CAPPluginCall) { DispatchQueue.main.async { if let s = self.scroller, s.isDecelerating { s.setContentOffset(s.contentOffset, animated: false) }; call.resolve() } }
+    /// 欄位開關：頁面由網頁的合成器縮放，按鈕已經擺在終點，這裡用同一條曲線、同一個開始時間從剛剛的位置滑過去。
+    /// 位移是「加上去」的（isAdditive），中途系統捲動改了中心也不會打架。
+    private func slideControls(_ o: [String: Any], in box: UIView, _ group: String) {
+        guard let from = o["from"] as? [String: Any], !UIAccessibility.isReduceMotionEnabled else { return }
+        func d(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
+        let duration = d("duration") / 1000, passed = max(0, min(duration, Date().timeIntervalSince1970 - d("startedAt") / 1000))
+        let c = (o["curve"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.floatValue }
+        guard duration > 0 else { return }
+        for (id, value) in from {
+            guard let p = (value as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), p.count == 2, let b = buttons[group]?[id], let v = outer(b, in: box) else { continue }
+            let a = CABasicAnimation(keyPath: "position")
+            a.isAdditive = true
+            a.fromValue = CGPoint(x: p[0], y: p[1]); a.toValue = CGPoint.zero
+            a.duration = duration
+            a.beginTime = v.layer.convertTime(CACurrentMediaTime(), from: nil) - passed
+            a.timingFunction = c.count == 4 ? CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3]) : CAMediaTimingFunction(name: .easeOut)
+            if #available(iOS 15.0, *) { a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) }
+            v.layer.add(a, forKey: "sheetSlide")
+        }
+    }
     @objc func reposition(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? ""
         let frames = (call.getArray("frames") ?? []).compactMap { $0 as? [String: Any] }
@@ -1897,6 +1917,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
                         }
                     }
                 }
+                if pageGroup, let slide = call.getObject("slide") { self.slideControls(slide, in: container, group) }
                 for (view,shown) in shows { Self.setPageControlShown(view, shown, animated: true) }
             }
             call.resolve(["system": group.hasPrefix("crosspage-page-chrome-v4") && self.scroller != nil])
@@ -3105,13 +3126,14 @@ private struct ABAIPlanOriginalRefraction: View {
     }
 }
 
-/// 動畫頁欄位上方那一排：播放／暫停、從頭播、循環間隔。整排都是系統元件（玻璃、按鈕、滑桿）。
+/// 動畫頁欄位上方那一排：播放／暫停、從頭播、循環間隔。
+/// 底是系統玻璃；按鈕與滑桿照 App 原本的外觀（12/30 使用者：不要換成系統的樣子）：方角外框按鈕、細線＋白點滑桿，尺寸顏色跟網頁那份一樣。
 final class ABAICrosspageMotionBar: UIView {
     var onTap: ((String) -> Void)?
     var onSlide: ((Double, Bool) -> Void)?
     private let glass = ABAIGlass.view(radius: 28, interactive: false, dark: true, darkAlpha: 0.6)
-    private let play = UIButton(type: .system), replay = UIButton(type: .system)
-    private let name = UILabel(), value = UILabel(), slider = UISlider()
+    private let play = ABAIPressButton(type: .custom), replay = ABAIPressButton(type: .custom)
+    private let name = UILabel(), value = UILabel(), slider = ABAIThinSlider()
     private var unit = 1.0, digits = 1, step = 1.0, playing: Bool?
 
     override init(frame: CGRect) {
@@ -3120,17 +3142,17 @@ final class ABAICrosspageMotionBar: UIView {
         accessibilityIdentifier = "crosspage-motion-bar"
         addSubview(glass)
         for (b, id, label) in [(play, "motion:play", "播放"), (replay, "motion:replay", "從頭播")] {
-            b.tintColor = .white
+            b.layer.cornerRadius = 8; b.layer.cornerCurve = .continuous; b.layer.borderWidth = 1
+            b.adjustsImageWhenHighlighted = false
             b.accessibilityLabel = label
             b.accessibilityIdentifier = "crosspage-" + id
             b.addAction(UIAction { [weak self] _ in self?.onTap?(id) }, for: .touchUpInside)
             glass.contentView.addSubview(b)
         }
-        replay.setImage(UIImage(systemName: "arrow.counterclockwise", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)), for: .normal)
-        name.font = .systemFont(ofSize: 12, weight: .medium); name.textColor = UIColor(white: 1, alpha: 0.62)
-        value.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold); value.textColor = .white; value.textAlignment = .right
-        slider.minimumTrackTintColor = .white
-        slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.18)
+        replay.setImage(UIImage(named: "CrosspageMotion-replay")?.withRenderingMode(.alwaysTemplate), for: .normal)
+        replay.tintColor = UIColor(white: 1, alpha: 0.7); replay.layer.borderColor = UIColor(white: 1, alpha: 0.15).cgColor
+        name.textColor = UIColor(red: 0x88 / 255, green: 0x88 / 255, blue: 0x88 / 255, alpha: 1)
+        value.textColor = .white; value.textAlignment = .right
         slider.accessibilityIdentifier = "crosspage-motion-hold"
         slider.addAction(UIAction { [weak self] _ in self?.slid(false) }, for: .valueChanged)
         slider.addAction(UIAction { [weak self] _ in self?.slid(true) }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -3139,26 +3161,23 @@ final class ABAICrosspageMotionBar: UIView {
     required init?(coder: NSCoder) { nil }
 
     private var stepped: Double { (Double(slider.value) / step).rounded() * step }
-    private func show(_ v: Double) { value.text = String(format: "%.\(digits)fs", v * unit) }
+    private func show(_ v: Double) { value.attributedText = NSAttributedString(string: String(format: "%.\(digits)fS", v * unit), attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold), .kern: 1.0]) }
     private func slid(_ done: Bool) { let v = stepped; show(v); onSlide?(v, done) }
 
     func update(_ o: [String: Any]) {
         func n(_ k: String, _ d: Double) -> Double { (o[k] as? NSNumber)?.doubleValue ?? d }
         unit = n("unit", 1); step = max(0.0001, n("step", 1))
-        name.text = o["label"] as? String
+        name.attributedText = NSAttributedString(string: o["label"] as? String ?? "", attributes: [.font: UIFont.systemFont(ofSize: 10, weight: .bold), .kern: 1.0])
         slider.accessibilityLabel = name.text
         let on = (o["playing"] as? Bool) ?? false
         if playing != on {
-            let image = UIImage(systemName: on ? "pause.fill" : "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold))
-            if playing != nil, #available(iOS 17.0, *), let v = play.imageView, let image {
-                v.setSymbolImage(image, contentTransition: .replace.downUp)   // 播放↔暫停：系統自己的圖示變形
-            }
-            play.setImage(image, for: .normal)
+            play.setImage(UIImage(named: on ? "CrosspageMotion-pause" : "CrosspageMotion-play")?.withRenderingMode(.alwaysTemplate), for: .normal)
+            play.backgroundColor = on ? .clear : .white; play.tintColor = on ? .white : .black; play.layer.borderColor = UIColor.white.cgColor
             play.accessibilityLabel = on ? "暫停" : "播放"
             playing = on
         }
         let enabled = !((o["disabled"] as? Bool) ?? false)
-        slider.isEnabled = enabled; slider.alpha = enabled ? 1 : 0.4
+        slider.isEnabled = enabled; for v in [name, value, slider] as [UIView] { v.alpha = enabled ? 1 : 0.45 }
         slider.minimumValue = Float(n("min", 0)); slider.maximumValue = Float(max(n("min", 0) + 0.001, n("max", 1)))
         // 手指正在拖的時候以手指為準，網頁晚一步送回來的舊值不能蓋掉
         if !slider.isTracking { let v = n("value", 0); if abs(Double(slider.value) - v) > 0.0001 { slider.value = Float(v) }; show(v) }
@@ -3168,12 +3187,37 @@ final class ABAICrosspageMotionBar: UIView {
         super.layoutSubviews()
         glass.frame = bounds
         let h = bounds.height
-        play.frame = CGRect(x: 6, y: (h - 44) / 2, width: 46, height: 44)
-        replay.frame = CGRect(x: 52, y: (h - 44) / 2, width: 46, height: 44)
-        let x: CGFloat = 108, w = max(40, bounds.width - x - 20)
-        name.frame = CGRect(x: x, y: 8, width: w * 0.6, height: 16)
-        value.frame = CGRect(x: x + w * 0.6, y: 8, width: w * 0.4, height: 16)
-        slider.frame = CGRect(x: x, y: 22, width: w, height: 32)
+        play.frame = CGRect(x: 16, y: (h - 36) / 2, width: 44, height: 36)
+        replay.frame = CGRect(x: 68, y: (h - 36) / 2, width: 44, height: 36)
+        let x: CGFloat = 120, w = max(40, bounds.width - x - 16), top = (h - 39) / 2
+        name.frame = CGRect(x: x, y: top, width: w * 0.6, height: 15)
+        value.frame = CGRect(x: x + w * 0.6, y: top, width: w * 0.4 + 1, height: 15)   // 字距讓最後一個字右邊多 1 點
+        slider.frame = CGRect(x: x, y: top + 31 - 16, width: w, height: 32)
+    }
+}
+
+/// 按下去縮到 0.9，看起來 36 高、按得到 44
+final class ABAIPressButton: UIButton {
+    override var isHighlighted: Bool { didSet {
+        guard isHighlighted != oldValue else { return }
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.9, y: 0.9) : .identity }
+    } }
+    override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -4, dy: -4).contains(p) }
+}
+/// App 共用的滑桿外觀：2 點細線（#333）、14 點白圓點
+final class ABAIThinSlider: UISlider {
+    private static func dot(_ d: CGFloat, _ box: CGFloat, _ c: UIColor) -> UIImage { UIGraphicsImageRenderer(size: CGSize(width: box, height: box)).image { _ in c.setFill(); UIBezierPath(ovalIn: CGRect(x: (box - d) / 2, y: (box - d) / 2, width: d, height: d)).fill() } }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let line = UIColor(red: 0x33 / 255, green: 0x33 / 255, blue: 0x33 / 255, alpha: 1)
+        let bar = UIGraphicsImageRenderer(size: CGSize(width: 3, height: 2)).image { _ in line.setFill(); UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 3, height: 2), cornerRadius: 1).fill() }.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 1, bottom: 0, right: 1))
+        for s in [UIControl.State.normal, .highlighted, .disabled] { setThumbImage(Self.dot(14, 14, .white), for: s); setMinimumTrackImage(bar, for: s); setMaximumTrackImage(bar, for: s) }
+    }
+    required init?(coder: NSCoder) { nil }
+    override func trackRect(forBounds b: CGRect) -> CGRect { CGRect(x: 0, y: (b.height - 2) / 2, width: b.width, height: 2) }
+    override func thumbRect(forBounds b: CGRect, trackRect t: CGRect, value: Float) -> CGRect {
+        let f = CGFloat((value - minimumValue) / max(0.0001, maximumValue - minimumValue))
+        return CGRect(x: f * (b.width - 14), y: (b.height - 14) / 2, width: 14, height: 14)
     }
 }
 

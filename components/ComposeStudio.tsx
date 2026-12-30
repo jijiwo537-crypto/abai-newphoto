@@ -854,7 +854,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             ['keystone', 'transform', '梯形'],
           ] as [Tab, string, string][]).filter(([id]) => !(hideKeystone && id === 'keystone')).map(([id, icon, label]) => (
             <button
-              key={id}
+              key={id} data-tool-tab={tab === id ? 'on' : 'off'}
               onClick={() => { setTab(id); if (id === 'keystone') setKeystoneAxis(null); }}
               className={`flex-1 flex flex-col items-center justify-center gap-1 transition-colors duration-200 ${tab === id ? 'text-white' : 'text-white/20'}`}
             >

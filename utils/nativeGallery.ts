@@ -31,6 +31,8 @@ export interface PhotoLibraryApi {
   manageLimited(): Promise<void>;
   openSettings(): Promise<void>;
   addListener(event: 'libraryChanged', fn: () => void): Promise<{ remove: () => Promise<void> }>;
+  /** 縮圖好一張送一張（整批的結果仍會在 thumbs 回傳） */
+  addListener(event: 'thumb', fn: (t: { id: string; path: string; size: number }) => void): Promise<{ remove: () => Promise<void> }>;
 }
 
 export const photoLibrary = () => nativePlugin<PhotoLibraryApi>('PhotoLibrary');
@@ -117,23 +119,24 @@ export function requestThumb(id: string, done: (url: string) => void): () => voi
 }
 
 /* 一次送一小批、最多三批同時在跑：一批裡有張要從 iCloud 下載，也不會卡住其他格子 */
-let inflight = 0;
+let inflight = 0, streaming = false;
+const arrive = (id: string, path: string) => {
+  if (thumbUrl.has(id)) return;
+  const url = fileSrc(path);
+  thumbUrl.set(id, url); decodeThumb(id, url);
+  waiting.get(id)?.forEach(fn => fn(url)); waiting.delete(id);
+};
 const retried = new Set<string>();
 async function flush() {
   timer = null;
   const p = source ?? await photoLibrary();
   if (!p) { queued = []; waiting.clear(); return; }
+  if (!streaming) { streaming = true; void Promise.resolve(p.addListener('thumb', t => { if (t.size === THUMB_SIZE) arrive(t.id, t.path); })).catch(() => { streaming = false; }); }
   while (queued.length && inflight < 3) {
     const ids = queued.splice(0, 12);
     inflight++;
     void p.thumbs({ ids, size: THUMB_SIZE }).then(({ items }) => {
-      for (const it of items) {
-        const url = fileSrc(it.path);
-        thumbUrl.set(it.id, url);
-        decodeThumb(it.id, url);
-        waiting.get(it.id)?.forEach(fn => fn(url));
-        waiting.delete(it.id);
-      }
+      for (const it of items) arrive(it.id, it.path);
     }).catch(() => { /* 整批失敗：下面重試一次 */ }).finally(() => {
       inflight--;
       /* 這一批沒拿到的：還有人在等就再試一次（剛開相簿時系統還在準備縮圖，偶爾會空手而回） */
@@ -233,13 +236,15 @@ export function openGallery(o: { limit: number; filter: GalleryFilter; noAlpha?:
 export let galleryRewarms = 0;
 /** App 打開後在背景預熱相簿：哪些是去背圖、第一頁的清單、前幾十張縮圖（已解碼）。
  *  之後打開相簿一出來就是完整的，不會先灰一片。沒有相簿權限時什麼都不做（不會跳詢問）。 */
+let warmed = false;
 export function warmGalleryAlpha() {
   setTimeout(() => {
     void (async () => {
       const p = await photoLibrary();
       if (!p) return;
       const { status } = await p.access();
-      if (status !== 'authorized' && status !== 'limited') return;
+      if (warmed || (status !== 'authorized' && status !== 'limited')) return;
+      warmed = true;   // 剛安裝時 App 打開那次還沒有權限，要等使用者按同意後再做一次（NativeGallery 呼叫）
       void p.warmAlpha?.({ limit: 800 }).catch(() => {});
       const warm = async (thumbs: number) => {
         for (const filter of ['images', 'any'] as GalleryFilter[]) {

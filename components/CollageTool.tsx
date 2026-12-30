@@ -162,6 +162,7 @@ import {PhotoSceneColour,supportsSceneColour} from '../utils/photoSceneColour';
 import {PhotoAdjustmentBlend,BLEND_ADJUSTMENTS} from '../utils/photoAdjustmentBlend';
 import { SaveButton } from './SaveButton';
 import { PatternIcon, patternIconUrl } from './PatternIcon';
+import { PanelWarmup } from './PanelWarmup';
 import { PATTERN_ORDER } from '../utils/pickerOrder';
 import { isBlurShape, blurShapeDefault } from '../utils/blurShapes';
 import { ExportActionLift } from './ExportActionLift';
@@ -8069,7 +8070,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const L = nativeLayerRef.current;
     if (simple || !imageState || !imageTransform || !baseCss || !motionFrameRef.current || activeTabRef.current === 'motion' || motionLockRef.current || viewPinchRef.current) return '不在編輯';
     if (!ratioWay.current && !(L?.canMorph && creativeSoloRef.current && !isWebMotion() && ovSideRef.current === 'native' && (!slideRef.current || switchRef.current))) return '畫面不在原生';
-    if (objects.some(o => o.below || o.type === 'shape' && isBackdropMask(o.kind))) return '有毛玻璃、馬賽克或圖案底下的物件';
+    if (objects.some(o => o.type === 'shape' && isBackdropMask(o.kind))) return '有毛玻璃、馬賽克';
     if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(maskColor)) return '色塊顏色';
     const fx = photoRegion?.globalFx;
     return ratioBlock({ layout, patternType, linkMode, glowMode, holes, region: photoRegion ? { ...photoRegion, globalFx: fx && !splitPhotoOptics(fx as any) && supportsSceneColour(fx as any) ? undefined : fx } as any : null, video: isVideoEl(imageState.img) || !!maskImageState?.img && isVideoEl(maskImageState.img) || !!allVideosRef.current().length });
@@ -8085,7 +8086,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return planRatio({ layout, region: photoRegion as any, baseW, baseH, gs: imageState!.globalScale || 1, now, seen, to, boxB, origin: [stage.left, stage.top], dpr,
       maskColor, maskPhoto: maskImageState?.img ? { img: maskImageState.img, w: maskImageState.img.width, h: maskImageState.img.height, t: maskTransform } : undefined, patternType, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, holes, holeType, customText, holeAngle, link: linkMode === 'none' ? undefined : { dash: linkMode === 'dash', color: linkColor || null }, glow: holeGlow > 0 && holes.length ? { amount: holeGlow, color: holeGlowColor } : undefined, sizeOf: getHoleSize, inside: (h, mw, mh) => isHoleFullyInsideMask(h, 1, mw, mh),
       /* 物件大小不跟著比例變，只是整張顯示的倍率不同：照走完那一刻的倍率畫 */
-      objects: shown.map(o => ({ id: o.id, paint: (scale, shift) => { const a = liftPaint(o.id, 'object', scale, 1, undefined, undefined, shift); return a && { c: a.c, at: [a.at[0] * a.page[0] / scale, a.at[1] * a.page[1] / scale, a.at[2] * a.page[0] / scale, a.at[3] * a.page[1] / scale] }; } })) });
+      objects: shown.map(o => ({ id: o.id, below: !!o.below, paint: (scale, shift) => { const a = liftPaint(o.id, 'object', scale, 1, undefined, undefined, shift); return a && { c: a.c, at: [a.at[0] * a.page[0] / scale, a.at[1] * a.page[1] / scale, a.at[2] * a.page[0] / scale, a.at[3] * a.page[1] / scale] }; } })) });
   };
   const rideRatio = (target: CanvasRatio): boolean => {
     const t0 = performance.now(), plan = planRatioTo(target), sheet = typeof plan === 'string' ? null : packRatio(plan.sprites, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, get2dWide);
@@ -9219,6 +9220,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     }catch(error){console.error(error);alert('圖片讀取失敗，請重新選擇圖片');}
   };
 
+  /* 每一頁的內容做成函式：平常只有打開的那一頁會畫；PanelWarmup 趁空檔把其他頁先建立一次（第一次點才不會慢） */
+  const tabPanels: Record<string, () => React.ReactNode> = {};
+  const photoTabs = (el: React.ReactElement) => { for (const id of ['filter', 'tune', 'effect']) tabPanels['photo:' + id] = () => React.cloneElement(el as any, { adjustSub: id }); return el; };
+  const tabPanel = (id: string, make: () => React.ReactNode) => { tabPanels[id] = make; return activeTab === id ? make() : null; };
   return (
     <div onPointerDownCapture={()=>deferHeavyWork(600)} onClickCapture={()=>deferHeavyWork(600)} className={`safe-top flex flex-col h-[100dvh] w-full bg-[#0A0A0A] text-white font-sans overflow-hidden ${parentOwnsImportCover ? '' : 'animate-in fade-in duration-300'}`}>
       {importBusy && !parentOwnsImportCover && createPortal(
@@ -10738,7 +10743,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 </div>
                 </div>
               </div>}
-              {activeTab === 'add' && (() => {
+              {tabPanel('add', () => {
                 const sel = objects.find(o => o.id === selectedObj) || null;
                 const patch = (d: any) => setObjects(prev => prev.map(o => o.id === sel.id ? { ...o, ...d } : o));
                 const addText = () => {
@@ -10948,8 +10953,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     )}
                   </div>
                 );
-              })()}
-              {activeTab === 'objedit' && (() => {
+              })}
+              {tabPanel('objedit', () => {
                 const editRegionIndex = selectedRegionPhoto ?? (baseSelected ? 0 : null);
                 // 即時編輯在手勢或延遲提交之前都由 ref 負責。
                 // 分頁或特效卡片 render 時不能把前一份 React 快照回灌到 ImageAdjustPanel、蓋掉比較新的特效
@@ -11484,7 +11489,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                         所以按鈕佈局、樣式、外觀都是逐像素相同。
                         形狀那一組（圓角／羽化／描邊／發光）也接上了，
                         畫布端會把它們畫進每個圖片物件的快取裡。 */}
-                    <ImageAdjustPanel
+                    {photoTabs(<ImageAdjustPanel
                       key={baseVideoEditing ? 'base-video' : undefined}
                       /* 打開特效頁：在這個物件實際算特效的那張 GPU 畫布（scratch.base，見 fxCanvasOf）上預熱 */
                       warmFxFor={sel?.type === 'image' && sel?.img && !isVideoEl(sel.img) && !regionEditing && !allEditing && !baseVideoEditing ? (fid: string) => {
@@ -11547,12 +11552,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                       deferSlider
                       inlineSlider
                       onSliderOpenChange={setObjSliderOpen}
-                    />
+                    />)}
                   </div>
                   )
                 );
-              })()}
-              {activeTab === 'motion' && (() => {
+              })}
+              {tabPanel('motion', () => {
                 /* 動畫頁。最上面是常駐的播放列（往下捲也不會跑掉），
                    下面挑要調哪個元素，再下面就是那個元素的參數。
                    所有改動都是即時的，換動畫種類還會自動重播一次。 */
@@ -11785,8 +11790,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                     )}
                   </div>
                 );
-              })()}
-              {activeTab === 'shape' && <div className="max-w-md mx-auto h-full min-h-0 flex flex-row animate-in fade-in duration-300">
+              })}
+              {tabPanel('shape', () => <div className="max-w-md mx-auto h-full min-h-0 flex flex-row animate-in fade-in duration-300">
                 <div className="flex flex-col shrink-0 w-11 -ml-5 border-r border-white/10 select-none">
                   <button onClick={() => setShapeSub('shape')} title="圖案" aria-label="圖案"
                     className={`w-full flex-1 flex items-center justify-center outline-none ${shapeSub === 'shape' ? 'text-white' : 'text-[#5a5a5a]'}`}>
@@ -11889,11 +11894,12 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
 
                 </div>}
                 </div>
-              </div>}
+              </div>)}
             </>
           )}
         </div>
       </footer>
+      <PanelWarmup scope="創意" ready={!!imageState && !!baseCss} jobs={(simple ? ['objedit'] : ['shape', 'add', 'motion', 'objedit']).filter(id => id !== activeTab).concat(Object.keys(tabPanels).filter(k => k.startsWith('photo:'))).map(id => ({ id, render: () => tabPanels[id]?.() }))} />
     </div>
   );
 }

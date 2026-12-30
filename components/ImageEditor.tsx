@@ -27,6 +27,7 @@ import { nativeImage, blobToNativeFile, nativeImageSize, nativeDownsample, nativ
 import { useNativeHdrPreview } from '../utils/nativePreview';
 import { useNativeEditPreview, NATIVE_EDIT_CUBE, nativeEditShown, nativeEditZooms, nativeEditZoomVeto } from '../utils/nativeEditPreview';
 import { PrimariesPanel, COLOUR_PANEL_H } from './PrimariesPanel';
+import { PanelWarmup } from './PanelWarmup';
 import { EditBar, EditBarTab, EDIT_BAR_H } from './EditBar';
 import { BeautyStudio, type StudioResult } from './BeautyStudio';
 import type { StudioView, StudioViewApi } from './studioAlign';
@@ -9851,6 +9852,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     processPixels(b.source, out, b.w, b.h, p, activeLut ? activeLut.data : null, activeLut ? activeLut.size : 0, base as any, b.sharpenDetail, false, getCurveLuts(p.curves), localFor(p, b.source, b.w, b.h, `qa|${b.w}x${b.h}|${srcIdent()}`));
     const c = document.createElement('canvas'); c.width = b.w; c.height = b.h; c.getContext('2d')!.putImageData(new ImageData(out, b.w, b.h), 0, 0); return c;
   };
+  /* 每一頁的內容做成函式：平常只有打開的那一頁會畫；PanelWarmup 趁空檔把其他頁先建立一次（第一次點才不會慢） */
+  const tabPanels: Record<string, () => React.ReactNode> = {};
+  const tabPanel = (id: string, make: () => React.ReactNode) => { tabPanels[id] = make; return activeCategory === id ? make() : null; };
   return (
     <div className={`safe-top ${compactBottomBar ? 'relative w-full h-[100dvh]' : 'fixed inset-0'} bg-[#080808] z-[60] flex flex-col font-sans text-white overflow-hidden no-callout`}
          onMouseMove={dragPointIdx !== -1 ? (e) => handleCurveMove(e) : undefined}
@@ -11348,7 +11352,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               </div>
             </button>
           </>}
-          {activeCategory === 'filter' && lutList.map((lut, idx) => (
+          {tabPanel('filter', () => lutList.map((lut, idx) => (
             <button key={lut.id} data-filter-card={lut.id} data-haptic="tick" className="flex flex-col items-center gap-2 shrink-0 group w-[64px]"
               style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
               onContextMenu={e => e.preventDefault()}
@@ -11396,14 +11400,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 )}
               </div>
             </button>
-          ))}
-          {activeCategory === 'adjust' && ADJUST_TOOLS.map(tool => (
+          )))}
+          {tabPanel('adjust', () => ADJUST_TOOLS.map(tool => (
             <button key={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
               <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={tool.icon} className="text-lg" fill={activeToolId === tool.id} /></div>
               <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
               <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
             </button>
-          ))}
+          )))}
           {/* 特效改成跟濾鏡同一種卡片：縮圖是這個特效的預設效果，名稱壓在下緣。
                選中的那一顆右上角會多一顆編輯鍵（跟「調節」同一個圖標），按它才展開細項。 */}
           {/* 「原始」：排在最前面，點下去就是把所有特效關掉。
@@ -11426,7 +11430,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               </div>
             </button>
           )}
-          {activeCategory === 'effects' && EFFECT_TOOLS.map(tool => (
+          {tabPanel('effects', () => EFFECT_TOOLS.map(tool => (
             <button key={tool.id} data-fx-tool={tool.id} data-haptic="tick" onClick={() => handleEffectToolSelect(tool.id)} className="flex flex-col items-center gap-2 shrink-0 group w-[64px]">
               <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
                 {/* 這一格還沒算到就先畫沒套特效的底圖，整排才不會有空洞 */}
@@ -11464,7 +11468,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 )}
               </div>
             </button>
-          ))}
+          )))}
           {activeCategory === 'soft' && (
              <div className="flex items-center gap-4">
                 <button 
@@ -11605,10 +11609,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         </div>
         {ownPanel && !STUDIO_CATS.includes(activeCategory) && (
           <div key={activeCategory} data-edit-panel={activeCategory} className="flex-1 min-h-0 overflow-hidden bg-[#111] animate-in fade-in duration-200">
-            {activeCategory === 'template' && <TemplatePanel presets={userPresets} activePresetId={presetOn}
+            {tabPanel('template', () => <TemplatePanel presets={userPresets} activePresetId={presetOn}
               previewSrc={templatePreviews.photo === srcIdOf(thumbSrcOf(activeSrc)) ? templatePreviews.images : {}}
               onSavePreset={saveUserPreset}
-              onApplyPreset={applyUserPreset} onDeletePreset={deleteUserPreset} />}
+              onApplyPreset={applyUserPreset} onDeletePreset={deleteUserPreset} />)}
           </div>
         )}
         {/* 分類列：跟拼圖的照片編輯同一個元件（EditBar）。
@@ -11687,6 +11691,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         /* 「儲存中」從按下去到存進相簿是同一個元素，動畫一路播完（見 HeldBusy） */
         <HeldBusy label={'儲存中'} />
       )}
+      <PanelWarmup scope="編輯" ready={canvasBounds.width > 0} jobs={[
+        ...['adjust', 'effects', 'filter', ...(fullTabs && !isBatch ? ['template'] : [])].filter(id => id !== activeCategory).map(id => ({ id, render: () => tabPanels[id]?.() })),
+        /* 構圖：整個畫面第一次建立最久（實測 141ms → 31ms） */
+        { id: 'compose', render: () => originalImgRef.current && <ComposeStudio image={originalImgRef.current} geo={{ ...DEFAULT_GEO, crop: { ...FULL_CROP } }} onChange={() => {}} onCancel={() => {}} onApply={() => {}} footerHeight={footerHeight} stageInset={16} /> },
+      ]} />
     </div>
   );
 };

@@ -14,7 +14,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   type GalleryFilter, type LibraryAlbum, type LibraryAsset, type LibraryStatus, type PhotoLibraryApi,
   cachedThumb, exportAssets, prefetchThumbs, requestThumb, setThumbSource,
-  isThumbDecoded, cachedFirstPage, rememberFirstPage, FIRST_SCREEN, bigThumb, rawHeroThumb, rawAssetIds,
+  isThumbDecoded, cachedFirstPage, rememberFirstPage, warmGalleryAlpha, FIRST_SCREEN, bigThumb, rawHeroThumb, rawAssetIds,
 } from '../utils/nativeGallery';
 import { haptic } from '../utils/haptics';
 import { ImportSpinner } from './BusySpinner';
@@ -22,6 +22,8 @@ import { setRawImportHint } from '../utils/importHint';
 import { beginImportHero, cancelImportHero, heroAllowed, beginToolEntrance, cancelToolEntrance } from '../utils/importHero';
 
 const PAGE = 150;
+/** 還沒有任何清單可以先畫（第一次給權限）：第一次只要這麼多，最快看到照片；其餘接著載 */
+const FIRST_PAGE = 36;
 export type PickMode = 'edit' | 'collage' | 'batch';
 const PICK_MODES: [PickMode, string][] = [['edit', '編輯'], ['collage', '拼圖'], ['batch', '批量編輯']];
 /** 簡易拼圖：一次 2～9 張 */
@@ -278,7 +280,7 @@ export const NativeGallery: React.FC<{
     void (async () => {
       try {
         let { status: s } = await api.access();
-        if (s === 'notDetermined') s = (await api.request()).status;
+        if (s === 'notDetermined') { s = (await api.request()).status; warmGalleryAlpha(); }   // 剛按同意：背景預熱補做（它自己會看權限、只做一次）
         if (alive) setStatus(s);
       } catch { if (alive) setStatus('error'); }
     })();
@@ -292,7 +294,7 @@ export const NativeGallery: React.FC<{
     try {
       const offset = reset ? 0 : items.length;
       { const qf = (window as any).__abaiQAFailGalleryLoad; if (reset && typeof qf === 'number' && qf > 0) { (window as any).__abaiQAFailGalleryLoad = qf - 1; throw new Error('qa-gallery-load'); } }   // 實機測試掛勾（R23）
-      const r = await api.assets({ album: album.id, filter, offset, limit: PAGE });
+      const r = await api.assets({ album: album.id, filter, offset, limit: reset && !itemsRef.current.length ? FIRST_PAGE : PAGE });
       if (gen !== genRef.current) return;
       setTotal(r.total); if (reset) setLoadFailed(false);
       if (reset) prefetchThumbs(r.items.slice(0, 60).map(a => a.id));
@@ -318,8 +320,8 @@ export const NativeGallery: React.FC<{
   const ok = status === 'authorized' || status === 'limited';
 
   const reload = useCallback(() => {
-    void loadPage(true);
-    api.albums({ filter }).then(r => setAlbums(r.albums)).catch(() => {});
+    /* 相簿名單要數每一本，跟第一頁搶同一個照片資料庫：第一頁先好 */
+    void loadPage(true).then(() => api.albums({ filter })).then(r => setAlbums(r.albums)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filter, album.id]);
 
@@ -335,8 +337,11 @@ export const NativeGallery: React.FC<{
     if (!ok) return;
     let handle: { remove: () => Promise<void> } | null = null;
     let alive = true;
-    api.addListener('libraryChanged', () => reload()).then(h => { if (alive) handle = h; else void h.remove(); }).catch(() => {});
-    return () => { alive = false; void handle?.remove(); };
+    /* 連續好幾次只重來一次；第一頁還在路上就等它先畫出來，不把快好的丟掉 */
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!alive) return; if (loadingRef.current) later(); else reload(); }, 400); };
+    api.addListener('libraryChanged', later).then(h => { if (alive) handle = h; else void h.remove(); }).catch(() => {});
+    return () => { alive = false; clearTimeout(timer); void handle?.remove(); };
   }, [api, ok, reload]);
 
   /* 滑到底就再拿下一頁 */

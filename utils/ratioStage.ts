@@ -45,7 +45,7 @@ export type RatioScene = {
   maskColor: string; /** 遮罩是照片：原圖和它的位置 */ maskPhoto?: { img: CanvasImageSource; w: number; h: number; t: any }; patternType: string; dotColor: string; dotGap: number; dotSize: number; dotSquash: number; stripeN: number; stripeDir: string; stripeA: string; stripeB: string;
   holes: any[]; holeType: string; customText: string; holeAngle: number; /** 圖案之間的連線；color＝沒選顏色是 null（照片上用遮罩的顏色、遮罩上挖穿） */ link?: { dash: boolean; color: string | null }; /** 圖案發光：0＝沒開；color＝沒有自己顏色的圖案用的 */ glow?: { amount: number; color: string }; sizeOf: (h: any) => number; inside: (h: any, mw: number, mh: number) => boolean;
   /** 物件（由下往上）；paint＝照這個倍率（一個作品單位幾個像素）畫好，shift＝先挪一點點（作品單位）讓像素對齊到螢幕；at＝在現在的版面裡的範圍（作品單位） */
-  objects: { id: string; paint: (scale: number, shift: [number, number]) => { c: HTMLCanvasElement; at: number[] } | null }[];
+  objects: { id: string; /** 壓在圖案底下的（色塊之上、圖案之下） */ below?: boolean; paint: (scale: number, shift: [number, number]) => { c: HTMLCanvasElement; at: number[] } | null }[];
 };
 export type RatioPlan = { start: RatioPose; end: RatioPose; more: number; nodes: RatioNode[]; sprites: { w: number; h: number; draw: (g: CanvasRenderingContext2D) => void }[] };
 
@@ -257,24 +257,27 @@ export function planRatio(s: RatioScene): RatioPlan | string {
   }
 
   /* ── 物件 ── */
-  const above: RatioNode[] = [];
+  const above: RatioNode[] = [], under: RatioNode[] = [];
   for (const o of s.objects) {
     const c0 = s.now.objects[o.id]; if (!c0) return '有物件畫不出來';
     const go = (v: number, was: number, now: number) => Math.min(Math.max(v * now / was, 0), now), c1: [number, number] = ends.objects[o.id] = [go(c0[0], g0.cw, gb.cw), go(c0[1], g0.ch, gb.ch)], ca = s.seen.objects[o.id] ?? c0;
     const xb = B[0] + c1[0] * kb, yb = B[1] + c1[1] * kb, frac = (v: number) => v - Math.round(v), shift: [number, number] = [frac((xb + s.origin[0]) * P - c0[0] * q) / q, frac((yb + s.origin[1]) * P - c0[1] * q) / q];
     const p = o.paint(q, shift); if (!p) return '有物件畫不出來';
     const b: Rect = [xb + (p.at[0] - c0[0] - shift[0]) * kb, yb + (p.at[1] - c0[1] - shift[1]) * kb, p.at[2] * kb, p.at[3] * kb], xa = A[0] + ca[0] * ka, ya = A[1] + ca[1] * ka;
-    above.push({ id: `物:${o.id}`, b, a: [xa + (b[0] - xb) * z, ya + (b[1] - yb) * z, b[2] * z, b[3] * z], img: sprites.push({ w: p.c.width, h: p.c.height, draw: g => { g.drawImage(p.c, 0, 0); p.c.width = p.c.height = 1; } }) - 1 });
+    (o.below ? under : above).push({ id: `物:${o.id}`, b, a: [xa + (b[0] - xb) * z, ya + (b[1] - yb) * z, b[2] * z, b[3] * z], img: sprites.push({ w: p.c.width, h: p.c.height, draw: g => { g.drawImage(p.c, 0, 0); p.c.width = p.c.height = 1; } }) - 1 });
   }
   /* ── 疊起來（順序跟 collageScene 一樣） ── */
   const page = cut('整張', A, B, { clip: true, color: '#0A0A0A', kids: [] }), put = page.kids!;
   const through = block && windows.length ? cut('洞裡的照片', RA(...maskRect(ga)), RB(...maskRect(gb)), { clip: true, color: '#1A1A1A', kids: photos(1), mask: windows }) : null;
   const drawn = paint.length ? cut('遮罩上的連線', RA(...maskRect(ga)), RB(...maskRect(gb)), { clip: true, kids: paint }) : null;   // 選了顏色的線：畫在挖好的洞上面
   if (layout === AROUND) {
-    if (block) put.push(block); if (through) put.push(through); if (drawn) put.push(drawn);
-    put.push(picture, cut('疊在照片上', RA(...imageRect(ga)), RB(...imageRect(gb)), { clip: true, kids: overImage }), ...onImage);
+    /* 有物件壓在圖案底下時，遮罩上的洞也要在物件上面（跟 collageScene 的 drawMaskHolesOnTop 一樣）；落在照片上的那一半由「疊在照片上」蓋住 */
+    const holes = [through, drawn].filter(n => !!n) as RatioNode[];
+    if (block) put.push(block); if (!under.length) put.push(...holes);
+    put.push(picture, ...under); if (under.length) put.push(...holes);
+    put.push(cut('疊在照片上', RA(...imageRect(ga)), RB(...imageRect(gb)), { clip: true, kids: overImage }), ...onImage);
   } else {
-    put.push(picture); if (block) put.push(block); if (through) put.push(through); if (drawn) put.push(drawn);
+    put.push(picture); if (block) put.push(block); put.push(...under); if (through) put.push(through); if (drawn) put.push(drawn);
     if (split) put.push(cut('照片上的圖案', RA(...imageRect(ga)), RB(...imageRect(gb)), { clip: true, kids: onImage })); else put.push(...onImage);
   }
   put.push(...above);
@@ -297,12 +300,18 @@ export function planRatio(s: RatioScene): RatioPlan | string {
 
 /** 所有小圖排進一張（省傳檔次數）。at＝每張在大圖裡的像素範圍 */
 export function packRatio(sprites: RatioPlan['sprites'], make: (w: number, h: number) => HTMLCanvasElement, ctx: (c: HTMLCanvasElement) => CanvasRenderingContext2D | null): { canvas: HTMLCanvasElement; at: Rect[] } | null {
-  const gap = 2, W = Math.max(1024, ...sprites.map(s => s.w + gap * 2)), at: Rect[] = []; let x = gap, y = gap, row = 0;
-  for (const i of sprites.map((_, k) => k).sort((a, b) => sprites[b].h - sprites[a].h)) {
-    const s = sprites[i]; if (x + s.w + gap > W) { x = gap; y += row + gap; row = 0; }
-    at[i] = [x, y, s.w, s.h]; x += s.w + gap; row = Math.max(row, s.h);
-  }
-  const H = y + row + gap; if (W > 4096 || H > 4096 || W * H > 12_000_000) return null;
+  const gap = 2, order = sprites.map((_, k) => k).sort((a, b) => sprites[b].h - sprites[a].h), least = Math.max(1024, ...sprites.map(s => s.w + gap * 2));
+  /* 大的先放，剩下的空位（大圖右邊、下面）繼續塞小的 */
+  const lay = (W: number) => { const at: Rect[] = [], free: Rect[] = [[gap, gap, W - gap, 4096 - gap]]; let H = 0;
+    for (const i of order) { const w = sprites[i].w + gap, h = sprites[i].h + gap; let k = -1;
+      free.forEach((f, j) => { if (f[2] >= w && f[3] >= h && (k < 0 || f[1] < free[k][1] || f[1] === free[k][1] && f[0] < free[k][0])) k = j; });
+      if (k < 0) return { at, W, H: Infinity };
+      const f = free.splice(k, 1)[0]; at[i] = [f[0], f[1], sprites[i].w, sprites[i].h]; H = Math.max(H, f[1] + h);
+      free.push([f[0] + w, f[1], f[2] - w, h], [f[0], f[1] + h, f[2], f[3] - h]); }
+    return { at, W, H }; };
+  /* 幾種寬度都排排看，挑最省的：大小差很多的物件排在窄窄一條裡會浪費一大半，以前因此超過上限、整個退回網頁畫 */
+  const best = [1, 1.15, 1.3, 1.5, 1.75, 2, 3, 4].map(k => Math.ceil(least * k)).filter(w => w <= 4096).map(lay).filter(l => l.H <= 4096 && l.W * l.H <= 12_000_000).sort((a, b) => a.W * a.H - b.W * b.H)[0];
+  if (!best) return null; const { at, W, H } = best;
   const canvas = make(W, H), g = ctx(canvas); if (!g) return null;
   sprites.forEach((s, i) => { const r = at[i]; g.save(); g.beginPath(); g.rect(r[0], r[1], r[2], r[3]); g.clip(); g.translate(r[0], r[1]); s.draw(g); g.restore(); });
   return { canvas, at };

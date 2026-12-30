@@ -10,3 +10,9 @@ const Icon = ({ children }: { children: React.ReactNode }) => (
 export const MediaPhotoIcon = () => <Icon><rect x="3" y="5" width="21" height="17" rx="3.2" /><circle cx="9" cy="10.6" r="1.75" /><path d="M3.6 19.6L8.9 15.4Q10 14.6 11 15.5L13.6 17.8M12.4 16.8L16.7 12.9Q17.8 12 18.9 12.9L23.8 17.1" /></Icon>;
 export const MediaVideoIcon = () => <Icon><rect x="3" y="5" width="21" height="17" rx="3.2" /><path d="M11.4 10.3L16.4 13.5L11.4 16.7Z" fill="currentColor" /></Icon>;
 export const MediaFileIcon = () => <Icon><path d={PROJECT_FOLDER_PATH} /></Icon>;
+
+/* 跨頁拼圖選中照片時的四個按鈕：同一個 24 格子、都畫到 3.2～20.8、同樣的線寬，並排才會一樣大。
+   原生工具列用的圖片從同一份線條產生（改了要重跑 node scripts/build-photo-tool-icons.cjs） */
+import PHOTO_TOOL_ICONS from '../utils/photoToolIcons.json';
+const tool = (id: keyof typeof PHOTO_TOOL_ICONS) => () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: PHOTO_TOOL_ICONS[id] }} />;
+export const PhotoReplaceIcon = tool('photo-replace'), PhotoEditIcon = tool('photo-edit'), PhotoStyleIcon = tool('photo-style'), PhotoCutoutIcon = tool('photo-cutout');

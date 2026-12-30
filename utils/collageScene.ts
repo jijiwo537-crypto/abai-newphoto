@@ -955,9 +955,9 @@ export function renderCollageScene(env: renderCollageSceneEnv) {
     })();
     const aboveObjs = objects.filter(o => !o.below);
     if (liftOnly) {
-      const at = aboveObjs.findIndex(o => o.id === liftOnly.id);
+      const list = liftOnly.part === 'object' ? objects : aboveObjs, at = list.findIndex(o => o.id === liftOnly.id);   // 圖案底下的物件也能單獨畫（切換比例的動畫）
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height); ctx.restore();
-      if (at >= 0) { drawObjects(liftOnly.part === 'object' ? [aboveObjs[at]] : aboveObjs.slice(at + 1)); liftOnly.ok = true; }
+      if (at >= 0) { drawObjects(liftOnly.part === 'object' ? [list[at]] : aboveObjs.slice(at + 1)); liftOnly.ok = true; }
       ctx.restore();
       return;
     }
