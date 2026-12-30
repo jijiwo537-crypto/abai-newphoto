@@ -31,10 +31,14 @@ final class ABAICollageRatio {
     }
     struct Lines {
         var a: [[CGFloat]], b: [[CGFloat]], dash: (CGFloat, CGFloat), color: CGColor
+        /// 圖案之間的連線（創意拼圖）：粗細跟著整張縮放、實線圓頭；沒給就是一個點粗、實段空段一樣長
+        var gap: (CGFloat, CGFloat), wide: (CGFloat, CGFloat) = (1, 1), round = false, blur: (CGFloat, CGFloat)?   // blur＝線的光（canvas 的 shadowBlur；圖層的 shadowRadius 是它的一半）
         init?(_ o: [String: Any]) {
             func list(_ k: String) -> [[CGFloat]]? { (o[k] as? [[Any]])?.map { $0.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } } } }
             guard let a = list("a"), let b = list("b"), a.count == b.count, (a + b).allSatisfy({ $0.count == 4 }), let d = (o["dash"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), d.count == 2, let c = (o["color"] as? String).flatMap(Plan.color) else { return nil }
-            self.a = a; self.b = b; dash = (CGFloat(d[0]), CGFloat(d[1])); color = c
+            self.a = a; self.b = b; dash = (CGFloat(d[0]), CGFloat(d[1])); color = c; gap = dash
+            func pair(_ k: String) -> (CGFloat, CGFloat)? { guard let v = (o[k] as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), v.count == 2 else { return nil }; return (CGFloat(v[0]), CGFloat(v[1])) }
+            if let v = pair("gap") { gap = v }; if let v = pair("wide") { wide = v }; blur = pair("blur"); round = o["round"] as? Bool ?? false
         }
         static func path(_ v: [[CGFloat]], _ o: CGPoint) -> CGPath { let p = CGMutablePath(); for s in v { p.move(to: CGPoint(x: s[0] - o.x, y: s[1] - o.y)); p.addLine(to: CGPoint(x: s[2] - o.x, y: s[3] - o.y)) }; return p }
         static func mix(_ a: [[CGFloat]], _ b: [[CGFloat]], _ e: CGFloat) -> [[CGFloat]] { zip(a, b).map { p, q in zip(p, q).map { $0 + ($1 - $0) * e } } }
@@ -103,12 +107,15 @@ final class ABAICollageRatio {
         var a = n.a, b = n.b
         var r = n.radius, lines = n.lines
         if let w = from?.ways[n.id] { a = Self.mix(w.a, w.b, e); r.0 = w.radius.0 + (w.radius.1 - w.radius.0) * e
-            if let q = w.lines, q.b.count == lines?.a.count { lines!.a = Lines.mix(q.a, q.b, e); lines!.dash.0 = q.dash.0 + (q.dash.1 - q.dash.0) * e } }
+            if let q = w.lines, q.b.count == lines?.a.count { lines!.a = Lines.mix(q.a, q.b, e); lines!.dash.0 = q.dash.0 + (q.dash.1 - q.dash.0) * e; lines!.gap.0 = q.gap.0 + (q.gap.1 - q.gap.0) * e; lines!.wide.0 = q.wide.0 + (q.wide.1 - q.wide.0) * e; if let g = q.blur { lines!.blur?.0 = g.0 + (g.1 - g.0) * e } } }
         ways[n.id] = Way(a: a, b: b, radius: r, lines: lines)
         if let v = lines {   // 粗細永遠一個點，所以不是圖：線的兩端自己走
-            let l = CAShapeLayer(); l.anchorPoint = .zero; l.fillColor = nil; l.strokeColor = v.color; l.lineWidth = 1; l.contentsScale = scale
-            let to = Lines.path(v.b, ob), d = [NSNumber(value: Double(v.dash.1)), NSNumber(value: Double(v.dash.1))]; l.path = to; l.lineDashPattern = d
-            move(l, "path", Lines.path(v.a, oa), to); move(l, "lineDashPattern", [NSNumber(value: Double(v.dash.0)), NSNumber(value: Double(v.dash.0))], d); return l
+            let l = CAShapeLayer(); l.anchorPoint = .zero; l.fillColor = nil; l.strokeColor = v.color; l.lineWidth = v.wide.1; l.contentsScale = scale; l.lineCap = v.round ? .round : .butt
+            let to = Lines.path(v.b, ob), d = [NSNumber(value: Double(v.dash.1)), NSNumber(value: Double(v.gap.1))]; l.path = to
+            move(l, "path", Lines.path(v.a, oa), to); if abs(v.wide.0 - v.wide.1) > 0.0001 { move(l, "lineWidth", v.wide.0, v.wide.1) }
+            if v.dash.1 > 0 { l.lineDashPattern = d; move(l, "lineDashPattern", [NSNumber(value: Double(v.dash.0)), NSNumber(value: Double(v.gap.0))], d) }
+            if let g = v.blur { l.shadowColor = v.color; l.shadowOpacity = 1; l.shadowOffset = .zero; l.shadowRadius = g.1 / 2; if abs(g.0 - g.1) > 0.0001 { move(l, "shadowRadius", g.0 / 2, g.1 / 2) } }
+            blink(l, n.on); return l
         }
         let l = n.shade ? ABAIStripShade() : CALayer(); l.anchorPoint = .zero; l.contentsScale = scale; l.isOpaque = false
         if n.shade { a = ABAIStripShade.around(a); b = ABAIStripShade.around(b) }
@@ -131,11 +138,7 @@ final class ABAICollageRatio {
         let p0 = CGPoint(x: corner(a).x - oa.x, y: corner(a).y - oa.y)
         if abs(p0.x - l.position.x) > 0.0001 || abs(p0.y - l.position.y) > 0.0001 { move(l, "position", NSValue(cgPoint: p0), NSValue(cgPoint: l.position)) }
         if abs(a.width - b.width) > 0.0001 || abs(a.height - b.height) > 0.0001 { move(l, "bounds.size", NSValue(cgSize: a.size), NSValue(cgSize: b.size)) }
-        if let on = n.on, on.count > 1, on.contains(false) {   // 半路才出現、消失的（紋理的邊、超出遮罩的圖案）
-            let q = CAKeyframeAnimation(keyPath: "opacity"); q.calculationMode = .discrete
-            q.values = on.map { $0 ? 1 : 0 }; q.keyTimes = (0...on.count).map { NSNumber(value: Swift.min(1, Double($0) / Double(on.count - 1))) }
-            time(q); moves.append((l, q, "opacity")); l.opacity = on.last! ? 1 : 0
-        }
+        blink(l, n.on)
         for k in n.kids { l.addSublayer(make(k, a.origin, b.origin, plates, sheet, scale, from, e)) }
         if !n.mask.isEmpty {   // 洞的形狀：每顆各自動，照片只從這些形狀露出來
             let m = CALayer(); m.anchorPoint = .zero; m.position = .zero; m.bounds = CGRect(origin: .zero, size: b.size)
@@ -143,6 +146,13 @@ final class ABAICollageRatio {
             l.mask = m
         }
         return l
+    }
+    /// 半路才出現、消失的（紋理的邊、超出遮罩的圖案、換了對象的連線）
+    private func blink(_ l: CALayer, _ on: [Bool]?) {
+        guard let on = on, on.count > 1, on.contains(false) else { return }
+        let q = CAKeyframeAnimation(keyPath: "opacity"); q.calculationMode = .discrete
+        q.values = on.map { $0 ? 1 : 0 }; q.keyTimes = (0...on.count).map { NSNumber(value: Swift.min(1, Double($0) / Double(on.count - 1))) }
+        time(q); moves.append((l, q, "opacity")); l.opacity = on.last! ? 1 : 0
     }
     private func time(_ q: CAAnimation) {
         q.duration = plan.seconds; q.fillMode = .both; q.isRemovedOnCompletion = false

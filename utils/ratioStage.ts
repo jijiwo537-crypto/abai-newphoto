@@ -6,14 +6,15 @@ import { AROUND, FULL, type layoutGeometry } from './collageGeometry';
 import { reframeBasePhoto } from './reframeBasePhoto';
 import { regionRects, photoCrop, type PhotoRegion } from './creativePhotoLayout';
 import { isTextHole, holeGlyph, glyphInk, fillShapePath, glowAmount, glowFromUi } from './holeShapes';
-import { drawTextShape } from './collagePatternPaint';
+import { drawTextShape, linkEdges, nearestGlowSwatch, segDist } from './collagePatternPaint';
 import { isStripeLikeTex, paintStripesRect, patternGlyph } from './pattern';
 import { maskTextureScale, maskTextureVisibility } from './maskTexture';
 import { spacedTextureRadius } from './textureSpacing';
 
 export type Rect = [number, number, number, number];
 /** a、b＝開始和結束的框（預覽區裡的 CSS 點）。kids、mask 裡的座標也是預覽區的座標，不是相對上一層 */
-export type RatioNode = { id: string; a: Rect; b: Rect; clip?: boolean; color?: string; img?: number; plate?: { photo: number; part: 0 | 1; was: Rect; crop: Rect }; on?: number[]; kids?: RatioNode[]; mask?: RatioNode[] };
+export type RatioNode = { id: string; a: Rect; b: Rect; clip?: boolean; color?: string; img?: number; plate?: { photo: number; part: 0 | 1; was: Rect; crop: Rect }; on?: number[]; kids?: RatioNode[]; mask?: RatioNode[];
+  /** 線：兩端自己走（預覽區座標），wide＝粗細從多少到多少；dash、gap＝虛線的實段、空段（0＝實線） */ lines?: { a: number[][]; b: number[][]; dash: [number, number]; gap: [number, number]; wide: [number, number]; round: boolean; color: string; /** 光：模糊從多少到多少（跟 canvas 的 shadowBlur 同一個單位） */ blur?: [number, number] } };
 export const RATIO_MS = 400, RATIO_STEPS = 48;
 /** 起步柔、到定位也柔。用系統動畫看得懂的曲線（原生用同樣四個數字），跟以前網頁那條（臨界阻尼）最多差 1% 左右 */
 export const RATIO_CURVE = [0.216, 0.128, 0.188, 1.0] as const;
@@ -42,22 +43,24 @@ export type RatioScene = {
   /** 要去的版面、要去的框 */ to: Geometry; boxB: Rect;
   /** 預覽區左上角在螢幕上的位置、螢幕倍率 */ origin: [number, number]; dpr: number;
   maskColor: string; patternType: string; dotColor: string; dotGap: number; dotSize: number; dotSquash: number; stripeN: number; stripeDir: string; stripeA: string; stripeB: string;
-  holes: any[]; holeType: string; customText: string; holeAngle: number; /** 圖案發光：0＝沒開；color＝沒有自己顏色的圖案用的 */ glow?: { amount: number; color: string }; sizeOf: (h: any) => number; inside: (h: any, mw: number, mh: number) => boolean;
+  holes: any[]; holeType: string; customText: string; holeAngle: number; /** 圖案之間的連線；color＝沒選顏色是 null（照片上用遮罩的顏色、遮罩上挖穿） */ link?: { dash: boolean; color: string | null }; /** 圖案發光：0＝沒開；color＝沒有自己顏色的圖案用的 */ glow?: { amount: number; color: string }; sizeOf: (h: any) => number; inside: (h: any, mw: number, mh: number) => boolean;
   /** 物件（由下往上）；paint＝照這個倍率（一個作品單位幾個像素）畫好，shift＝先挪一點點（作品單位）讓像素對齊到螢幕；at＝在現在的版面裡的範圍（作品單位） */
   objects: { id: string; paint: (scale: number, shift: [number, number]) => { c: HTMLCanvasElement; at: number[] } | null }[];
 };
 export type RatioPlan = { start: RatioPose; end: RatioPose; more: number; nodes: RatioNode[]; sprites: { w: number; h: number; draw: (g: CanvasRenderingContext2D) => void }[] };
 
 /** 哪些作品還不能這樣動（回傳原因）；這些照舊由網頁一格一格畫 */
-export function ratioBlock(s: { layout: string; patternType: string; maskImage: boolean; linkMode: string; glowMode: string; holes: any[]; region: PhotoRegion | null; video: boolean }): string {   // 發光（glowMode）不用擋：光自己一個圖層，墊在圖案底下一起走
+export function ratioBlock(s: { layout: string; patternType: string; maskImage: boolean; linkMode: string; linkColor?: string | null; glowMode: string; holes: any[]; region: PhotoRegion | null; video: boolean }): string {   // 發光（glowMode）不用擋：光自己一個圖層，墊在圖案底下一起走
   if (s.video) return '有影片';
   if (s.region?.seamless) return '無縫照片';
   if (s.region?.globalFx && Object.values(s.region.globalFx).some(v => !!v)) return '全部照片的效果';
   if (s.region && (s.region.multi || s.region.photos.length > 1) && s.region.photos.some(p => !p.src)) return '有空格子';
-  if (s.layout === FULL) return s.holes.length && s.linkMode !== 'none' ? '圖案有連線' : '';
+  if (s.holes.length && s.linkMode !== 'none') {   // 連線的兩端跟著圖案走，原生自己畫線；線要貼遮罩花色的還是網頁畫
+    if (s.patternType !== 'none' && !s.linkColor) return '連線是遮罩的花色';
+  }
+  if (s.layout === FULL) return '';
   if (s.maskImage) return '遮罩是照片';
   if (s.patternType === 'gingham') return '格紋';
-  if (s.holes.length && s.linkMode !== 'none') return '圖案有連線';
   return '';
 }
 
@@ -161,6 +164,35 @@ export function planRatio(s: RatioScene): RatioPlan | string {
     if (split && seen && (touches(h, ...mk(ga), imageRect(ga)) || touches(hb, ...mk(gb), imageRect(gb)))) lit(onImage, onLight, { ...holeAt(`圖伸:${h.id}`, h, hb, mk(ga), mk(gb), ink), ...some }, h, hb, mk(ga), mk(gb));
     if (layout === AROUND && sd !== 'image') lit(overImage, overLight, holeAt(`疊:${h.id}`, h, hb, mk(ga), mk(gb), s.maskColor), h, hb, mk(ga), mk(gb));
   }
+  /* 連線：跟 collagePatternPaint 的 linksFor 同一條規則。誰連誰看當下的位置，路上可能會換 → 每一步都算，換掉的在同一個時間點出現、消失 */
+  const paint: RatioNode[] = [];
+  if (s.link && s.holes.length) {
+    const wide: [number, number] = [ga, gb].map((g, i) => Math.max(1, Math.min(g.cw, g.ch) * .0035 * .95) * (i ? kb : ka)) as [number, number], dash = s.link.dash;
+    const when = (list: number[]) => { const out = new Map<string, { a: number; b: number; on: number[] }>();
+      eases.forEach((e, t) => { const k = mix(ka, kb, e), f = (a: number, b: number) => mix(a * ka, b * kb, e) / k, now = list.map(i => ({ i, x: f(holesA[i].x, moved[i].x), y: f(holesA[i].y, moved[i].y), r: s.sizeOf(holesA[i]) / 2 }));
+        for (const [p, q] of linkEdges(now)) { if (now.some(h => h.i !== p.i && h.i !== q.i && segDist(h.x, h.y, p.x, p.y, q.x, q.y) <= h.r)) continue;
+          const id = `${p.i}-${q.i}`;   /* 從哪一頭畫起也算：虛線的空格是從起點數的 */ let v = out.get(id); if (!v) out.set(id, v = { a: p.i, b: q.i, on: eases.map(() => 0) }); v.on[t] = 1; } });
+      return [...out.values()]; };
+    const line = (id: string, v: { a: number; b: number; on: number[] }, oa: [number, number], ob: [number, number], color: string): RatioNode => {
+      const at = (hs: any[], box: Rect, o: [number, number], k: number) => [v.a, v.b].flatMap(i => [box[0] + (o[0] + hs[i].x) * k, box[1] + (o[1] + hs[i].y) * k]);
+      return { id: `線${id}:${s.holes[v.a].id}>${s.holes[v.b].id}`, a: [0, 0, 0, 0], b: [0, 0, 0, 0], ...(v.on.includes(0) ? { on: v.on } : null),
+        lines: { a: [at(holesA, A, oa, ka)], b: [at(moved, B, ob, kb)], dash: dash ? [wide[0] * 3, wide[1] * 3] : [0, 0], gap: dash ? [wide[0] * 4, wide[1] * 4] : [0, 0], wide, round: !dash, color } };
+    };
+    const ids = s.holes.map((_, i) => i), color = s.link.color ?? s.maskColor;
+    /* 線的光：三段模糊疊起來（跟 glowPass 同一組數字），墊在線底下。同時出現的線合成一個圖層，每段只模糊一次 */
+    const shine = (list: RatioNode[], id: string): RatioNode[] => {
+      if (!(amt > 0)) return []; const groups = new Map<string, RatioNode[]>(); for (const n of list) { const k = n.on?.join('') ?? ''; groups.set(k, [...groups.get(k) ?? [], n]); }
+      return [...groups].flatMap(([k, ns]) => [1, 2, 3].map(m => ({ ...ns[0], id: `線光${id}${m}:${k}`, lines: { ...ns[0].lines!, a: ns.map(n => n.lines!.a[0]), b: ns.map(n => n.lines!.b[0]), color: s.link!.color ? nearestGlowSwatch(s.link!.color) : s.glow!.color, blur: [wide[0] * 3 * m * .9, wide[1] * 3 * m * .9] as [number, number] } })));
+    };
+    const onLines = when(ids.filter(i => side(s.holes[i]) !== 'mask')).map(v => line('圖', v, im(ga), im(gb), color)); onImage.unshift(...onLines); onLight.push(...shine(onLines, '圖'));
+    if (hasMask) {
+      const list = when(ids.filter(i => side(s.holes[i]) !== 'image'));
+      if (layout === AROUND) { const over = list.map(v => line('疊', v, mk(ga), mk(gb), color)); overImage.unshift(...over); overLight.push(...shine(over, '疊')); }
+      const inMask = layout === AROUND ? null : ids.map(i => eases.map(e => { const k = mix(ka, kb, e), f = (a: number, b: number) => mix(a * ka, b * kb, e) / k; return s.inside({ ...holesA[i], x: f(holesA[i].x, moved[i].x), y: f(holesA[i].y, moved[i].y) }, f(ga.mw, gb.mw), f(ga.mh, gb.mh)); }));
+      for (const v of list) { if (inMask) v.on = v.on.map((o, t) => o && inMask[v.a][t] && inMask[v.b][t] ? 1 : 0); if (!v.on.includes(1)) continue; (s.link.color ? paint : windows).push(line('洞', v, mk(ga), mk(gb), s.link.color ?? '#000')); }
+    }
+    if (onImage.length + overImage.length + windows.length + paint.length > 1200) return '圖案和連線太多';
+  }
   onImage.unshift(...onLight); overImage.unshift(...overLight);   // 光全部在最底下，再來才是圖案
 
   /* ── 色塊 ── */
@@ -189,11 +221,12 @@ export function planRatio(s: RatioScene): RatioPlan | string {
   /* ── 疊起來（順序跟 collageScene 一樣） ── */
   const page = cut('整張', A, B, { clip: true, color: '#0A0A0A', kids: [] }), put = page.kids!;
   const through = block && windows.length ? cut('洞裡的照片', RA(...maskRect(ga)), RB(...maskRect(gb)), { clip: true, color: '#1A1A1A', kids: photos(1), mask: windows }) : null;
+  const drawn = paint.length ? cut('遮罩上的連線', RA(...maskRect(ga)), RB(...maskRect(gb)), { clip: true, kids: paint }) : null;   // 選了顏色的線：畫在挖好的洞上面
   if (layout === AROUND) {
-    if (block) put.push(block); if (through) put.push(through);
+    if (block) put.push(block); if (through) put.push(through); if (drawn) put.push(drawn);
     put.push(picture, cut('疊在照片上', RA(...imageRect(ga)), RB(...imageRect(gb)), { clip: true, kids: overImage }), ...onImage);
   } else {
-    put.push(picture); if (block) put.push(block); if (through) put.push(through);
+    put.push(picture); if (block) put.push(block); if (through) put.push(through); if (drawn) put.push(drawn);
     if (split) put.push(cut('照片上的圖案', RA(...imageRect(ga)), RB(...imageRect(gb)), { clip: true, kids: onImage })); else put.push(...onImage);
   }
   for (const o of s.objects) {
@@ -239,6 +272,10 @@ export function paintRatioPlan(g: CanvasRenderingContext2D, nodes: RatioNode[], 
   const box = (n: RatioNode) => n.a.map((v, i) => (v + (n.b[i] - v) * e) * scale) as Rect;
   const one = (g: CanvasRenderingContext2D, n: RatioNode) => {
     if (n.on && !n.on[step]) return; const r = box(n);
+    if (n.lines) {
+      const q = n.lines, m = (v: [number, number]) => (v[0] + (v[1] - v[0]) * e) * scale; g.save(); g.strokeStyle = q.color; g.lineWidth = m(q.wide); g.lineCap = q.round ? 'round' : 'butt'; g.setLineDash(q.dash[1] > 0 ? [m(q.dash), m(q.gap)] : []); if (q.blur) { g.shadowColor = q.color; g.shadowBlur = m(q.blur); }
+      q.a.forEach((v, i) => { const c = v.map((x, j) => (x + (q.b[i][j] - x) * e) * scale); if (!i) g.beginPath(); g.moveTo(c[0], c[1]); g.lineTo(c[2], c[3]); }); g.stroke(); g.restore(); return;
+    }
     if (n.mask) {
       const c = document.createElement('canvas'); c.width = g.canvas.width; c.height = g.canvas.height; const k = c.getContext('2d')!; one(k, { ...n, mask: undefined });
       const m = document.createElement('canvas'); m.width = c.width; m.height = c.height; const mg = m.getContext('2d')!; n.mask.forEach(x => one(mg, x)); k.globalCompositeOperation = 'destination-in'; k.drawImage(m, 0, 0); g.drawImage(c, 0, 0); return;

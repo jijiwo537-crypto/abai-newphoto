@@ -2,7 +2,7 @@
    用法：BASE_URL=http://127.0.0.1:4321/ node tests/native-parity/scene/ratio.cjs [作品…]　DUMP=資料夾 會存圖 */
 const fs = require('fs'), path = require('path'), pw = require('playwright');
 const BASE = process.env.BASE_URL || 'http://127.0.0.1:4321/', dump = process.env.DUMP;
-const CASES = process.argv.slice(2).length ? process.argv.slice(2) : ['ratio-star', 'ratio-text', 'ratio-stripes', 'ratio-dots', 'ratio-around', 'ratio-full', 'ratio-multi', 'ratio-heart-grid', 'ratio-glow', 'ratio-glow-text', 'ratio-glow-around', 'ratio-glow-full'];
+const CASES = process.argv.slice(2).length ? process.argv.slice(2) : ['ratio-star', 'ratio-text', 'ratio-stripes', 'ratio-dots', 'ratio-around', 'ratio-full', 'ratio-multi', 'ratio-heart-grid', 'ratio-glow', 'ratio-glow-text', 'ratio-glow-around', 'ratio-glow-full', 'ratio-link', 'ratio-link-dash', 'ratio-link-around', 'ratio-link-full', 'ratio-link-glow', 'ratio-link-glow-dash'];
 (async () => {
   const b = await pw.chromium.launch(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {}); let failed = 0;
   for (const c of CASES) {

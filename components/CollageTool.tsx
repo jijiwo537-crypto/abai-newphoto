@@ -5994,8 +5994,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     };
     /* 專業測試：圖案發光的作品（切換比例走網頁那條） */
     (window as any).__abaiCollageSetGlow = (v: number) => setHoleGlow(v);
+    (window as any).__abaiCollageSetPattern = (v: string) => setPatternType(v as any);
     (window as any).__abaiCollageSetLink = (on: boolean) => setLinkMode(on ? 'solid' : 'none');
-    return () => { delete (window as any).__abaiCollageSetGlow; delete (window as any).__abaiCollageSetLink; delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
+    return () => { delete (window as any).__abaiCollageSetGlow; delete (window as any).__abaiCollageSetLink; delete (window as any).__abaiCollageSetPattern; delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
@@ -8068,7 +8069,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (objects.some(o => o.below || o.type === 'shape' && isBackdropMask(o.kind))) return '有毛玻璃、馬賽克或圖案底下的物件';
     if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(maskColor)) return '色塊顏色';
     const fx = photoRegion?.globalFx;
-    return ratioBlock({ layout, patternType, maskImage: !!maskImageState, linkMode, glowMode, holes, region: photoRegion ? { ...photoRegion, globalFx: fx && !splitPhotoOptics(fx as any) && supportsSceneColour(fx as any) ? undefined : fx } as any : null, video: isVideoEl(imageState.img) || !!allVideosRef.current().length });
+    return ratioBlock({ layout, patternType, maskImage: !!maskImageState, linkMode, linkColor, glowMode, holes, region: photoRegion ? { ...photoRegion, globalFx: fx && !splitPhotoOptics(fx as any) && supportsSceneColour(fx as any) ? undefined : fx } as any : null, video: isVideoEl(imageState.img) || !!allVideosRef.current().length });
   };
   const planRatioTo = (target: CanvasRatio, test = false): RatioPlan | string => {
     const why = ratioWhy(); if (why && !(test && why === '畫面不在原生')) return why;
@@ -8079,7 +8080,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const w = ratioWay.current, seen = w ? mixPose(w.from, w.to, ratioEase((performance.now() - w.t0) / w.ms)) : { ...now, box: place(baseCss!.w, baseCss!.h, viewTRef.current) };
     const boxB = place(to.cw * fit, to.ch * fit), dpr = window.devicePixelRatio || 1;
     return planRatio({ layout, region: photoRegion as any, baseW, baseH, gs: imageState!.globalScale || 1, now, seen, to, boxB, origin: [stage.left, stage.top], dpr,
-      maskColor, patternType, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, holes, holeType, customText, holeAngle, glow: holeGlow > 0 && holes.length ? { amount: holeGlow, color: holeGlowColor } : undefined, sizeOf: getHoleSize, inside: (h, mw, mh) => isHoleFullyInsideMask(h, 1, mw, mh),
+      maskColor, patternType, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, holes, holeType, customText, holeAngle, link: linkMode === 'none' ? undefined : { dash: linkMode === 'dash', color: linkColor || null }, glow: holeGlow > 0 && holes.length ? { amount: holeGlow, color: holeGlowColor } : undefined, sizeOf: getHoleSize, inside: (h, mw, mh) => isHoleFullyInsideMask(h, 1, mw, mh),
       /* 物件大小不跟著比例變，只是整張顯示的倍率不同：照走完那一刻的倍率畫 */
       objects: shown.map(o => ({ id: o.id, paint: (scale, shift) => { const a = liftPaint(o.id, 'object', scale, 1, undefined, undefined, shift); return a && { c: a.c, at: [a.at[0] * a.page[0] / scale, a.at[1] * a.page[1] / scale, a.at[2] * a.page[0] / scale, a.at[3] * a.page[1] / scale] }; } })) });
   };
