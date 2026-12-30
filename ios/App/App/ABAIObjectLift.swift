@@ -278,22 +278,37 @@ final class ABAIObjectLift {
     private var spent: [String: Double] = [:]
     /// 主執行緒每一輪忙多久：commit＝把畫面交給系統；其餘＝我們自己的程式、網頁引擎的事。只在自動走的時候裝
     private var eyes: [CFRunLoopObserver] = [], woke = 0.0, handing = 0.0
+    /// 主執行緒忙超過 6 毫秒的每一輪：離現身幾毫秒開始、每一段多久（醒來／處理事件／收尾）
+    private var busy: [String] = [], marks: [(String, Double)] = [], shownAt = 0.0
+    private func mark(_ s: String) { if drive != nil { marks.append((s, CACurrentMediaTime())) } }
     private func watch(_ on: Bool) {
         eyes.forEach { CFRunLoopRemoveObserver(CFRunLoopGetMain(), $0, .commonModes) }; eyes = []; woke = 0; handing = 0
         guard on else { return }
+        busy = []; marks = []; shownAt = 0
         let keep = { [weak self] (k: String, v: Double) in guard let s = self else { return }; s.spent[k] = max(s.spent[k] ?? 0, v * 1000) }
         let add = { [weak self] (a: CFRunLoopActivity, order: CFIndex, f: @escaping () -> Void) in
             guard let o = CFRunLoopObserverCreateWithHandler(nil, a.rawValue, true, order, { _, _ in f() }) else { return }
             CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes); self?.eyes.append(o)
         }
-        add(.afterWaiting, -.max) { [weak self] in self?.woke = CACurrentMediaTime() }
+        add(.afterWaiting, -.max) { [weak self] in self?.woke = CACurrentMediaTime(); self?.marks = []; self?.mark("醒") }
+        add(.beforeTimers, 0) { [weak self] in self?.mark("計時") }
+        add(.beforeSources, 0) { [weak self] in self?.mark("事件") }
+        add(.beforeWaiting, -.max) { [weak self] in self?.mark("收尾") }
         /* 系統交畫面的那一步排在 2000000：前後各看一次時間 */
         add(.beforeWaiting, 1_999_000) { [weak self] in guard let s = self else { return }; let t = CACurrentMediaTime(); if s.woke > 0 { keep("交畫面前", t - s.woke) }; s.handing = t }
-        add(.beforeWaiting, 2_001_000) { [weak self] in guard let s = self, s.handing > 0 else { return }; keep("交畫面", CACurrentMediaTime() - s.handing); s.handing = 0; s.woke = 0 }
+        add(.beforeWaiting, 2_001_000) { [weak self] in guard let s = self, s.handing > 0 else { return }; keep("交畫面", CACurrentMediaTime() - s.handing)
+            let end = CACurrentMediaTime()
+            if s.woke > 0, end - s.woke > 0.006, s.busy.count < 12 {
+                var parts: [String] = []
+                for (i, m) in s.marks.enumerated() { let t = ((i + 1 < s.marks.count ? s.marks[i + 1].1 : end) - m.1) * 1000; if t > 0.5 { parts.append(m.0 + String(format: "%.1f", t)) } }
+                s.busy.append(String(format: "%.0f:", s.shownAt > 0 ? (s.woke - s.shownAt) * 1000 : -999) + parts.joined(separator: "+"))
+            }
+            s.handing = 0; s.woke = 0 }
     }
     private func took(_ what: String, _ run: () -> Void) {
         guard drive != nil else { run(); return }
-        let t0 = CACurrentMediaTime(); run(); spent[what] = max(spent[what] ?? 0, (CACurrentMediaTime() - t0) * 1000)
+        let t0 = CACurrentMediaTime(); if what == "現身" { shownAt = t0; mix?.reveal() }
+        mark(what); run(); mark(what + "後"); spent[what] = max(spent[what] ?? 0, (CACurrentMediaTime() - t0) * 1000)
     }
     private func apply() {
         speed.add(CACurrentMediaTime() * 1000, points)
@@ -392,7 +407,7 @@ final class ABAIObjectLift {
     var drive: Drive?
     private func step(_ l: CADisplayLink) {
         if var d = drive {
-            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); mix?.screen = (0, 0); spent = [:]; watch(true) } else { d.gaps.append(now - d.last); if now - d.last > 20 { spent["慢格晚叫"] = max(spent["慢格晚叫"] ?? 0, CACurrentMediaTime() * 1000 - now) } }; d.last = now
+            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); mix?.screen = (0, 0, 0); spent = [:]; watch(true) } else { d.gaps.append(now - d.last); if now - d.last > 20 { spent["慢格晚叫"] = max(spent["慢格晚叫"] ?? 0, CACurrentMediaTime() * 1000 - now) } }; d.last = now
             let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
             let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
             drive = d; move(p)
@@ -400,7 +415,7 @@ final class ABAIObjectLift {
             if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
             if t >= 1 {
                 drive = nil; watch(false); let g = d.gaps.sorted(), sum = g.reduce(0, +)
-                let w = mix?.slow; d.done(["screenGap": mix?.screen.gap ?? 0, "late": mix?.screen.late ?? 0, "spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+                let w = mix?.slow; d.done(["screenGap": mix?.screen.gap ?? 0, "late": mix?.screen.late ?? 0, "firstShown": mix?.screen.first ?? 0, "busy": busy, "spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
             } else { drive = d }
             return
         }

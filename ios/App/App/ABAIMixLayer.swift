@@ -25,8 +25,10 @@ final class ABAIMixLayer {
     /// 專業測試：最近一段手勢裡，等系統給畫布最久幾毫秒、畫一格最久幾毫秒、切換同步方式幾次
     var slow = (wait: 0.0, draw: 0.0, turns: 0)
     /// 專業測試：同一段手勢裡，螢幕上相鄰兩格實際隔最久幾毫秒（系統回報的上屏時間）、畫布還沒到所以晚一格畫的次數
-    var screen = (gap: 0.0, late: 0)
-    private var lastShown = 0.0, linked = false
+    var screen = (gap: 0.0, late: 0, first: 0.0)
+    private var lastShown = 0.0, linked = false, revealed = 0.0
+    /// 現身那一刻：之前藏著畫的不算；到第一格真的上屏隔多久另外記
+    func reveal() { lastShown = 0; revealed = CACurrentMediaTime() }
     /// 這一格沒有東西要畫：下一次上屏的間隔不算停頓
     func rested() { linked = false }
 
@@ -87,7 +89,7 @@ final class ABAIMixLayer {
         let joined = linked; linked = !still
         d.addPresentedHandler { [weak self] q in let at = q.presentedTime; if at > 0 { DispatchQueue.main.async {
             guard let s = self else { return }
-            s.shown += 1; if joined, s.lastShown > 0 { s.screen.gap = max(s.screen.gap, (at - s.lastShown) * 1000) }; s.lastShown = at
+            s.shown += 1; if s.revealed > 0, at >= s.revealed { s.screen.first = (at - s.revealed) * 1000; s.revealed = 0 }; if joined, s.lastShown > 0 { s.screen.gap = max(s.screen.gap, (at - s.lastShown) * 1000) }; s.lastShown = at
         } } }
         if still { cb.commit(); cb.waitUntilScheduled(); d.present() } else { cb.present(d); cb.commit(); ask() }
         frames += 1; return true
