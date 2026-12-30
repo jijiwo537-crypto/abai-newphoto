@@ -5,7 +5,7 @@
 import { AROUND, FULL, type layoutGeometry } from './collageGeometry';
 import { reframeBasePhoto } from './reframeBasePhoto';
 import { regionRects, photoCrop, type PhotoRegion } from './creativePhotoLayout';
-import { isTextHole, holeGlyph, glyphInk, fillShapePath } from './holeShapes';
+import { isTextHole, holeGlyph, glyphInk, fillShapePath, glowAmount, glowFromUi } from './holeShapes';
 import { drawTextShape } from './collagePatternPaint';
 import { isStripeLikeTex, paintStripesRect, patternGlyph } from './pattern';
 import { maskTextureScale, maskTextureVisibility } from './maskTexture';
@@ -42,23 +42,22 @@ export type RatioScene = {
   /** 要去的版面、要去的框 */ to: Geometry; boxB: Rect;
   /** 預覽區左上角在螢幕上的位置、螢幕倍率 */ origin: [number, number]; dpr: number;
   maskColor: string; patternType: string; dotColor: string; dotGap: number; dotSize: number; dotSquash: number; stripeN: number; stripeDir: string; stripeA: string; stripeB: string;
-  holes: any[]; holeType: string; customText: string; holeAngle: number; sizeOf: (h: any) => number; inside: (h: any, mw: number, mh: number) => boolean;
+  holes: any[]; holeType: string; customText: string; holeAngle: number; /** 圖案發光：0＝沒開；color＝沒有自己顏色的圖案用的 */ glow?: { amount: number; color: string }; sizeOf: (h: any) => number; inside: (h: any, mw: number, mh: number) => boolean;
   /** 物件（由下往上）；paint＝照這個倍率（一個作品單位幾個像素）畫好，shift＝先挪一點點（作品單位）讓像素對齊到螢幕；at＝在現在的版面裡的範圍（作品單位） */
   objects: { id: string; paint: (scale: number, shift: [number, number]) => { c: HTMLCanvasElement; at: number[] } | null }[];
 };
 export type RatioPlan = { start: RatioPose; end: RatioPose; more: number; nodes: RatioNode[]; sprites: { w: number; h: number; draw: (g: CanvasRenderingContext2D) => void }[] };
 
 /** 哪些作品還不能這樣動（回傳原因）；這些照舊由網頁一格一格畫 */
-export function ratioBlock(s: { layout: string; patternType: string; maskImage: boolean; linkMode: string; glowMode: string; holes: any[]; region: PhotoRegion | null; video: boolean }): string {
+export function ratioBlock(s: { layout: string; patternType: string; maskImage: boolean; linkMode: string; glowMode: string; holes: any[]; region: PhotoRegion | null; video: boolean }): string {   // 發光（glowMode）不用擋：光自己一個圖層，墊在圖案底下一起走
   if (s.video) return '有影片';
   if (s.region?.seamless) return '無縫照片';
   if (s.region?.globalFx && Object.values(s.region.globalFx).some(v => !!v)) return '全部照片的效果';
   if (s.region && (s.region.multi || s.region.photos.length > 1) && s.region.photos.some(p => !p.src)) return '有空格子';
-  if (s.layout === FULL) return s.holes.length && (s.linkMode !== 'none' || s.glowMode !== 'off') ? '圖案有連線或發光' : '';
+  if (s.layout === FULL) return s.holes.length && s.linkMode !== 'none' ? '圖案有連線' : '';
   if (s.maskImage) return '遮罩是照片';
   if (s.patternType === 'gingham') return '格紋';
   if (s.holes.length && s.linkMode !== 'none') return '圖案有連線';
-  if (s.holes.length && s.glowMode !== 'off') return '圖案有發光';
   return '';
 }
 
@@ -128,6 +127,25 @@ export function planRatio(s: RatioScene): RatioPlan | string {
     const cxb = B[0] + (ob[0] + hb.x) * kb, cyb = B[1] + (ob[1] + hb.y) * kb, cxa = A[0] + (oa[0] + h.x) * ka, cya = A[1] + (oa[1] + h.y) * ka;
     return { id, img, b, a: [cxa + (b[0] - cxb) * z, cya + (b[1] - cyb) * z, b[2] * z, b[3] * z] };
   };
+  /* 發光：跟 collagePatternPaint 的 glowBmp 同一條式子（三段模糊、只留影子），墊在所有圖案底下。
+     光只由形狀、字、大小、角度、顏色決定，一樣的共用同一張圖 */
+  const amt = s.glow ? glowAmount(glowFromUi(s.glow.amount)) : 0, lights = new Map<string, number>();
+  const lightAt = (body: RatioNode, h: any, hb: any, oa: [number, number], ob: [number, number]): RatioNode => {
+    const size = s.sizeOf(h), text = isTextHole(s.holeType), str = text ? holeGlyph(s.holeType, s.customText, h) : '', angle = h.angle !== undefined ? h.angle : s.holeAngle, color = s.glow!.color;
+    const n = Math.ceil(size * ((text ? .8 : .55) + .21 * amt) * q) * 2 + 8, key = `${str}|${size}|${angle}|${color}`;
+    let img = lights.get(key);
+    if (img === undefined) { img = sprites.push({ w: n, h: n, draw: g => {
+      g.shadowColor = color; g.shadowOffsetX = n * 2; g.fillStyle = color;   // 實心的那顆畫在格子外面，只有影子落在格子裡
+      for (const k of [1, 2, 3]) {
+        g.shadowBlur = size * q * .045 * k * amt;
+        if (text) drawTextShape(g, s.holeType, str, n / 2 - n * 2, n / 2, size * q, color, false, angle);
+        else { g.save(); g.translate(n / 2 - n * 2, n / 2); g.rotate(angle * Math.PI / 180); fillShapePath(g, s.holeType, 0, 0, size * q); g.restore(); }
+      }
+    } }) - 1; lights.set(key, img); }
+    const r = n / P / 2, cxb = B[0] + (ob[0] + hb.x) * kb, cyb = B[1] + (ob[1] + hb.y) * kb, cxa = A[0] + (oa[0] + h.x) * ka, cya = A[1] + (oa[1] + h.y) * ka;
+    return { id: '光' + body.id, img, a: [cxa - r * z, cya - r * z, r * 2 * z, r * 2 * z], b: [cxb - r, cyb - r, r * 2, r * 2], ...(body.on ? { on: body.on } : null) };
+  };
+  const onLight: RatioNode[] = [], overLight: RatioNode[] = [], lit = (list: RatioNode[], lights: RatioNode[], body: RatioNode, h: any, hb: any, oa: [number, number], ob: [number, number]) => { list.push(body); if (amt > 0) lights.push(lightAt(body, h, hb, oa, ob)); };
   const reachOf = (h: any) => s.sizeOf(h) * (isTextHole(s.holeType) ? 1.3 : .75);
   const touches = (h: any, ox: number, oy: number, r: Rect) => { const x = h.x + ox, y = h.y + oy, k = reachOf(h); return x + k > r[0] && x - k < r[0] + r[2] && y + k > r[1] && y - k < r[1] + r[3]; };
   const windows: RatioNode[] = [], onImage: RatioNode[] = [], overImage: RatioNode[] = [], im = (g: Geometry): [number, number] => [g.ix, g.iy], mk = (g: Geometry): [number, number] => [g.mx, g.my];
@@ -139,10 +157,11 @@ export function planRatio(s: RatioScene): RatioPlan | string {
     const seen = show.includes(1), some = show.includes(0) ? { on: show } : null;
     if (seen) windows.push({ ...holeAt(`洞:${h.id}`, h, hb, mk(ga), mk(gb), null), ...some });
     if (split && sd !== 'mask' && (touches(h, ...im(ga), maskRect(ga)) || touches(hb, ...im(gb), maskRect(gb)))) windows.push(holeAt(`洞伸:${h.id}`, h, hb, im(ga), im(gb), null));
-    if (sd !== 'mask') onImage.push(holeAt(`圖:${h.id}`, h, hb, im(ga), im(gb), ink));
-    if (split && seen && (touches(h, ...mk(ga), imageRect(ga)) || touches(hb, ...mk(gb), imageRect(gb)))) onImage.push({ ...holeAt(`圖伸:${h.id}`, h, hb, mk(ga), mk(gb), ink), ...some });
-    if (layout === AROUND && sd !== 'image') overImage.push(holeAt(`疊:${h.id}`, h, hb, mk(ga), mk(gb), s.maskColor));
+    if (sd !== 'mask') lit(onImage, onLight, holeAt(`圖:${h.id}`, h, hb, im(ga), im(gb), ink), h, hb, im(ga), im(gb));
+    if (split && seen && (touches(h, ...mk(ga), imageRect(ga)) || touches(hb, ...mk(gb), imageRect(gb)))) lit(onImage, onLight, { ...holeAt(`圖伸:${h.id}`, h, hb, mk(ga), mk(gb), ink), ...some }, h, hb, mk(ga), mk(gb));
+    if (layout === AROUND && sd !== 'image') lit(overImage, overLight, holeAt(`疊:${h.id}`, h, hb, mk(ga), mk(gb), s.maskColor), h, hb, mk(ga), mk(gb));
   }
+  onImage.unshift(...onLight); overImage.unshift(...overLight);   // 光全部在最底下，再來才是圖案
 
   /* ── 色塊 ── */
   const block = hasMask ? cut('色塊', RA(...maskRect(ga)), RB(...maskRect(gb)), { clip: true, color: s.maskColor, kids: [] }) : null;

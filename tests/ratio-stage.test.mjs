@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 const out = await build({ stdin: { contents: "export * from './utils/ratioStage'; export { layoutGeometry } from './utils/collageGeometry';", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'error', plugins: [{ name: '只測位置，不載入畫圖的那幾支', setup(b) {
   b.onResolve({ filter: /\/(collagePatternPaint|holeShapes)$/ }, a => ({ path: a.path, namespace: 'stub' }));
-  b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: "export const drawTextShape=()=>{},fillShapePath=()=>{},isTextHole=()=>false,holeGlyph=()=>'',glyphInk=()=>({w:0,h:0});" }));
+  b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: "export const drawTextShape=()=>{},fillShapePath=()=>{},isTextHole=()=>false,holeGlyph=()=>'',glyphInk=()=>({w:0,h:0}),glowAmount=v=>v/100,glowFromUi=v=>v*3;" }));
 } }] });
 const { ratioEase, mixPose, ratioBlock, planRatio, RATIO_CURVE, layoutGeometry } = await import('data:text/javascript;base64,' + Buffer.from(out.outputFiles[0].text).toString('base64'));
 
@@ -40,9 +40,18 @@ test('超出遮罩就整顆不畫的圖案：半路在同一刻出現', () => {
   const p = planRatio(scene('mask-right', '9:16', '16:9', { holes: [{ id: 'h', x: 30, y: 400, side: 'mask' }], inside: (h, w) => h.x + 60 < w && w > 420 })), n = find(p.nodes, '洞:h');
   assert.ok(!n || !n.on || n.on.length === 49);
 });
+test('圖案發光：光墊在圖案底下、跟著同一顆走，一樣的共用一張圖', () => {
+  assert.equal(ratioBlock({ layout: 'mask-right', patternType: 'none', maskImage: false, linkMode: 'none', glowMode: 'image', holes: [1], region: null, video: false }), '');
+  const holes = [{ id: 'a', x: 200, y: 300, side: 'image' }, { id: 'b', x: 350, y: 700, side: 'both' }], s = scene('mask-right', '4:5', '9:16', { holes }), off = planRatio(s), on = planRatio({ ...s, glow: { amount: 50, color: '#ff0000' } });
+  assert.equal(on.sprites.length, off.sprites.length + 1); const list = find(on.nodes, '照片上的圖案').kids, first = list.findIndex(n => !n.id.startsWith('光')); assert.ok(first >= 2 && list.slice(first).every(n => !n.id.startsWith('光')));
+  for (const n of list.slice(0, first)) { const body = list.find(m => m.id === n.id.slice(1)); for (const e of [0, .3, 1]) { const mid = m => [0, 1].map(j => { const v = i => m.a[i] + (m.b[i] - m.a[i]) * e; return v(j) + v(j + 2) / 2; }), x = mid(n), y = mid(body); assert.ok(Math.hypot(x[0] - y[0], x[1] - y[1]) < 1, '光跟圖案分開了'); } }
+});
+test('讀不到螢幕上的位置就不報，不拿終點充數', () => {
+  for (const f of ['ABAICollageRatio', 'ABAICrossRide']) assert.doesNotMatch(readFileSync(new URL(`../ios/App/App/${f}.swift`, import.meta.url), 'utf8').split('\n').filter(l => /shownPage|"strip"/.test(l)).join('\n'), /presentation\(\) \?\? l/);
+});
 test('還拆不開的作品照舊由網頁畫，不勉強', () => {
   const s = { layout: 'mask-right', patternType: 'none', maskImage: false, linkMode: 'none', glowMode: 'off', holes: [1], region: null, video: false };
-  assert.equal(ratioBlock(s), ''); for (const more of [{ video: true }, { glowMode: 'image' }, { linkMode: 'solid' }, { maskImage: true }, { patternType: 'gingham' }]) assert.notEqual(ratioBlock({ ...s, ...more }), '');
+  assert.equal(ratioBlock(s), ''); for (const more of [{ video: true }, { linkMode: 'solid' }, { maskImage: true }, { patternType: 'gingham' }]) assert.notEqual(ratioBlock({ ...s, ...more }), '');
 });
 test('原生：同一個開始時間、同一條曲線、最高 120 幀', () => {
   const s = readFileSync(new URL('../ios/App/App/ABAICollageRatio.swift', import.meta.url), 'utf8');

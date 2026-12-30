@@ -53,7 +53,10 @@ final class ABAICrossRide {
     /// 專業測試
     func stat(reset: Bool) -> [String: Any] {
         var o: [String: Any] = ["active": active, "riding": ride != nil, "holds": holds, "rides": rides, "turns": turns, "rescued": rescued, "layers": ride?.count ?? 0, "at": ride?.progress ?? 0, "left": left * 1000]
-        if let l = ride?.root.sublayers?.dropFirst().first, let b = box { let p = l.presentation() ?? l; o["strip"] = [p.position.x + b.frame.minX, p.position.y + b.frame.minY, p.bounds.width, p.bounds.height].map(Double.init) }
+        /* 圖層剛放上去、系統還沒畫第一格時讀不到「螢幕上的位置」：以前拿終點充數，看起來像先跳到終點再退回起點（12/30）。
+           畫面本身不會：動畫跟圖層在同一個交易裡、開始前停在起點（fillMode both）。讀不到就不報，另外記次數 */
+        if let l = ride?.root.sublayers?.dropFirst().first, l.presentation() == nil { o["blind"] = true }
+        if let l = ride?.root.sublayers?.dropFirst().first, let b = box, let p = l.presentation() { o["strip"] = [p.position.x + b.frame.minX, p.position.y + b.frame.minY, p.bounds.width, p.bounds.height].map(Double.init) }
         o["buttons"] = NativeGlassPlugin.crossControlLayers().mapValues { l -> [Double] in let p = (l.presentation() ?? l).position; return [Double(p.x), Double(p.y)] }
         if reset { holds = 0; rides = 0; turns = 0; rescued = 0 }
         return o

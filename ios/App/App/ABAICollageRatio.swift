@@ -87,8 +87,8 @@ final class ABAICollageRatio {
     var left: Double { max(0, begin + plan.seconds - CACurrentMediaTime()) }
     /// 走了多少（已經過曲線）
     var progress: Double { ease(min(1, max(0, (CACurrentMediaTime() - begin) / plan.seconds))) }
-    /// 專業測試：整張拼圖現在在畫面上的框
-    var shownPage: [Double] { guard let l = root.sublayers?.first else { return [] }; let p = l.presentation() ?? l; return [p.position.x, p.position.y, p.bounds.width, p.bounds.height].map(Double.init) }
+    /// 專業測試：整張拼圖現在在畫面上的框（系統還沒畫第一格時讀不到，回空的，不拿終點充數）
+    var shownPage: [Double] { guard let p = root.sublayers?.first?.presentation() else { return [] }; return [p.position.x, p.position.y, p.bounds.width, p.bounds.height].map(Double.init) }
 
     init(plan: Plan, plates: [ABAICollageLayerView.RatioPlate], sheet: Sheet?, scale: CGFloat, from: ABAICollageRatio?) {
         self.plan = plan; count = plan.count
