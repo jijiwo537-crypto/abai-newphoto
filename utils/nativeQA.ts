@@ -1927,6 +1927,7 @@ async function scenarioPro(run: string) {
   const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|collageSwitch|collageOneLayer|creativePinchFilm|editCollagePinchFilm|crossReal|crossRatioRide)$/;
   const recKeep = () => !!(window as any).__abaiRecKeep || !!(window as any).__abaiReal;
   let recWhy = '';
+  let recDenied = false;   // 這一輪開頭問「錄製螢幕」沒有等到允許
   const recBegin = async (qr: any) => { const r = await Promise.race([Promise.resolve(qr?.recStart?.({ keepOld: true })).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean; why?: string } | null; recWhy = r?.ok ? '' : r?.why || '等不到允許'; return !!r?.ok; };
   const recEnd = async (qr: any, label: string, more: object = {}) => await Promise.race([Promise.resolve(qr?.recStop?.({ label, keep: recKeep(), ...more })).catch(() => null), sleep(45000).then(() => null)]) as any;
   const recArea = (el: Element) => { const r = el.getBoundingClientRect(), x = Math.max(0, r.left), y = Math.max(0, r.top); return { sw: window.innerWidth, x, y, w: Math.min(window.innerWidth, r.right) - x, h: Math.min(window.innerHeight, r.bottom) - y }; };
@@ -3289,7 +3290,7 @@ async function scenarioPro(run: string) {
         click(ratio(1)); await sleep(150); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
         st.dispatchEvent(new PointerEvent('pointerdown', at)); const cut = frame(); await sleep(40); st.dispatchEvent(new PointerEvent('pointerup', at)); await sleep(900); say(near(cut, frame(), .6), '半路碰畫面：那一刻就到定位，之後沒有再動');
         /* ⑥ 停好後交回原生，跟動畫最後一格一樣 */
-        await sleep(900); { const gs: any = await api?.gestureStat?.().catch(() => null); say(!gs?.veiled && (gs?.veilOn ?? 0) > 5 && gs.veilOn === gs.veilOff, `動畫中蓋住底下那張原生照片：蓋上 ${gs?.veilOn ?? 0} 次、掀開 ${gs?.veilOff ?? 0} 次、現在${gs?.veiled ? '還蓋著' : '沒有蓋著'}`); }
+        await sleep(900); { const gs: any = await api?.gestureStat?.().catch(() => null); /* 比例動畫已經是原生圖層自己走，只有「發光」那三趟還由網頁畫、才需要蓋：一趟要蓋一次、掀一次 */ say(!gs?.veiled && (gs?.veilOn ?? 0) >= 3 && gs.veilOn === gs.veilOff, `動畫中蓋住底下那張原生照片：蓋上 ${gs?.veilOn ?? 0} 次、掀開 ${gs?.veilOff ?? 0} 次、現在${gs?.veiled ? '還蓋著' : '沒有蓋著'}`); }
         const now = g.__abaiLiftNow?.(); say(now?.side === 'native' && now.seq === now.ack && parseFloat(cv().style.opacity || '1') < .5, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
         const hand = (g.__abaiWmHandoff ?? []).slice(-3) as any[]; say(!!hand.length && hand.every(h => !h.forced), `交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
@@ -7106,7 +7107,7 @@ async function scenarioPro(run: string) {
     const r = await Promise.race([Promise.resolve(qr?.recStart?.({})).catch((e: unknown) => ({ ok: false, why: String(e) })), sleep(120000).then(() => null)]) as { ok?: boolean; why?: string } | null;
     if (r?.ok) { await Promise.race([Promise.resolve(qr.recStop({ label: 'ask', keep: true })).catch(() => null), sleep(8000)]); note('錄螢幕：已允許');
       if (realAsked) { (window as any).__abaiReal = !!(await Promise.race([Promise.resolve(qr.recStart({ quiet: true, keepOld: true })).catch(() => null), sleep(8000).then(() => null)]))?.ok; note(`真螢幕模式：${(window as any).__abaiReal ? '開始（清晰度、位置用真螢幕量；跟手只記錄）' : '沒開成，照舊用系統快照'}`); } }
-    else note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`);
+    else { recDenied = true; note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`); }
   }
   for (; st.idx < total; st.idx++) {
     const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
@@ -7123,6 +7124,11 @@ async function scenarioPro(run: string) {
         note(`⏭ ${step.name}（第 ${round} 輪）　略過：相關程式沒改，上次乾淨通過（${days} 天前）`);
         continue;
       }
+    }
+    /* 12/30：沒等到「錄製螢幕」的允許還照跑，有兩項只看網頁就算過了 → 要錄真螢幕的直接標成沒測到，不花時間、也不算過 */
+    if (recDenied && REC_ITEMS.test(step.id)) {
+      st.results.push({ round, id: step.id, name: step.name, ok: false, sec: 0, detail: '✗ 沒測到：手機上沒有按「錄製螢幕」，真螢幕沒錄到' }); proSave(st);
+      note(`❌ ${step.name}（第 ${round} 輪）　沒測到：沒有按「錄製螢幕」`); continue;
     }
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     /* 原生全開模式：有些項目結束時會把自己用的開關關掉，每一項開始前重新打開 */
@@ -7156,6 +7162,7 @@ async function scenarioPro(run: string) {
     /* 12/21：有設上限的項目（會等系統回應的捏合錄影）超過上限就算卡住、報最後做到哪一步，後面的項目照樣跑 */
     stepProg = '';
     try { const lim = step.limitSec; r = lim ? await Promise.race([step.run(), sleep(lim * 1000).then((): StepOut => ({ ok: false, detail: `✗ 測試卡住超過 ${lim} 秒（最後做到：${stepProg || '還沒開始'}）` }))]) : await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    if (!(window as any).__abaiHostRec && REC_ITEMS.test(step.id) && !r.skipped && /真螢幕錄影[：]?沒開成/.test(r.detail)) r = { ...r, ok: false, detail: `✗ 真螢幕沒錄到，這一項不能算過；${r.detail}` };
     await watchPause(false);
     /* 12/24：逾時被放棄的項目還在背景跑、系統錄影也沒停 → 後面的項目被拖慢（r29B 玻璃那項每格 60ms 就是接在卡住的捏合後面量的）。先把它的錄影收掉 */
     if (/測試卡住超過/.test(r.detail)) { (window as any).__abaiFilmAll = false; try { await Promise.race([Promise.resolve((window as any).__abaiRecStop?.()), sleep(12000)]); } catch { /* 沒在錄 */ } note('（上一項逾時：後面項目的流暢度可能受影響，要單獨重跑才算數）'); }
