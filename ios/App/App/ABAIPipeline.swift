@@ -15,9 +15,9 @@ final class ABAIPipeline {
     private var films: [String: (MTLTexture, Int)] = [:]
     private(set) var lastError: String?
 
-    /// 濾鏡（public/luts/<id>.webp，8×8 排列）→ size³ RGB，跟網頁 lutDecode.worker 同樣的排列與修補
+    /// 濾鏡（public/luts/<id>.webp 或 .png，8×8 排列）→ size³ RGB，跟網頁 lutDecode.worker 同樣的排列與修補
     static func loadFilmTable(_ id: String) -> ([UInt8], Int)? {
-        guard let url = Bundle.main.url(forResource: "public/luts/\(id)", withExtension: "webp"),
+        guard let url = Bundle.main.url(forResource: "public/luts/\(id)", withExtension: "webp") ?? Bundle.main.url(forResource: "public/luts/\(id)", withExtension: "png"),
               let src = CGImageSourceCreateWithURL(url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = img.width, h = img.height, size = w == h ? w / 8 : 64
         var px = [UInt8](repeating: 0, count: w * h * 4)

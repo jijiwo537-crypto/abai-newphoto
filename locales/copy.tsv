@@ -1001,7 +1001,8 @@ ABAI 問題反饋	ABAI Feedback	ABAI フィードバック	ABAI 피드백	ABAI �
 目前只支援 3D .cube 濾鏡	Only 3D .cube filters are supported	3D .cubeフィルターのみ対応しています	3D .cube 필터만 지원합니다	目前只支援 3D .cube 濾鏡
 濾鏡資料格式不完整	Filter data is incomplete	フィルターのデータが不完全です	필터 데이터가 불완전합니다	濾鏡資料格式不完整
 濾鏡包含無效色彩數值	Filter contains invalid color values	フィルターに無効な色の値が含まれています	필터에 잘못된 색상 값이 있습니다	濾鏡包含無效色彩數值
-請選擇 2～64 階的完整 3D .cube 濾鏡	Please choose a complete 3D .cube filter with 2–64 levels	2〜64段階の完全な3D .cubeフィルターを選択してください	2~64단계의 완전한 3D .cube 필터를 선택하세요	請選 2～64 階的完整 3D .cube 濾鏡
+請選擇 2～256 階的完整 3D .cube 濾鏡	Please choose a complete 3D .cube filter with 2–256 levels	2〜256段階の完全な3D .cubeフィルターを選択してください	2~256단계의 완전한 3D .cube 필터를 선택하세요	請選 2～256 階的完整 3D .cube 濾鏡
+無法讀取濾鏡檔	Couldn’t read the filter file	フィルターファイルを読み込めませんでした	필터 파일을 읽을 수 없습니다	無法讀取濾鏡檔
 濾鏡的輸入範圍無效	Filter input range is invalid	フィルターの入力範囲が無効です	필터 입력 범위가 올바르지 않습니다	濾鏡的輸入範圍無效
 無法讀取濾鏡圖片	Couldn't read filter image	フィルター画像を読み込めません	필터 이미지를 읽을 수 없습니다	無法讀取濾鏡圖片
 濾鏡圖片需要是 8×8 方塊排列的正方形 LUT	Filter image must be a square LUT arranged in an 8×8 grid	フィルター画像は8×8に並んだ正方形のLUTである必要があります	필터 이미지는 8×8 격자로 배열된 정사각형 LUT여야 합니다	濾鏡圖片需是 8×8 排列的正方形 LUT

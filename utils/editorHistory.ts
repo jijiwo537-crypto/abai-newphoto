@@ -59,3 +59,25 @@ export interface HistoryItem {
   grainManuallyAdjusted: boolean;
   halationManuallyAdjusted: boolean;
 }
+
+/* 編輯紀錄裡的濾鏡是記「第幾顆」。內建多一顆、或自訂的刪掉一顆，後面的號碼就會錯開，
+   所以存的時候一起記下當時整排的代號（lutIds），打開時照代號換成現在的號碼；找不到（已刪除）就當作沒有濾鏡。
+   12/31 以前存的沒有代號：那時內建固定 23 格（原始＋22 顆），自訂的從第 23 號開始。
+   相機直接帶進來的不是存檔（沒有 __histKey），號碼就是現在的，不換算 */
+const OLD_BUILT_IN = 23;
+export const fixLutNumbers = <T,>(state: T, now: string[]): T => {
+  const s = state as any;
+  if (!isObj(s)) return state;
+  const then: string[] | null = Array.isArray(s.lutIds) ? s.lutIds : null;
+  if (!then && !('__histKey' in s)) return state;
+  const added = now.findIndex(id => id.startsWith('user-lut-')), builtIn = added < 0 ? now.length : added;
+  const map = (i: number) => then ? Math.max(0, now.indexOf(then[i])) : i < OLD_BUILT_IN ? i : i - OLD_BUILT_IN + builtIn < now.length ? i - OLD_BUILT_IN + builtIn : 0;
+  const walk = (v: any): any => {
+    if (Array.isArray(v)) { let hit = false; const out = v.map(x => { const y = walk(x); if (y !== x) hit = true; return y; }); return hit ? out : v; }
+    if (!isObj(v) || Object.getPrototypeOf(v) !== Object.prototype) return v;
+    let out = v as any;
+    for (const [k, x] of Object.entries(v)) { const y = k === 'selectedLutIdx' && typeof x === 'number' ? map(x) : k === 'params' || k === 'geo' || k === 'lutIds' ? x : walk(x); if (y !== x) { if (out === v) out = { ...v }; out[k] = y; } }
+    return out;
+  };
+  return walk(s);
+};

@@ -633,7 +633,7 @@ const resetLook = (kind: 'filter' | 'effect') => (
       setEffectCard(''); setEffectDetail(false); setFx({ ...FX_PARAM_DEFAULTS }, true);
     }}
     className="w-11 h-11 flex items-center justify-center text-white/60 active:scale-90 transition-transform">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6" /><path d="M5.92 5.92 18.08 18.08" /></svg>
+    <Icon name="reset_look" className="text-xl" />
   </button>
 );
 

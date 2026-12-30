@@ -6011,11 +6011,17 @@
     "ko": "필터에 잘못된 색상 값이 있습니다",
     "en": "Filter contains invalid color values"
   },
-  "請選擇 2～64 階的完整 3D .cube 濾鏡": {
-    "zh-Hans": "请选择 2～64 阶的完整 3D .cube 滤镜",
-    "ja": "2〜64段階の完全な3D .cubeフィルターを選択してください",
-    "ko": "2~64단계의 완전한 3D .cube 필터를 선택하세요",
-    "en": "Please choose a complete 3D .cube filter with 2–64 levels"
+  "請選擇 2～256 階的完整 3D .cube 濾鏡": {
+    "zh-Hans": "请选择 2～256 阶的完整 3D .cube 滤镜",
+    "ja": "2〜256段階の完全な3D .cubeフィルターを選択してください",
+    "ko": "2~256단계의 완전한 3D .cube 필터를 선택하세요",
+    "en": "Please choose a complete 3D .cube filter with 2–256 levels"
+  },
+  "無法讀取濾鏡檔": {
+    "zh-Hans": "无法读取滤镜档",
+    "ja": "フィルターファイルを読み込めませんでした",
+    "ko": "필터 파일을 읽을 수 없습니다",
+    "en": "Couldn’t read the filter file"
   },
   "濾鏡的輸入範圍無效": {
     "zh-Hans": "滤镜的输入范围无效",

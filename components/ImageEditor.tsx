@@ -99,7 +99,7 @@ import { selectNatively, selectFailText } from '../utils/subjectSelect';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
 import { maskTonePixels, applyBakedCpu, warmMaskTone, MASK_WARM_PARTS } from '../utils/editorMaskPixels';
 import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
-import { DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from '../utils/editorHistory';
+import { fixLutNumbers, DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from '../utils/editorHistory';
 import { LUT_CACHE, LUT_LOADING, LUT_IN_FLIGHT, THUMB_DPR, type ThumbEntry, compareBitmaps, prepareCompareBitmap, dropCompareBitmaps, thumbWorkerLuts, qaStat, type PreThumbs, preThumbPx, thumbsAlike, loadLutIntoCache, afterPaint, runThumbChunks } from '../utils/editorThumbs';
 import { type ImageEditorProps, type BufferSet, type FastSliderProps, formatExifDate } from '../utils/editorLogic';
 import { MaskGlyph, FastSlider, putThumb, putThumbPixels, putThumbAsync, ThumbCanvas, EditorExportCard } from './editorParts.tsx';
@@ -188,7 +188,8 @@ export function warmFilterThumbLuts(list: { id: string; name: string; url: strin
   })();
 }
 
-export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histKey, imageSrc, batchSrcs, onAddPhotos, lutList: builtInLutList, onSave, onCancel, onHome, onRequestExit, onImportNew, originalFile, initialState, compactBottomBar = false, fullTabs = false, raw: rawProp = null, rawMap, stampDate }) => {
+export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histKey, imageSrc, batchSrcs, onAddPhotos, lutList: builtInLutList, onSave, onCancel, onHome, onRequestExit, onImportNew, originalFile, initialState: savedState, compactBottomBar = false, fullTabs = false, raw: rawProp = null, rawMap, stampDate }) => {
+  const initialState = useMemo(() => fixLutNumbers(savedState, [...builtInLutList, ...loadCustomLuts()].map(l => l.id)), [savedState]);   // 濾鏡號碼換成現在的
   /* 關掉編輯器：照片網址對應的編號表清掉（見 SRC_IDS） */
   useEffect(() => {
     editorsMounted++;
@@ -202,8 +203,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }, []);
   const [customLuts, setCustomLuts] = useState<CustomLut[]>(loadCustomLuts);
   const lutList = useMemo(() => [...builtInLutList, ...customLuts], [builtInLutList, customLuts]);
+  const lutIdsRef = useRef<string[]>([]); lutIdsRef.current = lutList.map(l => l.id);
   knownLutList = lutList;
   const customLutInputRef = useRef<HTMLInputElement>(null);
+  /** 正在讀濾鏡檔（大檔案要一兩秒）：「新增濾鏡」的加號換成轉圈 */
+  const [lutImporting, setLutImporting] = useState(false);
   const filePickerOpenRef = useRef(false);
   const filterHoldRef = useRef<{ id: string; timer: number; fired: boolean; x: number; y: number } | null>(null);
   if (import.meta.env.DEV) (window as any).__editorRenders = ((window as any).__editorRenders || 0) + 1;
@@ -1159,6 +1163,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const live = liveRef.current;
     return {
       ...latest,
+      lutIds: lutIdsRef.current,
       /* 柔光／朦朧／噪點／光暈的開關（以前沒存：接回來效果的參數在、開關卻是關的） */
       fx: live ? {
         isSoftActive: live.isSoftActive, isBlurActive: live.isBlurActive, isGrainActive: live.isGrainActive, isHalationActive: live.isHalationActive,
@@ -4564,15 +4569,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (selection.count > 9) { alert('一次最多可以匯入 9 個濾鏡檔'); return; }
     let nextLuts = customLuts;
     const errors: string[] = [];
+    setLutImporting(true);
     for (let i = 0; i < selection.count; i++) {
       try {
-        const file = await selection.read(i); // 原生檔案逐一讀，最多只暫存一份大檔
+        const file = await selection.read(i); // 逐一處理；大檔案由背景分段讀，不整份放進記憶體
         const { entry, data, size } = await importCustomLut(file, nextLuts);
         lutDataRef.current[entry.id] = { data, size };
         nextLuts = [...nextLuts, entry];
       } catch (e) { errors.push(e instanceof Error ? e.message : '無法匯入濾鏡'); }
+      finally { selection.done?.(i); }
       if (i + 1 < selection.count) await new Promise<void>(resolve => window.setTimeout(resolve, 0));
     }
+    setLutImporting(false);
     if (nextLuts !== customLuts) {
       setCustomLuts(nextLuts);
       setLutReadyTick(t => t + 1);
@@ -11345,9 +11353,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 const files = Array.from(e.currentTarget.files || []) as File[]; e.currentTarget.value = '';
                 void onCustomLutFiles({ count: files.length, read: async index => files[index] });
               }} />
-            <button onClick={() => void openCustomLutPicker()} data-filter-import data-haptic="press" aria-label="新增濾鏡" className="flex flex-col items-center gap-2 shrink-0 w-[64px]">
+            <button onClick={() => void openCustomLutPicker()} disabled={lutImporting} data-filter-import data-haptic="press" aria-label="新增濾鏡" className="flex flex-col items-center gap-2 shrink-0 w-[64px]">
               <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
-                <svg className="absolute left-1/2 top-[22px] -translate-x-1/2 text-white/75" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" /></svg>
+                {lutImporting ? <span className="absolute left-1/2 top-[23px] -ml-2 w-4 h-4 rounded-full border-[1.5px] border-white/20 border-t-white/80 animate-spin" />
+                : <svg className="absolute left-1/2 top-[22px] -translate-x-1/2 text-white/75" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" /></svg>}
                 <span className="absolute inset-x-0 top-[43px] text-center text-[9px] font-medium leading-[12px] tracking-[0.01em] text-white/65 whitespace-nowrap">新增濾鏡</span>
               </div>
             </button>

@@ -274,25 +274,91 @@ final class ABAICollageEditorPanel: UIView {
     func hidePicker() { picker.isHidden = true; select(active) }
 }
 
-/// 全 App 滑桿的樣子（跟跨頁拼圖動畫頁「循環間隔」那根系統滑桿縮到 0.62 一樣；網頁那一份在 styles.css）：
-/// 線 3.67 點、白色膠囊鈕 23×15，走過的那一段白色、其餘 20% 白；按著時鈕變大、變成透明玻璃
+/// 全 App 滑桿的鈕（跨頁拼圖動畫頁「循環間隔」那根是系統滑桿縮到 0.62，不走這裡）。
+/// 線 3.67 點、整條同一個淡白；鈕 19×15，比循環間隔那顆（23×15）窄一點。
+/// 按著的樣子照 iOS 27 系統滑桿逐格量出來的做：變成 1.55 倍的液態玻璃（系統的折射材質，看得到底下的線彎曲），
+/// 放大時衝過頭再彈回來；加速時橫向拉長、壓扁，停下來反過來縮窄長高、晃一下才穩住（那種果凍感）。
+/// 系統那顆只認真的手指、不能借來用，所以彈性自己算，材質用公開的 UIGlassEffect。
 final class ABAISliderKnob: UIView {
-    static let size = CGSize(width: 23, height: 15), line: CGFloat = 11.0 / 3
+    static let size = CGSize(width: 19, height: 15), line: CGFloat = 11.0 / 3
+    private static let unit: CGFloat = 0.62, grown: CGFloat = 0.55
+    private let face = UIView()
+    private var glass: UIVisualEffectView?
+    private var link: CADisplayLink?, clock = 0.0, lastX: CGFloat?
+    private var lift = 0.0, liftV = 0.0, stretch = 0.0, stretchV = 0.0, speed = 0.0, push = 0.0
+    /// 放手、彈完、變回白色之後叫一次
+    var onRest: (() -> Void)?
+    #if DEBUG
+    static var qa: [String: Double] = [:]
+    static func qaReset() { qa = [:] }
+    private func note() {
+        for (k, v) in ["lift": lift, "wide": stretch, "narrow": -stretch] { Self.qa[k] = max(Self.qa[k] ?? 0, v) }
+        Self.qa["frames", default: 0] += 1; Self.qa["glass"] = glass?.isHidden == false ? 1 : Self.qa["glass"] ?? 0
+    }
+    #endif
     override init(frame: CGRect) {
         super.init(frame: CGRect(origin: .zero, size: Self.size))
-        isUserInteractionEnabled = false; backgroundColor = .white; layer.cornerRadius = 7.5; layer.cornerCurve = .continuous
-        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.22; layer.shadowRadius = 1; layer.shadowOffset = CGSize(width: 0, height: 0.5)
-        layer.borderColor = UIColor(white: 1, alpha: 0.55).cgColor
+        isUserInteractionEnabled = false
+        face.frame = bounds; face.backgroundColor = .white; face.layer.cornerRadius = 7.5; face.layer.cornerCurve = .continuous
+        face.layer.shadowColor = UIColor.black.cgColor; face.layer.shadowOpacity = 0.22; face.layer.shadowRadius = 1; face.layer.shadowOffset = CGSize(width: 0, height: 0.5)
+        face.layer.borderColor = UIColor(white: 1, alpha: 0.55).cgColor
+        addSubview(face)
     }
     required init?(coder: NSCoder) { fatalError() }
-    var held = false { didSet {
-        guard held != oldValue else { return }
-        let on = held
-        UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
-            self.transform = on ? CGAffineTransform(scaleX: 1.42, y: 1.42) : .identity
-            self.backgroundColor = UIColor(white: 1, alpha: on ? 0.13 : 1); self.layer.borderWidth = on ? 0.5 : 0
+    deinit { link?.invalidate() }
+
+    /// 玻璃第一次建立要一點時間：先做好放著，第一次按就不會慢
+    func warm() {
+        #if compiler(>=6.2)
+        guard glass == nil, #available(iOS 26.0, *) else { return }
+        let e = UIGlassEffect(style: .clear); e.isInteractive = false
+        let v = UIVisualEffectView(effect: e), k = 1 + Self.grown
+        v.bounds = CGRect(x: 0, y: 0, width: Self.size.width * k, height: Self.size.height * k); v.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        v.layer.cornerRadius = v.bounds.height / 2; v.layer.cornerCurve = .continuous; v.clipsToBounds = true
+        v.overrideUserInterfaceStyle = .dark; v.isUserInteractionEnabled = false
+        v.transform = CGAffineTransform(scaleX: 1 / k, y: 1 / k)   // 鈕自己再放大 1.55 倍，剛好是原尺寸
+        v.isHidden = true; insertSubview(v, at: 0); glass = v
+        #endif
+    }
+    var held = false { didSet { guard held != oldValue else { return }; if held { warm() }; start() } }
+    var resting: Bool { link == nil }
+
+    private final class Beat { weak var knob: ABAISliderKnob?; init(_ k: ABAISliderKnob) { knob = k }; @objc func tick(_ l: CADisplayLink) { if let k = knob { k.step() } else { l.invalidate() } } }
+    private func start() {
+        guard link == nil else { return }
+        clock = CACurrentMediaTime(); lastX = nil; speed = 0; push = 0
+        let l = CADisplayLink(target: Beat(self), selector: #selector(Beat.tick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); link = l
+    }
+    override func willMove(toWindow w: UIWindow?) { super.willMove(toWindow: w); if w == nil { settle() } }
+    /// 馬上回到沒按的樣子
+    private func settle() {
+        link?.invalidate(); link = nil; lift = 0; liftV = 0; stretch = 0; stretchV = 0; speed = 0; push = 0; lastX = nil
+        draw(); let done = onRest; onRest = nil; done?()
+    }
+    private func step() {
+        let now = CACurrentMediaTime(), dt = min(1.0 / 30, max(0.001, now - clock)); clock = now
+        let x = center.x, v = Double(abs(x - (lastX ?? x)) / Self.unit) / dt; lastX = x
+        let n = max(1, Int((dt / 0.002).rounded())), h = dt / Double(n), goal = held ? Double(Self.grown) : 0
+        let w = held ? 26.0 : 16.0, z = held ? 0.57 : 0.78
+        for _ in 0..<n {
+            liftV += (w * w * (goal - lift) - 2 * z * w * liftV) * h; lift += liftV * h
+            speed += (v - speed) * (1 - exp(-h / 0.068))
+            let p = 0.352 * speed / (speed + 1477)
+            stretchV += 18.8 * (p - push) - (124.3 * stretch + 9.53 * stretchV) * h; push = p; stretch += stretchV * h
         }
-    } }
+        stretch = min(0.2, max(-0.2, stretch))
+        #if DEBUG
+        note()
+        #endif
+        if !held, abs(lift) < 0.004, abs(liftV) < 0.05, abs(stretch) < 0.004, abs(stretchV) < 0.05 { settle() } else { draw() }
+    }
+    private func draw() {
+        let k = 1 + lift, on = min(1, max(0, lift / 0.3))
+        transform = lift == 0 && stretch == 0 ? .identity : CGAffineTransform(scaleX: k * (1 + stretch), y: k * (1 - stretch))
+        if let g = glass { g.isHidden = on <= 0; face.alpha = 1 - on }
+        else { face.backgroundColor = UIColor(white: 1, alpha: 1 - 0.87 * on); face.layer.borderWidth = on > 0 ? 0.5 : 0 }   // iOS 26 以前沒有液態玻璃
+    }
     /// 線從 x0 到 x1（鈕的邊剛好貼著線的兩頭）。t＝0…1
     func place(_ t: CGFloat, _ x0: CGFloat, _ x1: CGFloat, _ y: CGFloat) { center = CGPoint(x: x0 + Self.size.width / 2 + t * max(0, x1 - x0 - Self.size.width), y: y) }
     static func fraction(_ x: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> Double { min(1, max(0, Double((x - x0 - size.width / 2) / max(1, x1 - x0 - size.width)))) }
@@ -302,12 +368,11 @@ final class ABAISliderKnob: UIView {
 final class ABAIPremiumSlider: UIControl {
     var minimumValue: Double = 0, maximumValue: Double = 100
     var value: Double = 0 { didSet { setNeedsLayout() } }
-    private let track = UIView(), fill = UIView(), thumb = ABAISliderKnob()
+    private let track = UIView(), thumb = ABAISliderKnob()
     private(set) var dragging = false { didSet { thumb.held = dragging } }
     override init(frame: CGRect) {
         super.init(frame: frame)
-        track.backgroundColor = UIColor(white: 1, alpha: 0.2); fill.backgroundColor = .white
-        for v in [track, fill] { v.layer.cornerRadius = ABAISliderKnob.line / 2; v.isUserInteractionEnabled = false; addSubview(v) }
+        track.backgroundColor = UIColor(white: 1, alpha: 0.2); track.layer.cornerRadius = ABAISliderKnob.line / 2; track.isUserInteractionEnabled = false; addSubview(track)
         addSubview(thumb)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -318,9 +383,6 @@ final class ABAIPremiumSlider: UIControl {
         let b = bounds, x0: CGFloat = 7, x1 = max(x0, b.width - 7), h = ABAISliderKnob.line, t = part(value)
         track.frame = CGRect(x: x0, y: b.midY - h / 2, width: x1 - x0, height: h)
         thumb.place(t, x0, x1, b.midY)
-        /* 兩邊都有的（−100…100）從 0 開始，其他從最左邊開始 */
-        let c = thumb.center.x, zero = minimumValue < 0 && maximumValue > 0 ? x0 + ABAISliderKnob.size.width / 2 + part(0) * max(0, x1 - x0 - ABAISliderKnob.size.width) : x0
-        fill.frame = CGRect(x: min(c, zero), y: b.midY - h / 2, width: abs(c - zero), height: h)
     }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -7, dy: -14).contains(p) }
     private func valueAt(_ p: CGPoint) -> Double { minimumValue + ABAISliderKnob.fraction(p.x, 7, bounds.width - 7) * (maximumValue - minimumValue) }

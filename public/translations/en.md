@@ -1006,7 +1006,8 @@
 | 目前只支援 3D .cube 濾鏡 | Only 3D .cube filters are supported |
 | 濾鏡資料格式不完整 | Filter data is incomplete |
 | 濾鏡包含無效色彩數值 | Filter contains invalid color values |
-| 請選擇 2～64 階的完整 3D .cube 濾鏡 | Please choose a complete 3D .cube filter with 2–64 levels |
+| 請選擇 2～256 階的完整 3D .cube 濾鏡 | Please choose a complete 3D .cube filter with 2–256 levels |
+| 無法讀取濾鏡檔 | Couldn’t read the filter file |
 | 濾鏡的輸入範圍無效 | Filter input range is invalid |
 | 無法讀取濾鏡圖片 | Couldn't read filter image |
 | 濾鏡圖片需要是 8×8 方塊排列的正方形 LUT | Filter image must be a square LUT arranged in an 8×8 grid |

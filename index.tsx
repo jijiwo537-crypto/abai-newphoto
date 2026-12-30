@@ -1,6 +1,5 @@
 
 import './styles.css';
-import './utils/sliderFill';   // 要在 React 之前
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';

@@ -31,6 +31,7 @@
  */
 
 import {fineSliderValue} from './sliderPrecision';
+import { holdKnob, releaseKnob, warmSliderKnob, watchBareSliders } from './sliderKnob';
 import { haptic, noteRangeValue } from './haptics';
 /** 看得見的那一條有多高（單邊）。這個範圍內按下去就直接跳值，跟原生一樣。 */
 const CORE_HALF = 9;
@@ -209,6 +210,7 @@ const resetOnDoubleTap = (el: HTMLInputElement, pointerId: number) => {
 export const installSliderTouch = () => {
   if (installed || typeof document === 'undefined') return;
   installed = true;
+  watchBareSliders(); void warmSliderKnob();
 
   /* 從滑桿上開始的觸控，一律不交給瀏覽器捲動頁面。
      只靠 touch-action:none 不夠：iOS 有時在手指斜著拖的前幾格就已經決定要
@@ -259,11 +261,19 @@ export const installSliderTouch = () => {
       if (notifiedStart) return;
       notifiedStart = true;
       held++;
-      el.dataset.held = '1';   // 按著的樣子（見 styles.css）
+      holdKnob(el);   // 按著的樣子（見 utils/sliderKnob）
       el.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, pointerId: id,
         pointerType: e.pointerType, clientX: cx, clientY: cy,
       }));
+    };
+
+    /** 跟 notifyStart 成對：有登記按下就一定要登記放手（點一下線、值直接跳過去的那種也要） */
+    const notifyEnd = () => {
+      if (!notifiedStart) return;
+      notifiedStart = false;
+      releaseKnob(el); held = Math.max(0, held - 1);
+      if (!held) window.dispatchEvent?.(new Event(SLIDER_RELEASE_EVENT));
     };
 
     /** 手指移到 (cx, cy)：回傳 true 代表「這一下是滑桿的，別讓瀏覽器拿去捲」 */
@@ -320,7 +330,7 @@ export const installSliderTouch = () => {
     const end = (cancelled: boolean, cx: number, cy: number) => {
       if (done) return;
       done = true;
-      if (notifiedStart) { delete el.dataset.held; held = Math.max(0, held - 1); if (!held) window.dispatchEvent?.(new Event(SLIDER_RELEASE_EVENT)); }
+      notifyEnd();
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onPointerEnd, true);
       window.removeEventListener('pointercancel', onPointerEnd, true);
@@ -347,7 +357,7 @@ export const installSliderTouch = () => {
         lastThumbTap = { el, t: now };
       } else lastThumbTap = null;
       // 沒拖過、又是按在看得見的那一條上：跟原生一樣，值跳到手指的位置
-      if (!live && inCore) { live = true; notifyStart(cx, cy); if(!fine)setValue(el, valueAt(el, cx)); }
+      if (!live && inCore) { live = true; notifyStart(cx, cy); if(!fine)setValue(el, valueAt(el, cx)); notifyEnd(); }
       if (live) {
         /* 有些滑桿是「手放開才算數」的（動畫頁放開後自動重播）——
            它們掛的是滑桿本人的 onPointerUp／onTouchEnd，補一顆給它們。 */

@@ -64,6 +64,8 @@ const INLINE: Record<string, string> = {
   /* 創意拼圖：外框裡左邊一大格、右邊上下兩格。外框大小（24 格裡佔 17 格）、線寬（1.5，實測跟跨頁拼圖的字型圖示一樣粗）跟跨頁拼圖的 grid_view（Material Symbols 粗細 300）一樣，
      兩顆並排時大小、粗細一致 */
   collage_layout: '<g fill="none" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"><rect x="4.075" y="4.075" width="15.85" height="15.85" rx=".55"/><path d="M11.6 4.075v15.85M11.6 12h8.325"/></g>',
+  /* 回到原始：圓圈加一條斜線（照片編輯滑桿左邊） */
+  reset_look: '<g fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8.6"/><path d="M5.92 5.92 18.08 18.08"/></g>',
   grade_wheels: '<circle cx="12" cy="12" r="8.5" fill="none" stroke="#fff" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="#fff"/>',
 };
 const maskOf = (body: string) =>

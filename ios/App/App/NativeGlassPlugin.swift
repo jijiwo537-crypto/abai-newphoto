@@ -751,6 +751,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "dialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sliderKnob", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheetFast", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haltScroll", returnType: CAPPluginReturnPromise),
@@ -1947,6 +1948,27 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// offset({ group, x, y })：整組按鈕跟著網頁捲動位移（不重建按鈕）
+    /// 網頁滑桿按住時的那顆鈕（見 ABAISliderKnob、utils/sliderKnob.ts）。整個 App 同時只會按一根，所以只有一顆。
+    /// phase：warm 先做好、down 按住、move 換位置、up 放手（彈完才回覆）、hide 收掉。x、y＝鈕的中心（網頁座標）
+    private let sliderKnobView = ABAISliderKnob()
+    @objc func sliderKnob(_ call: CAPPluginCall) {
+        let phase = call.getString("phase") ?? "", p = CGPoint(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0)
+        DispatchQueue.main.async {
+            let k = self.sliderKnobView
+            guard ABAIGlass.isLiquid, let web = self.bridge?.webView, let host = web.superview else { call.resolve(["shown": false]); return }
+            switch phase {
+            case "warm": k.warm(); call.resolve(["shown": true])
+            case "down":
+                k.held = false; k.removeFromSuperview(); host.addSubview(k); k.center = web.convert(p, to: host); k.held = true; call.resolve(["shown": true])
+            case "move": if k.superview != nil { k.center = web.convert(p, to: host) }; call.resolve()
+            case "up":
+                guard k.superview != nil, !k.resting else { call.resolve(); return }
+                k.onRest = { call.resolve() }; k.held = false
+            default: k.held = false; k.removeFromSuperview(); call.resolve()
+            }
+        }
+    }
+
     @objc func offset(_ call: CAPPluginCall) {
         let group = call.getString("group") ?? "default"
         let x = CGFloat(call.getDouble("x") ?? 0), y = CGFloat(call.getDouble("y") ?? 0)
@@ -1988,7 +2010,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         clearCrosspagePanel(); crosspageGlassView?.removeFromSuperview(); crosspageGlassView = nil; crosspageGlassSize = nil
         for v in [crosspageMenuView, menuPanel, dialogView, sheetView] as [UIView?] { v?.layer.removeAllAnimations(); v?.removeFromSuperview() }
         crosspageMenuView = nil; menuPanel = nil; projectMenuToken = nil; dialogView = nil; sheetView = nil
-        removePlanCTA()
+        removePlanCTA(); sliderKnobView.removeFromSuperview()
     }
     /// 測試用：這個外掛現在還有幾塊畫面掛在網頁旁邊
     static var qaLeft: Int { live?.qaLayers ?? -1 }

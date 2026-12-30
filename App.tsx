@@ -41,6 +41,7 @@ const LUT_LIST = [
   { id: 'f21', name: 'F20', url: './luts/f21.webp?v=2' },
   { id: 'f22', name: 'F21', url: './luts/f22.webp?v=2' },
   { id: 'f23', name: 'F22', url: './luts/f23.webp?v=2' },
+  { id: 'f24', name: 'F23', url: './luts/f24.png?v=2' },
 ];
 
 // 支援 RAW、HEIC，其他格式交給 ImageMagick 處理
