@@ -1283,10 +1283,13 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       if (ng?.sheetFast && q0) { shut(); await k.sleep(900); api().deselect(); await k.sleep(400);
         for (const [label, go] of [['文字欄位 開', () => one('[data-cross-ui="text"]')?.click()], ['文字欄位 關', shut], ['背景欄位 開', () => one('[data-cross-ui="background"]')?.click()], ['背景欄位 關', shut]] as [string, () => void][]) {
           await ng.sheetFast({ reset: true }); go(); await k.sleep(300); (document.activeElement as HTMLElement | null)?.blur?.(); await k.sleep(700); const q = await ng.sheetFast({ read: true }), v = (q.samples ?? []) as number[][];
-          const far = (n: number) => v.map(x => x[n]).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), F = far(1), S = far(2); let moved = 0, first = 0, last = 0;
-          for (let i = 1; i < v.length; i++) if (Math.abs(v[i][1] - v[i - 1][1]) > 1e-4) { if (!first) first = v[i - 1][0]; last = v[i][0]; moved++; }
-          const off = Math.abs(S) > .5 && Math.abs(F) > .5 ? Math.max(...v.map(x => Math.abs(x[1] / F - x[2] / S) * Math.abs(S))) : 0, fps = last > first ? moved / (last - first) : 0;
-          r.say(q.late >= 0 && fps > 100 && off < 1, `${label}：頁面實際 ${fps.toFixed(0)} 格／秒（看了 ${v.length} 次、移動 ${F.toFixed(1)}；找到頁面動畫時已播 ${Number(q.late).toFixed(0)} 毫秒；系統本來就用 120，需要改的 ${q.found} 個）、加號移動 ${S.toFixed(1)} 點、跟頁面最多差 ${off.toFixed(2)} 點`); r.note(`iOS ${q.ios}｜${(q.tree ?? []).slice(0, 2).join(' ◆ ')}`); } await photo('look-end'); }
+          const far = (n: number) => v.map(x => x[n]).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), F = far(1), S = far(2);
+          /* 幾格：只看相隔一格（<10 毫秒）的兩次取樣，頁面有沒有每次都動（每秒 60 的話只有一半會動）。取樣自己漏掉的那幾次不算在頁面頭上 */
+          const run = v.filter(x => Math.abs(x[1]) > .3), pairs = run.slice(1).map((x, n) => [x[0] - run[n][0], Math.abs(x[1] - run[n][1])]).filter(x => x[0] < .01), alive = pairs.length ? pairs.filter(x => x[1] > 1e-4).length / pairs.length : 0;
+          /* 同步：兩邊走同一條曲線、同一個起點時，「加號離終點／頁面離終點」從頭到尾是同一個比例。第一次取樣加號才剛接上，另外列出來 */
+          const body = v.slice(2).filter(x => Math.abs(x[2]) > Math.abs(S) * .15 && Math.abs(x[1]) > .3), rs = body.map(x => x[2] / x[1]).sort((a, b) => a - b), ratio = rs[Math.floor(rs.length / 2)] ?? 0;
+          const off = v.length > 8 && rs.length > 4 ? Math.max(...v.slice(2).map(x => Math.abs(x[1] * ratio - x[2]))) : 99, head = v.slice(0, 2).map(x => Math.abs(x[1] * ratio - x[2]).toFixed(1)).join('／');
+          r.say(q.late >= 0 && pairs.length > 10 && alive > .95 && off < 1, `${label}：相隔一格的 ${pairs.length} 次取樣裡頁面有 ${(alive * 100).toFixed(0)}% 在動（每秒 120 要接近 100%、60 只會有一半；看了 ${v.length} 次、移動 ${F.toFixed(1)}；找到頁面動畫時已播 ${Number(q.late).toFixed(0)} 毫秒；系統本來就用 120，需要改的 ${q.found} 個）、加號移動 ${S.toFixed(1)} 點、跟頁面最多差 ${off.toFixed(2)} 點（剛接上那兩格 ${head}）`); r.note(`iOS ${q.ios}｜${(q.tree ?? []).slice(0, 2).join(' ◆ ')}`); } await photo('look-end'); }
       return r.out(); } },
     { id: 'crossPhotoDock', limitSec: 150, name: '跨頁拼圖選中照片：下排換成替換、編輯、樣式、去背；編輯裡沒有造型；替換保留位置與樣式；去背主體不位移', run: async () => {
       const r = report(); await start(2); await k.sleep(600); const g = window as any;
