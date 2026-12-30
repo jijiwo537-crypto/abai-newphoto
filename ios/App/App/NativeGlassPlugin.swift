@@ -1905,7 +1905,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             #if DEBUG
             let k = ABAISheetClock.shared
             if call.getBool("reset") == true { k.resetStats(); call.resolve(); return }
-            if call.getBool("read") == true { call.resolve(["found": k.found, "was": Double(k.wanted), "kinds": k.kinds, "samples": k.samples.map { [$0.at, Double($0.page), Double($0.plus)] }]); return }
+            if call.getBool("read") == true { call.resolve(["found": k.found, "was": Double(k.wanted), "kinds": k.kinds, "tree": k.tree, "late": k.late * 1000, "ios": UIDevice.current.systemVersion, "samples": k.samples.map { [$0.at, Double($0.page), Double($0.plus)] }]); return }
             #endif
             if let web = self.bridge?.webView, !UIAccessibility.isReduceMotionEnabled { ABAISheetClock.shared.follow(web.layer, duration: ms / 1000) }
             call.resolve()

@@ -1270,7 +1270,7 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       one<HTMLButtonElement>('footer [data-edit-tab="compose"]')?.click(); await k.sleep(1200); const top = one('.cross-compose-shell>div')?.getBoundingClientRect(), head = one('[aria-label="退出構圖並放棄變更"]'), hb = head?.closest('header')?.getBoundingClientRect(), hr = head?.getBoundingClientRect();
       r.say(!!top && !!hb && Math.abs(top.top - hb.bottom) < 1 && !!hr && !!document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2)?.closest('[aria-label="退出構圖並放棄變更"]'), `構圖緊貼標題列（差 ${top && hb ? (top.top - hb.bottom).toFixed(1) : '？'} 點）、返回鍵沒有被蓋住`);
       const chips = all('[data-compose-chip="off"]').map(flat); r.say(chips.length > 3 && Math.min(...chips) > .85, `構圖的比例按鈕：文字亮度 ${Math.min(...chips).toFixed(2)}`);
-      const q0 = await nativePlugin<any>('ABAIQA').catch(() => null), photo = async (key: string) => { await q0?.screenGrab?.({ key, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, real: true }).catch?.(() => null); }; await photo('look-compose');
+      const q0 = await nativePlugin<any>('ABAIQA').catch(() => null), photo = async (key: string) => { try { for (const k2 of [key, key + '-b']) await q0?.screenGrab?.({ key: k2, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, real: true }); await q0?.screenDiff?.({ a: key, b: key + '-b', name: key }); } catch { /* 只是留圖 */ } }; await photo('look-compose');
       one<HTMLButtonElement>('footer [data-edit-tab="filter"]')?.click(); await k.sleep(700); shut(); await k.sleep(900); api().deselect(); await k.sleep(400);
       for (const id of ['media', 'layout', 'text', 'materials', 'background', 'ratio', 'motion']) { const b = one<HTMLButtonElement>(`[data-cross-ui="${id}"]`); if (!b) { r.note(`沒有 ${id}`); continue; } await ride(`${id} 開`, () => b.click()); (document.activeElement as HTMLElement | null)?.blur?.(); await ride(`${id} 關`, shut); await k.sleep(300); api().deselect(); await k.sleep(300); }
       /* 照片跟頁面一樣寬：以前左右兩邊會被頁面裁掉 */
@@ -1286,7 +1286,7 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
           const far = (n: number) => v.map(x => x[n]).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), F = far(1), S = far(2); let moved = 0, first = 0, last = 0;
           for (let i = 1; i < v.length; i++) if (Math.abs(v[i][1] - v[i - 1][1]) > 1e-4) { if (!first) first = v[i - 1][0]; last = v[i][0]; moved++; }
           const off = Math.abs(S) > .5 && Math.abs(F) > .5 ? Math.max(...v.map(x => Math.abs(x[1] / F - x[2] / S) * Math.abs(S))) : 0, fps = last > first ? moved / (last - first) : 0;
-          r.say(q.found > 0 && fps > 100 && off < 1, `${label}：頁面實際 ${fps.toFixed(0)} 格／秒（看了 ${v.length} 次、移動 ${F.toFixed(1)}；原本上限 ${q.was || '沒指定'}、改了 ${q.found} 個：${(q.kinds ?? []).join('、')}）、加號移動 ${S.toFixed(1)} 點、跟頁面最多差 ${off.toFixed(2)} 點`); } await photo('look-end'); }
+          r.say(q.late >= 0 && fps > 100 && off < 1, `${label}：頁面實際 ${fps.toFixed(0)} 格／秒（看了 ${v.length} 次、移動 ${F.toFixed(1)}；找到頁面動畫時已播 ${Number(q.late).toFixed(0)} 毫秒；系統本來就用 120，需要改的 ${q.found} 個）、加號移動 ${S.toFixed(1)} 點、跟頁面最多差 ${off.toFixed(2)} 點`); r.note(`iOS ${q.ios}｜${(q.tree ?? []).slice(0, 2).join(' ◆ ')}`); } await photo('look-end'); }
       return r.out(); } },
     { id: 'crossPhotoDock', limitSec: 150, name: '跨頁拼圖選中照片：下排換成替換、編輯、樣式、去背；編輯裡沒有造型；替換保留位置與樣式；去背主體不位移', run: async () => {
       const r = report(); await start(2); await k.sleep(600); const g = window as any;
