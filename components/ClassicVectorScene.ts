@@ -415,7 +415,8 @@ export class ClassicVectorScene {
     // 手勢、動畫、靜止時都用同樣的超取樣
     const dpr = Math.max(1, window.devicePixelRatio || 1) * SCENE_SUPERSAMPLE;
     // 暫存畫布固定是螢幕大小，不跟著物件大小。物件再大也不會配出巨大的點陣，放開手指時解析度也不變
-    this.leadMost = Math.max(0, Math.floor(16e6 / (dpr * dpr * (vr.height + SCENE_MARGIN * 2 + 1)) - vr.width - SCENE_MARGIN * 2 - 1));
+    // 取 8 的倍數：左右平分後畫布還是對齊螢幕像素（差半格的話整張會糊一點點）
+    this.leadMost = Math.max(0, Math.floor((16e6 / (dpr * dpr * (vr.height + SCENE_MARGIN * 2 + 1)) - vr.width - SCENE_MARGIN * 2 - 1) / 8) * 8);
     const side = this.margins(), w = Math.max(1, Math.ceil(vr.width + side.l + side.r));
     const h = Math.max(1, Math.ceil(vr.height + SCENE_MARGIN * 2));
     const x = (vr.left - hr.left - side.l) / k;
