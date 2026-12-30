@@ -11691,11 +11691,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         /* 「儲存中」從按下去到存進相簿是同一個元素，動畫一路播完（見 HeldBusy） */
         <HeldBusy label={'儲存中'} />
       )}
-      <PanelWarmup scope="編輯" ready={canvasBounds.width > 0} jobs={[
-        ...['adjust', 'effects', 'filter', ...(fullTabs && !isBatch ? ['template'] : [])].filter(id => id !== activeCategory).map(id => ({ id, render: () => tabPanels[id]?.() })),
-        /* 構圖：整個畫面第一次建立最久（實測 141ms → 31ms） */
-        { id: 'compose', render: () => originalImgRef.current && <ComposeStudio image={originalImgRef.current} geo={{ ...DEFAULT_GEO, crop: { ...FULL_CROP } }} onChange={() => {}} onCancel={() => {}} onApply={() => {}} footerHeight={footerHeight} stageInset={16} /> },
-      ]} />
+      {/* 只備內容重的兩頁：12/31 新舊版各量三次，調節、模板、構圖備不備都一樣快，就不做 */}
+      <PanelWarmup scope="編輯" ready={canvasBounds.width > 0} jobs={['effects', 'filter'].filter(id => id !== activeCategory).map(id => ({ id, render: () => tabPanels[id]?.() }))} />
     </div>
   );
 };

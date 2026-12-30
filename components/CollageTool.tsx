@@ -11899,7 +11899,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
           )}
         </div>
       </footer>
-      <PanelWarmup scope="創意" ready={!!imageState && !!baseCss} jobs={(simple ? ['objedit'] : ['shape', 'add', 'motion', 'objedit']).filter(id => id !== activeTab).concat(Object.keys(tabPanels).filter(k => k.startsWith('photo:'))).map(id => ({ id, render: () => tabPanels[id]?.() }))} />
+      <PanelWarmup scope="創意" ready={!!imageState && !!baseCss} jobs={(simple ? [] : ['shape']).filter(id => id !== activeTab).concat(Object.keys(tabPanels).filter(k => k.startsWith('photo:'))).map(id => ({ id, render: () => tabPanels[id]?.() }))} />
     </div>
   );
 }

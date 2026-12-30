@@ -244,8 +244,9 @@
 .cross-dock-hidden{opacity:1;transform:translateY(110px);visibility:hidden}
 /* 原生工具列接手時，網頁那排固定在定位（只拿來量位置），進出由原生自己滑 */
 .cross-dock-native{transform:none;transition:none}
-/* 從螢幕最上緣就填滿（12/30 使用者：上方露出一大塊、透到下面的頁面）；照片與按鈕的位置不變，只是把上面那段也蓋住 */
-.cross-compose-shell>div{top:0!important;padding-top:var(--cross-workspace-top,56px)}
+/* 構圖：緊貼標題列下緣（--cross-workspace-top 是工具頁自己的座標，不含瀏海），標題列的返回鍵照常露出。
+   底色從標題列的黑慢慢接到下面工具區的 #0b0b0b，上下都看不到一條色差 */
+.cross-compose-shell>div{top:var(--cross-workspace-top,56px)!important;background:linear-gradient(to bottom,#000 0,#0b0b0b 65%)!important}
 @media(prefers-reduced-motion:reduce){.cross-dock-layer{transition:none!important}}
 
 /* v16: full-bleed scrolling. The sheet's rounded frame is the only clipping
@@ -429,6 +430,9 @@
 .cross-main-dock .cross-photo-tool span{font-size:10.5px;font-weight:500;line-height:12px;white-space:nowrap}
 .cross-main-dock .cross-photo-tool:disabled{opacity:.35}
 
-/* 照片編輯、樣式、構圖裡沒選中的圖示與文字：以前圖示 40%、文字 20%，太暗（12/30 使用者）；比照特效卡片的文字 */
-.crosspage-v3 [data-tool-glyph="off"]{opacity:.72}
-.crosspage-v3 [data-tool-label="off"],.crosspage-v3 [data-tool-tab="off"]{color:rgba(255,255,255,.62)}
+/* 照片編輯、樣式、構圖沒選中的按鈕：以前底是白 5%、圖示 40%、文字 20%，跟背景融在一起（12/30、12/31 使用者）。
+   底色比照同一個介面的媒體卡片、素材圓鈕（#303030），圖示與文字比照欄位裡其他按鈕 */
+.crosspage-v3 [data-tool-disc="off"]{background:#2e2e2e}
+.crosspage-v3 [data-tool-glyph="off"]{opacity:.95}
+.crosspage-v3 [data-tool-label="off"],.crosspage-v3 [data-tool-tab="off"]{color:rgba(255,255,255,.8)}
+.cross-compose-shell [data-compose-chip="off"]{background:#2e2e2e;border-color:rgba(255,255,255,.16);color:rgba(255,255,255,.9)}

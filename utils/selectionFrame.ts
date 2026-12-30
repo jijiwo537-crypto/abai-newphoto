@@ -98,3 +98,14 @@ export const refitFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectE
 /** 四邊擠壓的細長小長條（螢幕點）。物件很小時跟著變短，不會跟角落的圓點擠在一起 */
 export const STRETCH_BAR = { long: 16, thick: 4 };
 export const stretchBarLong = (edge: number) => Math.max(6, Math.min(STRETCH_BAR.long, edge * .4));
+
+/** 動畫頁點選的虛線框：一邊有幾組「線 5＋空 4」（最後再補一段線）。實際長短由 SVG 的 pathLength 等比分配，永遠除得盡 */
+export const flashDashes = (len: number) => Math.max(1, Math.round((len - 5) / 9));
+/** 沒旋轉時把整個框對到整數像素：四邊一樣粗、一樣清楚 */
+export const snapFlash = (svg: SVGSVGElement | null) => {
+  if (!svg) return; const css = getComputedStyle(svg), w = parseFloat(css.width), h = parseFloat(css.height), q = svg.getBoundingClientRect(), z = w > 0 ? q.width / w : 0;
+  if (!(z > 0) || Math.abs(q.height / z - h) > .5) return;   // 轉了角度：外框跟自己的大小對不起來，照原樣畫
+  const d = window.devicePixelRatio || 1, wide = Math.max(1, Math.round((parseFloat(getComputedStyle(svg.firstElementChild ?? svg).strokeWidth) || 1) * z * d)), half = wide % 2 ? .5 : 0;
+  const at = (v: number) => (Math.round(v * d - half) + half) / d, L = at(q.left), T = at(q.top), R = at(q.right), B = at(q.bottom);
+  svg.style.marginLeft = `${(L - q.left) / z}px`; svg.style.marginTop = `${(T - q.top) / z}px`; svg.style.width = `${(R - L) / z}px`; svg.style.height = `${(B - T) / z}px`;
+};

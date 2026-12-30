@@ -1200,7 +1200,7 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       /* 進場大小 */
       const plus = one('[data-classic-add-page]')!.getBoundingClientRect(), p0 = page(), shown = innerWidth - plus.left;
       r.say(Math.abs(p0.left + p0.width / 2 - innerWidth / 2) < 1, `第一頁置中（差 ${(p0.left + p0.width / 2 - innerWidth / 2).toFixed(1)} 點）`);
-      r.say(shown > 3 && shown < 8.5 && Math.abs(plus.left - p0.right - 18) < .6, `加號離頁面 ${(plus.left - p0.right).toFixed(1)} 點（要 18）、露出 ${shown.toFixed(1)}／${plus.width.toFixed(0)} 點`);
+      r.say(shown > 7 && shown < 12.5 && Math.abs(plus.left - p0.right - 14) < .6, `加號離頁面 ${(plus.left - p0.right).toFixed(1)} 點（要 14）、露出 ${shown.toFixed(1)}／${plus.width.toFixed(0)} 點`);
       const strip = await grab('plus', plus.left + 1, plus.top + 8, innerWidth - plus.left - 1, plus.height - 16); let white = 0; for (let i = 0; i < strip.a.length; i += 4) if (Math.min(strip.a[i], strip.a[i + 1], strip.a[i + 2]) > 170) white++;
       r.say(white < 4, `露出的部分看不到加號圖標（亮的像素 ${white} 個）`);
       const rec = await k.recBegin(qa);
@@ -1251,7 +1251,7 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       } finally { if (rec) await k.recEnd(qa, '玻璃').catch(() => null); }
       return r.out(); } },
     /* 12/30 使用者：選中物件開關欄位後選取框變很大、開欄位一格一格、加號跟頁面不同步、動畫頁虛線框少兩邊、照片編輯的字太暗、構圖上面露出底下 */
-    { id: 'crossSheetGlide', limitSec: 150, name: '跨頁拼圖：每種欄位開關後選取框與白色按鈕大小不變、頁面和加號整路同步又順、動畫頁虛線框四邊都在、照片編輯的圖示夠亮、構圖填滿到最上面', run: async () => {
+    { id: 'crossSheetGlide', limitSec: 150, name: '跨頁拼圖：每種欄位開關後選取框與白色按鈕大小不變、頁面和加號整路同步又順、動畫頁虛線框四邊和四個角都完整、照片編輯的按鈕夠亮、構圖緊貼標題列、升降每秒 120 格', run: async () => {
       const r = report(); await start(1); await k.sleep(1500);
       const page = () => one('[data-page-id]')!.getBoundingClientRect(), plus = () => one('[data-classic-add-page]')!.getBoundingClientRect(), vis = (q: string) => all(q).filter(e => e.getClientRects().length).map(e => e.getBoundingClientRect());
       const size = () => [...vis('[data-cross-context-pill]'), ...vis('[data-stretch-bar]')].map(q => [q.width, q.height]).flat();
@@ -1266,14 +1266,27 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       for (const id of ['photo-edit', 'photo-style']) { const b = one<HTMLButtonElement>(`[data-cross-photo-tool="${id}"]`); if (!b) { r.say(false, `沒有 ${id}`); continue; } await ride(`${id} 開`, () => b.click()); await ride(`${id} 關`, shut); await k.sleep(300); same(id); }
       const edit = () => all<HTMLButtonElement>('[data-cross-context-pill] button').find(b => /編輯|調整|調節/.test(`${b.title}${b.getAttribute('aria-label') ?? ''}`)); await ride('白色按鈕的編輯 開', () => edit()?.click()); await ride('白色按鈕的編輯 關', shut); await k.sleep(300); same('白色按鈕的編輯');
       one<HTMLButtonElement>('[data-cross-photo-tool="photo-edit"]')?.click(); await k.sleep(900); one<HTMLButtonElement>('footer [data-edit-tab="tune"]')?.click(); await k.sleep(500);
-      const dim = all('footer [data-tool-label="off"]').map(flat), icon = all('footer [data-tool-glyph="off"]').map(e => Number(getComputedStyle(e).opacity)); r.say(dim.length > 2 && Math.min(...dim) > .55 && Math.min(...icon) > .65, `調節：沒選中的文字亮度 ${Math.min(...dim).toFixed(2)}、圖示 ${Math.min(...icon).toFixed(2)}`);
-      one<HTMLButtonElement>('footer [data-edit-tab="compose"]')?.click(); await k.sleep(1200); const top = one('.cross-compose-shell>div')?.getBoundingClientRect(); r.say(!!top && top.top <= 0 && !!document.elementFromPoint(innerWidth / 2, 20)?.closest('.cross-compose-shell'), `構圖從 ${top?.top.toFixed(0)} 點開始填滿`);
+      const dim = all('footer [data-tool-label="off"]').map(flat), icon = all('footer [data-tool-glyph="off"]').map(e => Number(getComputedStyle(e).opacity)); r.say(dim.length > 2 && Math.min(...dim) > .75 && Math.min(...icon) > .9 && getComputedStyle(one('footer [data-tool-disc="off"]')!).backgroundColor === 'rgb(46, 46, 46)', `調節：沒選中的文字亮度 ${Math.min(...dim).toFixed(2)}、圖示 ${Math.min(...icon).toFixed(2)}`);
+      one<HTMLButtonElement>('footer [data-edit-tab="compose"]')?.click(); await k.sleep(1200); const top = one('.cross-compose-shell>div')?.getBoundingClientRect(), head = one('[aria-label="退出構圖並放棄變更"]'), hb = head?.closest('header')?.getBoundingClientRect(), hr = head?.getBoundingClientRect();
+      r.say(!!top && !!hb && Math.abs(top.top - hb.bottom) < 1 && !!hr && !!document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2)?.closest('[aria-label="退出構圖並放棄變更"]'), `構圖緊貼標題列（差 ${top && hb ? (top.top - hb.bottom).toFixed(1) : '？'} 點）、返回鍵沒有被蓋住`);
+      const chips = all('[data-compose-chip="off"]').map(flat); r.say(chips.length > 3 && Math.min(...chips) > .85, `構圖的比例按鈕：文字亮度 ${Math.min(...chips).toFixed(2)}`);
+      const q0 = await nativePlugin<any>('ABAIQA').catch(() => null), photo = async (key: string) => { await q0?.screenGrab?.({ key, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, real: true }).catch?.(() => null); }; await photo('look-compose');
       one<HTMLButtonElement>('footer [data-edit-tab="filter"]')?.click(); await k.sleep(700); shut(); await k.sleep(900); api().deselect(); await k.sleep(400);
       for (const id of ['media', 'layout', 'text', 'materials', 'background', 'ratio', 'motion']) { const b = one<HTMLButtonElement>(`[data-cross-ui="${id}"]`); if (!b) { r.note(`沒有 ${id}`); continue; } await ride(`${id} 開`, () => b.click()); (document.activeElement as HTMLElement | null)?.blur?.(); await ride(`${id} 關`, shut); await k.sleep(300); api().deselect(); await k.sleep(300); }
       /* 照片跟頁面一樣寬：以前左右兩邊會被頁面裁掉 */
       const pg = page(), k0 = pg.width / one('[data-page-id]')!.offsetWidth, W = pg.width / k0; api().placeFloats([{ i: 0, x: 0, y: 60, width: W, height: W * .7 }]); await k.sleep(400); await open('motion'); await k.sleep(900); const f = one('[data-floating-id]')!.getBoundingClientRect(); await k.tapAt(f.left + f.width / 2, f.top + f.height / 2); await k.sleep(200);
       const line = one('[data-motion-target-flash]'), q = line?.getBoundingClientRect(); let cut = false; for (let e = line?.parentElement; e && !e.matches('[data-grid-preview-viewport]'); e = e.parentElement) { const c = getComputedStyle(e), b = e.getBoundingClientRect(); if (c.overflow !== 'visible' && q && (b.left > q.left + 1 || b.right < q.right - 1)) cut = true; }
       r.say(!!q && !cut && q.left < f.left && q.right > f.right, `動畫頁虛線框：左右各超出照片 ${q ? `${(f.left - q.left).toFixed(1)}／${(q.right - f.right).toFixed(1)}` : '？'} 點、${cut ? '被頁面裁掉' : '沒有被裁掉'}`);
+      const sides = Array.from(line?.querySelectorAll('line') ?? []); r.say(sides.length === 4 && sides.every(l => (Number(l.getAttribute('pathLength')) - 5) % 9 === 0), `虛線框四個角都是整段線（${sides.length} 邊）`); await k.sleep(200); await photo('look-motion');
+      /* 手機：頁面真的用幾格在動、加號有沒有跟頁面走在同一刻 */
+      const ng = await nativePlugin<any>('NativeGlass').catch(() => null);
+      if (ng?.sheetFast && q0) { shut(); await k.sleep(900); api().deselect(); await k.sleep(400);
+        for (const [label, go] of [['文字欄位 開', () => one('[data-cross-ui="text"]')?.click()], ['文字欄位 關', shut], ['背景欄位 開', () => one('[data-cross-ui="background"]')?.click()], ['背景欄位 關', shut]] as [string, () => void][]) {
+          await ng.sheetFast({ reset: true }); go(); await k.sleep(300); (document.activeElement as HTMLElement | null)?.blur?.(); await k.sleep(700); const q = await ng.sheetFast({ read: true }), v = (q.samples ?? []) as number[][];
+          const far = (n: number) => v.map(x => x[n]).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), F = far(1), S = far(2); let moved = 0, first = 0, last = 0;
+          for (let i = 1; i < v.length; i++) if (Math.abs(v[i][1] - v[i - 1][1]) > 1e-4) { if (!first) first = v[i - 1][0]; last = v[i][0]; moved++; }
+          const off = Math.abs(S) > .5 && Math.abs(F) > .5 ? Math.max(...v.map(x => Math.abs(x[1] / F - x[2] / S) * Math.abs(S))) : 0, fps = last > first ? moved / (last - first) : 0;
+          r.say(q.found > 0 && fps > 100 && off < 1, `${label}：頁面實際 ${fps.toFixed(0)} 格／秒（看了 ${v.length} 次、移動 ${F.toFixed(1)}；原本上限 ${q.was || '沒指定'}、改了 ${q.found} 個：${(q.kinds ?? []).join('、')}）、加號移動 ${S.toFixed(1)} 點、跟頁面最多差 ${off.toFixed(2)} 點`); } await photo('look-end'); }
       return r.out(); } },
     { id: 'crossPhotoDock', limitSec: 150, name: '跨頁拼圖選中照片：下排換成替換、編輯、樣式、去背；編輯裡沒有造型；替換保留位置與樣式；去背主體不位移', run: async () => {
       const r = report(); await start(2); await k.sleep(600); const g = window as any;

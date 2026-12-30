@@ -1,3 +1,4 @@
+import { nativePlugin } from './nativeBridge';
 import { CROSS_SHEET_EASE, CROSS_SHEET_MS } from './crosspageSheetMotion';
 
 /* 欄位開關時整排頁面的縮放、位移（12/30 使用者：展開欄位一格一格、加號跟頁面不同步）。
@@ -8,6 +9,16 @@ type Box = { left: number; top: number; width: number };
 type Run = { shell: HTMLElement; anims: Animation[]; done: () => void; at: number };
 let run: Run | null = null;
 
+/** 欄位剛開始升降：請原生把這段系統動畫用 120 播（ABAISheetClock）；網頁或沒有這個外掛就照舊 */
+let fast: ((o: { ms: number }) => Promise<unknown>) | null | undefined;
+if (typeof document !== 'undefined') {
+  const hurry = () => { void fast?.({ ms: CROSS_SHEET_MS }).catch(() => {}); };
+  document.addEventListener('animationstart', e => {
+    if (e.animationName !== 'cross-v14-enter' && e.animationName !== 'cross-v14-exit') return;
+    if (fast !== undefined) { hurry(); return; }
+    fast = null; void nativePlugin<any>('NativeGlass').then(p => { if (p?.sheetFast) { fast = o => p.sheetFast(o); hurry(); } }).catch(() => {});
+  }, true);
+}
 export const sheetMoving = () => !!run;
 /** 外殼現在在畫面上是「版面大小」的幾倍（沒在動＝1）。場景重畫時要乘上，位置才會對 */
 export const sheetMoveScale = () => {

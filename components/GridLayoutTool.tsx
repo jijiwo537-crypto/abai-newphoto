@@ -20,6 +20,7 @@ import { BusyLayer } from './BusyLayer';
 import { PanelWarmup } from './PanelWarmup';
 import { boxOf, dropSheetMove, finishSheetMove, sheetMoveScale, sheetMoving, startSheetMove } from '../utils/sheetMove';
 import { uiBox, uiPx } from '../utils/crossUi';
+import { flashDashes, snapFlash } from '../utils/selectionFrame';
 import { warmFontLabels } from './layoutPanels';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
 import { snapHaptic, haptic } from '../utils/haptics';
@@ -501,6 +502,7 @@ const toolBtn = (id: string, label: string, icon: string | React.ReactNode, acti
         transitionDuration: '90ms, 150ms, 150ms',
         transitionTimingFunction: 'cubic-bezier(0.2, 0.8, 0.3, 1)',
       }}
+      data-tool-disc={active ? 'on' : 'off'}
       className={`w-10 h-10 rounded-full flex items-center justify-center ${active ? 'bg-white text-black scale-110' : 'bg-white/5 text-white group-hover:bg-white/10 group-active:scale-105'}`}
     >
       {/* 未選中時讓整顆圖標一次合成後再降低透明度；若 SVG 內有線條交會，
@@ -4177,10 +4179,12 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           {/* 動畫頁點到物件：四邊完整的虛線框。畫在這一層才不會被頁面裁掉（以前畫在頁面裡，照片跟頁面一樣寬時左右兩邊就不見了） */}
           {motionTargetFlash && (
             <svg key={`motion-flash-${image.id}-${motionTargetFlash}`} data-motion-target-flash={image.id} className="absolute pointer-events-none"
-              style={{ left: uiPx(-3), top: uiPx(-3), width: `calc(100% + ${uiPx(6)})`, height: `calc(100% + ${uiPx(6)})`, overflow: 'visible', /* 白線在白色頁面上也要看得到 */ filter: `drop-shadow(0 0 ${uiPx(1.5)} rgba(0,0,0,.6))`, animation: 'classic-motion-target-flash 850ms ease-out both' }} aria-hidden>
-              <rect x="0" y="0" width="100%" height="100%" fill="none" stroke="rgba(255,255,255,.95)" style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(1)})` }}
-                strokeDasharray={frameDash(boxW * previewK + 6, boxH * previewK + 6, 4, 1 / previewK)}
-                ref={el => snapFrame(el)} data-frame-snap={axisAligned(image.rotation) ? 'on' : 'off'} data-frame-w={boxW + 6 / previewK} data-frame-h={boxH + 6 / previewK} />
+              style={{ left: uiPx(-3), top: uiPx(-3), width: `calc(100% + ${uiPx(6)})`, height: `calc(100% + ${uiPx(6)})`, overflow: 'visible', /* 白線在白色頁面上也要看得到 */ filter: `drop-shadow(0 0 ${uiPx(1.5)} rgba(0,0,0,.6))`, animation: 'classic-motion-target-flash 850ms ease-out both' }} ref={snapFlash} aria-hidden>
+              {/* 四邊各畫一條，每一邊都從整段線開始、整段線結束 → 四個角永遠是一樣的直角，不管物件多大、多斜 */}
+              {([['0', '0', '100%', '0', boxW], ['100%', '0', '100%', '100%', boxH], ['100%', '100%', '0', '100%', boxW], ['0', '100%', '0', '0', boxH]] as [string, string, string, string, number][]).map(([x1, y1, x2, y2, len], i) => {
+                const n = flashDashes(len * previewK + 6);
+                return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} pathLength={n * 9 + 5} strokeDasharray="5 4" stroke="rgba(255,255,255,.95)" strokeLinecap="square" style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(1)})` }} />;
+              })}
             </svg>
           )}
           {chrome}
@@ -7056,7 +7060,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       shell.style.height = `${stripSizeRef.current.h * k}px`;
     }
     // 右邊剛好留到「最後一頁停在正中間」為止；加號按鈕已經佔掉 18 + 40
-    if (pad) pad.style.width = `${Math.max(0, m - (plusVisibleRef.current ? 58 : 0))}px`;
+    if (pad) pad.style.width = `${Math.max(0, m - (plusVisibleRef.current ? 54 : 0))}px`;
     if (col) {
       /* 跟創意拼圖一樣，整個預覽只保留一個 transform 座標系。Safari 的 CSS
          zoom 會讓每個 absolute/canvas/SVG 子層各自重新 layout 與取整；圖片、
@@ -13443,7 +13447,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       `}</style>
       {/* 構圖：跟「編輯」同一個介面，套用後 bake 回這個圖層 */}
       {composeState && crossSheetSettled && (
-        <div className="cross-compose-shell" style={{'--cross-photo-height':crossPhotoPanelHeight,'--cross-workspace-top':`${containerRef.current?.getBoundingClientRect().top??56}px`} as React.CSSProperties}>
+        <div className="cross-compose-shell" style={{'--cross-photo-height':crossPhotoPanelHeight,'--cross-workspace-top':`${containerRef.current&&gridRootRef.current?containerRef.current.getBoundingClientRect().top-gridRootRef.current.getBoundingClientRect().top:56}px`} as React.CSSProperties}>
         <ComposeStudio
           image={composeState.img}
           /* 影片不給梯形（見 ComposeStudio 的 hideKeystone），其餘完全一樣 */
@@ -15430,7 +15434,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                       e.stopPropagation();
                       crossPageAction(pages.length-1,'right');
                     }}
-                    className="cross-page-plus flex-shrink-0 w-10 h-10 ml-[18px] cursor-pointer" data-cross-native-page="plus"
+                    className="cross-page-plus flex-shrink-0 w-10 h-10 ml-[14px] cursor-pointer" data-cross-native-page="plus"
                     title="新增一頁"
                   >
                     <Plus size={20} />
@@ -16342,7 +16346,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
       <PanelWarmup scope="跨頁" ready={draftReady && containerMeasured} jobs={[
         { id: 'text', render: () => <TextEditorPanel layer={WARM_TEXT} initialTab="font" crosspageFixedFontTabs onChange={() => {}} /> },
-        ...['layout', 'add:shape', 'color', 'motion', 'add:symbol', ...Object.keys(tabPanels).filter(k => k.startsWith('photo:'))].filter(id => id !== activeTab).map(id => ({ id, render: () => tabPanels[id]?.() })),
+        ...['add:symbol', ...Object.keys(tabPanels).filter(k => k.startsWith('photo:'))].map(id => ({ id, render: () => tabPanels[id]?.() })),
       ]} />
       {/* 頁面順序模式：每一頁正下方的握把與刪除鍵（貼在畫面上，不受畫布裁切影響） */}
       <div data-cross-page-control-layer className={`cross-page-control-layer ${crossPageButtonsVisible?'cross-page-controls-in':'cross-page-controls-out'}`}>

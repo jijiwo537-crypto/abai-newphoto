@@ -753,7 +753,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
               <div className="flex gap-2 mx-auto pr-6">
               {ASPECT_PRESETS.map(a => (
                 <button
-                  key={a.id}
+                  key={a.id} data-compose-chip={geo.aspect === a.id ? 'on' : 'off'}
                   onClick={() => applyAspect(a.id)}
                   className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border transition-[background-color,color,border-color] duration-200 ${
                     geo.aspect === a.id
@@ -772,7 +772,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             <div className="w-full flex items-center gap-3 px-5 -translate-y-1">
                 <button
                   onClick={() => setGeo({ quarter: (geo.quarter + 3) % 4 })}
-                  aria-label="逆時針旋轉 90 度"
+                  data-compose-chip="off" aria-label="逆時針旋轉 90 度"
                   className="w-12 h-11 shrink-0 rounded-full bg-white/[0.06] border border-white/10 text-white/70 hover:text-white flex items-center justify-center"
                 >
                   <Icon name="rotate_left" className="text-xl" />
@@ -780,7 +780,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                 {tickSlider(geo.angle, -45, 45, 1, v => setGeo({ angle: v }))}
                 <button
                   onClick={() => setGeo({ quarter: (geo.quarter + 1) % 4 })}
-                  aria-label="順時針旋轉 90 度"
+                  data-compose-chip="off" aria-label="順時針旋轉 90 度"
                   className="w-12 h-11 shrink-0 rounded-full bg-white/[0.06] border border-white/10 text-white/70 hover:text-white flex items-center justify-center"
                 >
                   <Icon name="rotate_right" className="text-xl" />
@@ -792,7 +792,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             <div className="w-full h-full relative">
               <div className="absolute left-0 right-0 flex justify-center gap-2 px-4 [&>*]:shrink-0" style={{ top: BUTTON_ROW_TOP }}>
               <button
-                onClick={() => setGeo({ flipH: !geo.flipH })}
+                data-compose-chip={geo.flipH ? 'on' : 'off'} onClick={() => setGeo({ flipH: !geo.flipH })}
                 className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border flex items-center gap-1.5 transition-[background-color,color,border-color] duration-200 ${
                   geo.flipH ? 'bg-white text-black border-white' : 'bg-white/[0.06] text-white/60 border-white/10'
                 }`}
@@ -800,7 +800,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                 <Icon name="flip" className="text-base" />水平翻轉
               </button>
               <button
-                onClick={() => setGeo({ flipV: !geo.flipV })}
+                data-compose-chip={geo.flipV ? 'on' : 'off'} onClick={() => setGeo({ flipV: !geo.flipV })}
                 className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border flex items-center gap-1.5 transition-[background-color,color,border-color] duration-200 ${
                   geo.flipV ? 'bg-white text-black border-white' : 'bg-white/[0.06] text-white/60 border-white/10'
                 }`}
@@ -815,10 +815,10 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             keystoneAxis === null ? (
               <div className="w-full h-full relative">
               <div className="absolute left-0 right-0 flex justify-center gap-2 px-4 [&>*]:shrink-0" style={{ top: BUTTON_ROW_TOP }}>
-                <button onClick={() => setKeystoneAxis('v')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
+                <button data-compose-chip="off" onClick={() => setKeystoneAxis('v')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
                   垂直
                 </button>
-                <button onClick={() => setKeystoneAxis('h')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
+                <button data-compose-chip="off" onClick={() => setKeystoneAxis('h')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
                   水平
                 </button>
               </div>

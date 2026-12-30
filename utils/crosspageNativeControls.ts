@@ -10,7 +10,7 @@ type ClipRect={x:number;y:number;w:number;h:number};
 type PageGlass={
   show(o:{group:string;items:unknown[];animate:boolean;clip?:ClipRect;scroller?:ClipRect&{left:number}}):Promise<{system?:boolean}|void>;
   hide(o:{group:string;animate:boolean}):Promise<void>;
-  reposition(o:{group:string;frames:Frame[];clip?:ClipRect;scroller?:ClipRect&{left:number};slide?:{from:Record<string,[number,number]>;duration:number;startedAt:number;curve:readonly number[]}}):Promise<{system?:boolean}|void>;
+  reposition(o:{group:string;frames:Frame[];clip?:ClipRect;scroller?:ClipRect&{left:number};slide?:{from:Record<string,[number,number]>;duration:number;curve:readonly number[]}}):Promise<{system?:boolean}|void>;
   addListener(ev:'tap', cb:(d:{group:string;id:string})=>void):Promise<{remove:()=>void}>;
   addListener(ev:'pageDrag', cb:(d:{group:string;id:string;phase:string;x:number})=>void):Promise<{remove:()=>void}>;
 };
@@ -61,7 +61,7 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
     refresh.current=schedule;followNow=()=>measure(true);const mine=followNow;refreshNow=()=>{signature='';schedule();};
     slideNow=from=>{
       const to=controlCentres(root.current),off:Record<string,[number,number]>={};for(const [id,p] of from){const q=to.get(id);if(q&&Math.hypot(p[0]-q[0],p[1]-q[1])>.05)off[id]=[p[0]-q[0],p[1]-q[1]];}
-      measure(true,{from:off,duration:CROSS_SHEET_MS,startedAt:Date.now(),curve:CROSS_SHEET_CURVE});
+      measure(true,{from:off,duration:CROSS_SHEET_MS,curve:CROSS_SHEET_CURVE});
     };
     const tick=()=>{raf=0;measure(false);};
     const measure=(now:boolean,slide?:Parameters<PageGlass['reposition']>[0]['slide'])=>{

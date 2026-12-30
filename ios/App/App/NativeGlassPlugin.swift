@@ -751,6 +751,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "dialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sheetFast", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "reposition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "haltScroll", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "glideTo", returnType: CAPPluginReturnPromise),
@@ -1869,24 +1870,45 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// 還在滑的時候要做別的事（刪頁、排頁）：讓系統停在現在這裡
     @objc func haltScroll(_ call: CAPPluginCall) { DispatchQueue.main.async { if let s = self.scroller, s.isDecelerating { s.setContentOffset(s.contentOffset, animated: false) }; call.resolve() } }
-    /// 欄位開關：頁面由網頁的合成器縮放，按鈕已經擺在終點，這裡用同一條曲線、同一個開始時間從剛剛的位置滑過去。
+    /// 欄位開關：頁面由系統動畫縮放（ABAISheetClock），按鈕已經擺在終點；這裡用同一條曲線、頁面動畫真正的開始時間從剛剛的位置滑過去。
     /// 位移是「加上去」的（isAdditive），中途系統捲動改了中心也不會打架。
     private func slideControls(_ o: [String: Any], in box: UIView, _ group: String) {
-        guard let from = o["from"] as? [String: Any], !UIAccessibility.isReduceMotionEnabled else { return }
-        func d(_ k: String) -> Double { (o[k] as? NSNumber)?.doubleValue ?? 0 }
-        let duration = d("duration") / 1000, passed = max(0, min(duration, Date().timeIntervalSince1970 - d("startedAt") / 1000))
+        guard let from = o["from"] as? [String: Any], !UIAccessibility.isReduceMotionEnabled, let web = bridge?.webView else { return }
+        let duration = ((o["duration"] as? NSNumber)?.doubleValue ?? 0) / 1000
         let c = (o["curve"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.floatValue }
         guard duration > 0 else { return }
+        var moves: [(CALayer, CGPoint)] = []
         for (id, value) in from {
             guard let p = (value as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), p.count == 2, let b = buttons[group]?[id], let v = outer(b, in: box) else { continue }
-            let a = CABasicAnimation(keyPath: "position")
-            a.isAdditive = true
-            a.fromValue = CGPoint(x: p[0], y: p[1]); a.toValue = CGPoint.zero
-            a.duration = duration
-            a.beginTime = v.layer.convertTime(CACurrentMediaTime(), from: nil) - passed
-            a.timingFunction = c.count == 4 ? CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3]) : CAMediaTimingFunction(name: .easeOut)
-            if #available(iOS 15.0, *) { a.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) }
-            v.layer.add(a, forKey: "sheetSlide")
+            moves.append((v.layer, CGPoint(x: p[0], y: p[1])))
+            #if DEBUG
+            if id == "plus" { ABAISheetClock.shared.plusLayer = v.layer }
+            #endif
+        }
+        func add(_ at: CFTimeInterval) {
+            for (l, p) in moves {
+                let a = CABasicAnimation(keyPath: "position")
+                a.isAdditive = true; a.fromValue = p; a.toValue = CGPoint.zero; a.duration = duration
+                a.beginTime = l.convertTime(at, from: nil); a.fillMode = .backwards   // 頁面還沒開始動之前停在原地
+                a.timingFunction = c.count == 4 ? CAMediaTimingFunction(controlPoints: c[0], c[1], c[2], c[3]) : CAMediaTimingFunction(name: .easeOut)
+                a.preferredFrameRateRange = ABAISheetClock.fast
+                l.add(a, forKey: "sheetSlide")
+            }
+        }
+        add(CACurrentMediaTime() + 1)
+        ABAISheetClock.shared.follow(web.layer, duration: duration) { add($0) }
+    }
+    /// sheetFast({ ms })：欄位升降剛開始 → 讓系統用 120 播
+    @objc func sheetFast(_ call: CAPPluginCall) {
+        let ms = call.getDouble("ms") ?? 320
+        DispatchQueue.main.async {
+            #if DEBUG
+            let k = ABAISheetClock.shared
+            if call.getBool("reset") == true { k.resetStats(); call.resolve(); return }
+            if call.getBool("read") == true { call.resolve(["found": k.found, "was": Double(k.wanted), "kinds": k.kinds, "samples": k.samples.map { [$0.at, Double($0.page), Double($0.plus)] }]); return }
+            #endif
+            if let web = self.bridge?.webView, !UIAccessibility.isReduceMotionEnabled { ABAISheetClock.shared.follow(web.layer, duration: ms / 1000) }
+            call.resolve()
         }
     }
     @objc func reposition(_ call: CAPPluginCall) {
@@ -3133,8 +3155,9 @@ final class ABAICrosspageMotionBar: UIView {
     var onSlide: ((Double, Bool) -> Void)?
     private let glass = ABAIGlass.view(radius: 28, interactive: false, dark: true, darkAlpha: 0.6)
     private let play = ABAIPressButton(type: .custom), replay = ABAIPressButton(type: .custom)
-    private let name = UILabel(), value = UILabel(), slider = ABAIThinSlider()
+    private let name = UILabel(), value = UILabel(), slider = UISlider()
     private var unit = 1.0, digits = 1, step = 1.0, playing: Bool?
+    private static let thin: CGFloat = 0.62
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -3153,6 +3176,9 @@ final class ABAICrosspageMotionBar: UIView {
         replay.tintColor = UIColor(white: 1, alpha: 0.7); replay.layer.borderColor = UIColor(white: 1, alpha: 0.15).cgColor
         name.textColor = UIColor(red: 0x88 / 255, green: 0x88 / 255, blue: 0x88 / 255, alpha: 1)
         value.textColor = .white; value.textAlignment = .right
+        /* 系統自己的滑桿：按住時圓鈕會變成透明玻璃。整支等比縮小，線和圓鈕都細，按著的效果不變（12/31 使用者） */
+        slider.minimumTrackTintColor = .white; slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.2)
+        slider.transform = CGAffineTransform(scaleX: Self.thin, y: Self.thin)
         slider.accessibilityIdentifier = "crosspage-motion-hold"
         slider.addAction(UIAction { [weak self] _ in self?.slid(false) }, for: .valueChanged)
         slider.addAction(UIAction { [weak self] _ in self?.slid(true) }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -3192,7 +3218,8 @@ final class ABAICrosspageMotionBar: UIView {
         let x: CGFloat = 120, w = max(40, bounds.width - x - 16), top = (h - 39) / 2
         name.frame = CGRect(x: x, y: top, width: w * 0.6, height: 15)
         value.frame = CGRect(x: x + w * 0.6, y: top, width: w * 0.4 + 1, height: 15)   // 字距讓最後一個字右邊多 1 點
-        slider.frame = CGRect(x: x, y: top + 31 - 16, width: w, height: 32)
+        slider.bounds = CGRect(x: 0, y: 0, width: w / Self.thin, height: 44 / Self.thin)   // 看起來細，手指按得到的高度仍是 44
+        slider.center = CGPoint(x: x + w / 2, y: top + 31)
     }
 }
 
@@ -3204,23 +3231,6 @@ final class ABAIPressButton: UIButton {
     } }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -4, dy: -4).contains(p) }
 }
-/// App 共用的滑桿外觀：2 點細線（#333）、14 點白圓點
-final class ABAIThinSlider: UISlider {
-    private static func dot(_ d: CGFloat, _ box: CGFloat, _ c: UIColor) -> UIImage { UIGraphicsImageRenderer(size: CGSize(width: box, height: box)).image { _ in c.setFill(); UIBezierPath(ovalIn: CGRect(x: (box - d) / 2, y: (box - d) / 2, width: d, height: d)).fill() } }
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        let line = UIColor(red: 0x33 / 255, green: 0x33 / 255, blue: 0x33 / 255, alpha: 1)
-        let bar = UIGraphicsImageRenderer(size: CGSize(width: 3, height: 2)).image { _ in line.setFill(); UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 3, height: 2), cornerRadius: 1).fill() }.resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 1, bottom: 0, right: 1))
-        for s in [UIControl.State.normal, .highlighted, .disabled] { setThumbImage(Self.dot(14, 14, .white), for: s); setMinimumTrackImage(bar, for: s); setMaximumTrackImage(bar, for: s) }
-    }
-    required init?(coder: NSCoder) { nil }
-    override func trackRect(forBounds b: CGRect) -> CGRect { CGRect(x: 0, y: (b.height - 2) / 2, width: b.width, height: 2) }
-    override func thumbRect(forBounds b: CGRect, trackRect t: CGRect, value: Float) -> CGRect {
-        let f = CGFloat((value - minimumValue) / max(0.0001, maximumValue - minimumValue))
-        return CGRect(x: f * (b.width - 14), y: (b.height - 14) / 2, width: 14, height: 14)
-    }
-}
-
 /// 欄位右上角叉叉的底：深灰圓＋上下較亮的細邊
 final class ABAICircleRim: UIView {
     private let face = CALayer()
