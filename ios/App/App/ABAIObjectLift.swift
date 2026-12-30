@@ -243,7 +243,7 @@ final class ABAIObjectLift {
         points = p; starts = s; from = cfg; moved = false; k = 1; held = nil
         if let g = cfg.grip { mode = g.side == nil ? .corner : .side; points = [p[0]]; starts = [s[0]] } else if p.count >= 2 { mode = .pinch; d0 = max(1, dist(s)); a0 = angle(s) } else { mode = .drag }
         if link == nil {
-            let l = CADisplayLink(target: Ticker { [weak self] in self?.step($0); self?.paint(false) }, selector: #selector(Ticker.tick(_:)))
+            let l = CADisplayLink(target: Ticker { [weak self] l in self?.took("算位置") { self?.step(l) }; self?.took("重畫") { self?.paint(false) } }, selector: #selector(Ticker.tick(_:)))
             l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
             l.add(to: .main, forMode: .common); link = l; warm = 3
         }
@@ -270,12 +270,18 @@ final class ABAIObjectLift {
     /// 正在拉把手；touching＝這時候按著幾根手指
     private var gripping: Bool { mode == .corner || mode == .side }
     private var touching = 1
+    /// 專業測試：自動走的時候，哪一步佔住主執行緒最久（毫秒）
+    private var spent: [String: Double] = [:]
+    private func took(_ what: String, _ run: () -> Void) {
+        guard drive != nil else { run(); return }
+        let t0 = CACurrentMediaTime(); run(); spent[what] = max(spent[what] ?? 0, (CACurrentMediaTime() - t0) * 1000)
+    }
     private func apply() {
         speed.add(CACurrentMediaTime() * 1000, points)
         let u = unitsPerPoint
         if mode == .drag {
             let dx = Double(points[0].x - starts[0].x) * u, dy = Double(points[0].y - starts[0].y) * u
-            if !moved { if hypot(dx, dy) <= cfg.slop { return }; moved = true; onMoved?() }
+            if !moved { if hypot(dx, dy) <= cfg.slop { return }; moved = true; took("現身") { onMoved?() } }
             var cx = from.cx + dx, cy = from.cy + dy, lit: [ABAIObjectGesture.Guide] = []
             if let c = cfg.cell { (cx, cy) = cellCentre(c, dx: dx, dy: dy, k: 1) } else if cfg.snap, !speed.fast {
                 let r = ABAIObjectGesture.move(cfg.lines, cx: cx, cy: cy, ext: extent(from.w, from.h, from.rot), reach: max(0.75, u * 4), held: held)
@@ -284,7 +290,7 @@ final class ABAIObjectLift {
             cfg.cx = cx; cfg.cy = cy; show(lit)
         } else if gripping, let g = cfg.grip {
             let dx = Double(points[0].x - starts[0].x) * u, dy = Double(points[0].y - starts[0].y) * u, x = g.fx + dx, y = g.fy + dy, snap = cfg.snap && !speed.fast
-            if !moved { if hypot(dx, dy) <= u * 0.5 { return }; moved = true; onMoved?() }
+            if !moved { if hypot(dx, dy) <= u * 0.5 { return }; moved = true; took("現身") { onMoved?() } }
             if mode == .corner {
                 let r = ABAIObjectGesture.corner(g, x: x, y: y, snap: snap); grown *= r.k / k; k = r.k
                 cfg.w = from.w * k; cfg.h = from.h * k; cfg.cx = g.px + (from.cx - g.px) * k; cfg.cy = g.py + (from.cy - g.py) * k; show(r.guides)
@@ -295,7 +301,7 @@ final class ABAIObjectLift {
             askRedraw()
         } else if mode == .pinch, points.count >= 2 {
             let d = max(1, dist(points)), turn = angle(points) - a0
-            if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true; onMoved?() }
+            if !moved { if abs(d - d0) < 2, abs((turn + 540).truncatingRemainder(dividingBy: 360) - 180) < 2 { return }; moved = true; took("現身") { onMoved?() } }
             let lo = from.kMin, hi = max(from.kMin, from.kMax)
             var q = min(hi, max(lo, d / d0)), lit: [ABAIObjectGesture.Guide] = []
             let rot = cfg.cell == nil ? ABAIObjectGesture.rotation(base: from.rot, travel: turn).rotation : from.rot
@@ -333,7 +339,7 @@ final class ABAIObjectLift {
     // MARK: 對齊線
 
     private func show(_ g: [ABAIObjectGesture.Guide]) {
-        if g.count > guides.count { snaps += 1; onSnap?() }
+        if g.count > guides.count { snaps += 1; took("震動") { onSnap?() } }
         guard g != guides || !g.isEmpty else { return }
         guides = g
         guard let h = host, cfg.cw > 0, cfg.ch > 0 else { return }
@@ -367,7 +373,7 @@ final class ABAIObjectLift {
     var drive: Drive?
     private func step(_ l: CADisplayLink) {
         if var d = drive {
-            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0) } else { d.gaps.append(now - d.last) }; d.last = now
+            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); spent = [:] } else { d.gaps.append(now - d.last) }; d.last = now
             let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
             let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
             drive = d; move(p)
@@ -375,7 +381,7 @@ final class ABAIObjectLift {
             if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
             if t >= 1 {
                 drive = nil; let g = d.gaps.sorted(), sum = g.reduce(0, +)
-                let w = mix?.slow; d.done(["wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+                let w = mix?.slow; d.done(["spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
             } else { drive = d }
             return
         }
