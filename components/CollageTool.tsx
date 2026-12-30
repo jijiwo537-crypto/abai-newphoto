@@ -1363,6 +1363,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const [selectedPatternSide, setSelectedPatternSide] = useState<'image' | 'mask'>('image');
   const [colorPickerTarget, setColorPickerTarget] = useState<string | null>(null); 
   const [maskImageState, setMaskImageState] = useState<any>(null);
+  const maskImageLatest = useRef<any>(null); maskImageLatest.current = maskImageState;
   /** 自訂遮罩的網址要活到草稿真正寫入；過早 revoke 會讓下一次自動保存讀不到。 */
   const maskDraftUrlRef = useRef<string | null>(null);
   const [imageTransform, setImageTransform] = useState({ x: 0, y: 0, w: 0, h: 0 });
@@ -8791,6 +8792,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const drop = (im: unknown) => { if (im instanceof HTMLImageElement) im.removeAttribute('src'); };
     try { for (const im of decodedRegionPhotos.current.values()) drop(im); decodedRegionPhotos.current.clear(); } catch { /* 放不掉就算了 */ }
     try { for (const o of objectsRef.current) drop((o as any).img); } catch { /* 放不掉就算了 */ }
+    drop(maskImageLatest.current?.img);   // 當遮罩用的那張照片（原尺寸，一張約 47MB）
   }, []);
   const isLargeEditedPhotoExport = (area: number) =>
     area > 8_000_000 && !!photoRegionRef.current?.photos.some(photo => hasPhotoFx(photo.fx as PhotoFx | undefined));
