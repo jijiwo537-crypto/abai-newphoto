@@ -191,6 +191,9 @@ export const NativeGallery: React.FC<{
   const visibleItems = useMemo(() => !noAlpha ? items
     : items.filter(a => !a.maybeAlpha || (canCheckAlpha ? alphaFlags[a.id] === false : true)),
   [items, noAlpha, alphaFlags, canCheckAlpha]);
+  /** 還在查是不是去背圖的張數 */
+  const waiting = useMemo(() => noAlpha && canCheckAlpha ? items.reduce((n, a) => n + (a.maybeAlpha && alphaFlags[a.id] === undefined ? 1 : 0), 0) : 0, [items, noAlpha, alphaFlags, canCheckAlpha]);
+  const [pageTick, setPageTick] = useState(0);
   const [picked, setPicked] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
   const [shake, setShake] = useState(0);
@@ -256,7 +259,7 @@ export const NativeGallery: React.FC<{
     return () => { cancelAnimationFrame(r); el?.removeEventListener('transitionend', end); };
   }, [closing, onClose]);
 
-  useLayoutEffect(() => { setThumbSource(api); }, [api]);
+  useLayoutEffect(() => { setThumbSource(api); return () => setThumbSource(null); }, [api]);
   /* 滑上來之前先等第一屏的縮圖都準備好（預熱過的話幾乎是立刻），最多等 0.1 秒（點了就要有反應；超過就先滑上來、縮圖淡入）——
      使用者看到的相簿一出來就是完整的，不是一片灰再一格一格出現 */
   useLayoutEffect(() => {
@@ -287,6 +290,24 @@ export const NativeGallery: React.FC<{
     return () => { alive = false; };
   }, [api, accessAttempt]);
 
+  /* 哪些是去背圖：照順序一小批一小批查，查好一批就出現一批。以前一頁 150 張全部查完才一次出現，去背檔多的相簿會空白很久 */
+  const alphaQueue = useRef<string[]>([]), alphaBusy = useRef(false), alphaKnown = useRef(new Set<string>());
+  const checkAlpha = useCallback((ids: string[], reset: boolean) => {
+    if (reset) alphaQueue.current = [];
+    alphaQueue.current.push(...ids.filter(id => !alphaKnown.current.has(id)));
+    if (alphaBusy.current || !api.alphaFlags) return;
+    alphaBusy.current = true;
+    void (async () => {
+      while (alphaQueue.current.length && !closedRef.current) {
+        const part = alphaQueue.current.splice(0, 24);
+        // 查不到就當作不是去背圖（不能讓照片永遠不出現）
+        const flags = await api.alphaFlags!({ ids: part }).then(r => r.flags, () => ({} as Record<string, boolean>));
+        for (const id of part) { alphaKnown.current.add(id); flags[id] ??= false; }
+        setAlphaFlags(prev => ({ ...prev, ...flags }));
+      }
+      alphaBusy.current = false;
+    })();
+  }, [api]);
   const loadPage = useCallback(async (reset: boolean) => {
     if (loadingRef.current && !reset) return;
     loadingRef.current = true;
@@ -302,20 +323,14 @@ export const NativeGallery: React.FC<{
       if (reset && album.id === 'recents') rememberFirstPage(filter, r);
       setItems(prev => reset ? r.items : [...prev, ...r.items]);
       if (noAlpha && api.alphaFlags) {
-        const ids = r.items.filter(a => a.maybeAlpha).map(a => a.id);
-        if (ids.length) api.alphaFlags({ ids }).then(({ flags }) => {
-          if (gen === genRef.current) setAlphaFlags(prev => ({ ...prev, ...flags }));
-        }).catch(() => {
-          // 查不到就當作不是去背圖（不能讓照片永遠不出現）
-          if (gen === genRef.current) setAlphaFlags(prev => ({ ...prev, ...Object.fromEntries(ids.map(id => [id, false])) }));
-        });
+        checkAlpha(r.items.filter(a => a.maybeAlpha).map(a => a.id), reset);
       }
     } catch {
       if (gen === genRef.current && reset) { setItems([]); setTotal(0); setLoadFailed(true); }
     } finally {
-      if (gen === genRef.current) loadingRef.current = false;
+      if (gen === genRef.current) { loadingRef.current = false; setPageTick(n => n + 1); }
     }
-  }, [api, album.id, filter, items.length, noAlpha]);
+  }, [api, album.id, filter, items.length, noAlpha, checkAlpha]);
 
   const ok = status === 'authorized' || status === 'limited';
 
@@ -349,11 +364,13 @@ export const NativeGallery: React.FC<{
     const el = sentinelRef.current;
     if (!el || !ok) return;
     const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && total > items.length) void loadPage(false);
+      if (e.isIntersecting && total > items.length && waiting < 24) void loadPage(false);
     }, { root: scrollRef.current, rootMargin: '1200px 0px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [ok, total, items.length, loadPage]);
+    /* pageTick：上一頁剛好還在載入時會被擋下，載完要再看一次，不然就停在那裡。
+       waiting：還有一堆在查去背時先不要一直往下翻（不然整本相簿都排進去查，前面的等不到） */
+  }, [ok, total, items.length, loadPage, pageTick, waiting < 24]);
 
   const finish = useCallback(async (ids: string[]) => {
     if (!ids.length || exportingRef.current) return;
@@ -647,7 +664,7 @@ export const NativeGallery: React.FC<{
             <>
               <div className="grid grid-cols-3 gap-[2px]">
                 {visibleItems.map(a => <Cell key={a.id} a={a} order={order.get(a.id) ?? 0} multi={multi} onTap={onTap} raw={rawSet.has(a.id)} />)}
-                {total < 0 && Array.from({ length: 24 }, (_, i) => (
+                {(total < 0 || visibleItems.length < 18 && waiting > 0) && Array.from({ length: total < 0 ? 24 : Math.min(waiting, 18 - visibleItems.length) }, (_, i) => (
                   <span key={`s${i}`} className="abg-cell"><span className="skel" style={{ animationDelay: `${(i % 6) * 60}ms` }} /></span>
                 ))}
               </div>

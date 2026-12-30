@@ -836,14 +836,12 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     setFacingMode(prev => prev === 'user' ? 'environment' : 'user');
   };
 
-  /** 刻度轉盤：同一格只算一次。App 裡每一格都有段落感（網頁版保持安靜）：
-   *  曝光每 0.1 EV 一下、整數 EV 和 0 明顯一點；白平衡每 100K 一下、整千和預設 5500K 明顯一點；到頭是擋塊 */
+  /** 刻度轉盤：同一格只算一次。震動跟構圖的角度刻度完全一樣：每一格一小下，回到預設值（曝光 0、白平衡 5500K）明顯一下 */
   const triggerCameraTick = useCallback((control: 'kelvin' | 'exposure', index: number) => {
     const key = `${control}:${index}`;
     if (lastCameraTickRef.current === key) return;
     lastCameraTickRef.current = key;
-    if (control === 'exposure') dialHaptic(index, 21, index % 10 === 0);
-    else { const k = 2500 + index * 100; dialHaptic(index, 66, k % 1000 === 0 || k === 5500); }
+    dialHaptic(control === 'exposure' ? index === EV_MAX * 10 : 2500 + index * 100 === 5500);
   }, []);
 
   /** 目前鏡頭的等效焦段（小框構圖的焦段＝這個 × 框的倍率） */

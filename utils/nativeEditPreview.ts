@@ -55,9 +55,9 @@ const diag = { eligible: false, path: false, zoomOK: false, zoomEnds: 0, seq: 0,
 const mark = (what: string, ms: number) => { const t = (globalThis as any).__abaiEditTrace as [number, string, number][] | null | undefined; if (t && t.length < 600) t.push([performance.now(), what, ms]); };
 
 /** 色表直接送 8 位元（原生那邊換成浮點數，數值跟以前在這裡換的逐位元一樣）：一顆從 76 萬字變 19 萬字，拖滑桿每一格都要送一次 */
-function cubeBase64(tex: Uint8Array): string {
+export function cubeBase64(tex: ArrayLike<number> & { subarray(a: number, b?: number): ArrayLike<number> }): string {
   let bin = '';
-  for (let i = 0; i < tex.length; i += 0x8000) bin += String.fromCharCode(...tex.subarray(i, i + 0x8000));
+  for (let i = 0; i < tex.length; i += 0x8000) bin += String.fromCharCode.apply(null, tex.subarray(i, i + 0x8000) as number[]);
   return btoa(bin);
 }
 
@@ -65,6 +65,14 @@ function cubeBase64(tex: Uint8Array): string {
 export const nativeEditShown = () => diag.shown;
 /** 這一刻手指由原生直接接（照片是原生在畫，而且原生說它準備好了） */
 export const nativeEditZooms = () => diag.shown && diag.zoomOK;
+/** 拖曲線由原生接手（120 格）：begin 成功後網頁不動，放手 take 拿最後的控制點，網頁畫好自己的曲線再 done */
+export interface NativeCurveApi {
+  curveFilm(o: { key: string; size: number; data: string }): Promise<{ ok: boolean }>;
+  curveBegin(o: Record<string, unknown>): Promise<{ ok: boolean; why?: string }>;
+  curveTake(o?: { cube?: boolean }): Promise<{ ok: boolean; points?: { x: number; y: number }[]; cube?: string }>;
+  curveDone(): Promise<void>;
+}
+export const nativeCurve = () => nativePlugin<NativeCurveApi>('NativePreview').catch(() => null);
 /** 手指按在預覽區的按鈕上：請原生這次別把它當成移動照片 */
 export const nativeEditZoomVeto = () => { if (nativeEditZooms()) void nativePlugin<Api>('NativePreview').then(a => a?.zoomVeto()).catch(() => {}); };
 /* 12/26：拖滑桿時照片一秒只更新 15 次（手指是 60）。以前一版顏色要整趟走完（背景烤 18ms → 送 → 原生畫 → 上屏後再等兩格才通知）才開始烤下一版，一趟約 65ms。
@@ -231,7 +239,7 @@ export function useNativeEditPreview(o: {
       s.bakeDone = no;
       if (!tex) { if (live) unpunch(); return; }   // 濾鏡資料還沒好：先讓網頁畫
       diag.bakes++; diag.bakeMs = Math.round(performance.now() - t0); if (live) { diag.liveBakes++; diag.liveBakeMax = Math.max(diag.liveBakeMax, diag.bakeMs); }
-      s.cube64 = cubeBase64(tex); s.cubeSig = sig; s.cubeId++;
+      s.cube64 = cubeBase64(tex); s.cubeSig = sig; s.cubeId++; if ((globalThis as any).__abaiCurveQA) (globalThis as any).__abaiEditCube = s.cube64;
     }
     const tPrep = performance.now(), cv = o.canvas(); if (!cv) { if (live) unpunch(); return; }
     const pr = screenRect(cv), r = { ...pr, right: pr.left + pr.width, bottom: pr.top + pr.height }; if (!(r.width > 0 && r.height > 0)) return;

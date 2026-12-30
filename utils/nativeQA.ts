@@ -3063,7 +3063,7 @@ async function scenarioPro(run: string) {
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
     { id: 'camera', name: '相機：觀景窗流暢度、快門延遲、RAW', run: cameraProfile },
     { id: 'cameraRecover', name: '相機：對焦自己恢復、被打斷自己回來、變焦平順、照片方向', run: cameraRecover },
-    { id: 'bigLut', name: '匯入 80MB 的 129 階濾鏡檔：讀得進來、顏色對、畫面不卡、記憶體不會衝高；新的內建濾鏡 F23 讀得到', run: async () => {
+    { id: 'bigLut', name: '匯入 80MB 的 129 階濾鏡檔：讀得進來、顏色對、畫面不卡、記憶體不會衝高；內建濾鏡 F20、F23 原生輸出跟濾鏡檔一樣', run: async () => {
       const lines: string[] = []; let ok = true; const say = (v: boolean, t: string) => { if (!v) ok = false; lines.push(`${v ? '✓' : '✗'} ${t}`); };
       const qa = await nativePlugin<any>('ABAIQA').catch(() => null), { importCustomLut, loadCustomLuts, removeCustomLut } = await import('./customLuts'), { fileSrc } = await import('./nativeBridge');
       let source: any, bytes = 0;
@@ -3076,12 +3076,13 @@ async function scenarioPro(run: string) {
         const left = await removeCustomLut(got.entry.id, loadCustomLuts()); say(left.length === before.length, '測試用的濾鏡已刪掉'); } catch (e: any) { say(false, `匯入失敗：${e?.message || e}`); }
       on = false; clearInterval(mem);
       const { loadCameraLut } = await import('./cameraLuts'); const img = await loadCameraLut('./luts/f24.png?v=2').catch(() => null); say(img?.naturalWidth === 512, 'F23 的濾鏡檔讀得到');
-      if (qa?.nativeRender) { try { // 存檔走原生整條輸出：F23 要套得上，而且跟濾鏡檔的顏色一樣
-        const { blobToNativeFile } = await import('./nativeImage'), { loadLut } = await import('./photoFx'); await loadLut('f24', './luts/f24.png?v=2', true);
+      for (const [id, url, name] of [['f24', './luts/f24.png?v=2', 'F23'], ['f25', './luts/f25.png?v=2', 'F24'], ['f21', './luts/f21.webp?v=3', 'F20']]) if (qa?.nativeRender) { try { // 存檔走原生整條輸出：要套得上，而且跟濾鏡檔的顏色一樣
+        const img = await loadCameraLut(url);
+        const { blobToNativeFile } = await import('./nativeImage'), { loadLut } = await import('./photoFx'); await loadLut(id, url, true);
         const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d', { willReadFrequently: true })!, m = g.createImageData(512, 512); for (let i = 0; i < 512 * 512; i++) { const x = i % 512, y = i >> 9; m.data.set([Math.round((x & 63) / 63 * 255), Math.round((y & 63) / 63 * 255), Math.round(((y >> 6) * 8 + (x >> 6)) / 63 * 255), 255], i * 4); } g.putImageData(m, 0, 0);
-        const path = await blobToNativeFile(await new Promise<Blob>((r, j) => c.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png')), 'png'), out = await qa.nativeRender({ path, fx: { lut: 'f24', lutAmount: 100 } }), got = new Image(); got.src = fileSrc(out.path); await got.decode();
-        g.drawImage(got, 0, 0, 512, 512); const a = g.getImageData(0, 0, 512, 512).data; g.drawImage(img!, 0, 0); const b = g.getImageData(0, 0, 512, 512).data; let sum = 0, worst = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) { const d = Math.abs(a[i] - b[i]); sum += d; worst = Math.max(worst, d); } const mean = sum / (512 * 512 * 3); say(mean < 1, `F23 原生輸出跟濾鏡檔差：平均 ${mean.toFixed(2)}、最多 ${worst}（滿分 255）`); c.width = 0;
-      } catch (e: any) { say(false, `F23 原生輸出失敗：${e?.message || e}`); } }
+        const path = await blobToNativeFile(await new Promise<Blob>((r, j) => c.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png')), 'png'), out = await qa.nativeRender({ path, fx: { lut: id, lutAmount: 100 } }), got = new Image(); got.src = fileSrc(out.path); await got.decode();
+        g.drawImage(got, 0, 0, 512, 512); const a = g.getImageData(0, 0, 512, 512).data; g.drawImage(img!, 0, 0); const b = g.getImageData(0, 0, 512, 512).data; let sum = 0, worst = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) { const d = Math.abs(a[i] - b[i]); sum += d; worst = Math.max(worst, d); } const mean = sum / (512 * 512 * 3); say(mean < 1, `${name} 原生輸出跟濾鏡檔差：平均 ${mean.toFixed(2)}、最多 ${worst}（滿分 255）`); c.width = 0;
+      } catch (e: any) { say(false, `${name} 原生輸出失敗：${e?.message || e}`); } }
       return { ok, detail: lines.join('；') }; } },
     { id: 'cameraBurst', name: '相機：連拍 5 張（濾鏡＋日期＋原始檔）、快門多快能再按、觀景窗不卡', run: cameraBurst },
     { id: 'cameraKeep', name: '相機：拍完立刻關掉也不會丟、小圖跟成品同構圖（橫拿、小框、前鏡頭）', run: cameraKeep },
@@ -7230,6 +7231,7 @@ async function scenarioPro(run: string) {
     { const hero = document.querySelector<HTMLImageElement>('.home-hero-art img');
       if (hero && !r.skipped && !res.crash) { for (let w = 0; w < 20 && !(hero.complete && hero.naturalWidth); w++) await sleep(100);
         if (!hero.naturalWidth) { res.ok = false; res.detail += '；✗ 回主頁後主視覺沒畫出來（放掉像素誤傷畫面上那張）'; } } }
+    if (!r.skipped && !res.crash) { const th = (await import('./nativeGallery')).thumbsHeldMB(); if (th > 40) { res.ok = false; res.detail += `；✗ 回主頁後相簿縮圖還留著 ${th}MB（要 ≤40）`; } else if (th) res.detail += `；（相簿縮圖留 ${th}MB）`; }
     { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}；拼圖畫面還在：${!!document.querySelector('[data-creative-stage]')}、跨頁畫面還在：${!!document.querySelector('[data-grid-preview-viewport]')}、分級圖還記著：${JSON.stringify((window as any).__abaiTierHeld?.() ?? null)}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
     const gpuAfter = gpuTraceMB();
     /* 12/24：用過毛玻璃、馬賽克後，回主頁還留著 45～137MB 貼圖 → 從此超過 20MB 就算沒過，並列出是誰的 */

@@ -96,11 +96,8 @@ export function sliderHaptic(prev: number, next: number, min: number, max: numbe
 const rangePrev = new WeakMap<HTMLInputElement, number>();
 export function noteRangeValue(el: HTMLInputElement) { rangePrev.set(el, parseFloat(el.value)); }
 
-/** 刻度轉盤用（相機的曝光、白平衡）：跟編輯頁「構圖角度」轉盤同一種手感 —— 每一格一下柔和、乾淨的輕觸 */
-export function dialHaptic(_index: number, _count: number, _major: boolean) {
-  if (!isNative()) return;
-  haptic('press');
-}
+/** 刻度轉盤（構圖的角度與梯形、相機的曝光與白平衡，全部同一種）：每一格是系統滾輪那種乾脆的一小格，回到預設值明顯一下。沒有聲音 */
+export const dialHaptic = (home: boolean) => haptic(home ? 'detentMajor' : 'dial');
 
 /* App 裡的開關、分頁、選項：點下去就有「選取」的觸感。
    靠屬性自動判斷（aria-pressed、role=tab／switch／radio，或寫了 data-haptic），不必每顆按鈕各自呼叫 */

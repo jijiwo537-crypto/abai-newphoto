@@ -351,9 +351,13 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
         work.async {
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
             var flags: [String: Bool] = [:]
-            fetched.enumerateObjects { a, _, _ in
-                autoreleasepool { flags[a.localIdentifier] = self.assetHasAlpha(a) }
-            }
+            /* 一般大小的同時查 4 張；很大的（1600 萬像素以上，解碼吃記憶體）一張一張來 */
+            var list: [PHAsset] = [], big: [PHAsset] = []; let lock = NSLock()
+            fetched.enumerateObjects { a, _, _ in if a.pixelWidth * a.pixelHeight > 16_000_000 { big.append(a) } else { list.append(a) } }
+            let look = { (a: PHAsset) in autoreleasepool { let f = self.assetHasAlpha(a); lock.lock(); flags[a.localIdentifier] = f; lock.unlock() } }
+            let lanes = min(4, list.count)
+            if lanes > 0 { DispatchQueue.concurrentPerform(iterations: lanes) { n in for i in stride(from: n, to: list.count, by: lanes) { look(list[i]) } } }
+            big.forEach(look)
             for id in ids where flags[id] == nil { flags[id] = false }
             self.saveAlphaCache()
             call.resolve(["flags": flags])
@@ -441,6 +445,14 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
         }
     }
 
+    /// 系統給的縮圖常常比要的大一倍（每張多佔 3～4 倍記憶體）：縮到短邊剛好是要的大小。導入過場用的大圖不動
+    private static func fit(_ img: UIImage, _ size: Int) -> UIImage {
+        let w = img.size.width * img.scale, h = img.size.height * img.scale, k = CGFloat(size) / max(1, min(w, h))
+        guard size <= 512, k < 0.95 else { return img }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true; f.preferredRange = .standard
+        let s = CGSize(width: (w * k).rounded(), height: (h * k).rounded())
+        return UIGraphicsImageRenderer(size: s, format: f).image { c in c.cgContext.interpolationQuality = .high; img.draw(in: CGRect(origin: .zero, size: s)) }
+    }
     @objc func thumbs(_ call: CAPPluginCall) {
         guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
@@ -474,7 +486,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
                 group.enter()
                 let finish: (UIImage?) -> Void = { img in
                     defer { group.leave() }
-                    guard let img = img, let data = img.jpegData(compressionQuality: 0.82) else { return }
+                    guard let img = img, let data = Self.fit(img, size).jpegData(compressionQuality: 0.82) else { return }
                     try? data.write(to: url)
                     lock.lock(); out.append(["id": id, "path": url.path]); lock.unlock()
                     /* 好一張先送一張：同一批裡有張要從 iCloud 下載，別張不用等它 */

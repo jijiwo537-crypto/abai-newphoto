@@ -29,8 +29,8 @@
 .art-compare[aria-pressed=true]{color:white;background:transparent;box-shadow:none;transform:scale(.9)}
 .art-panel{flex:none;height:max(34dvh,300px);background:#0a0a0a;border-top:1px solid #1a1a1a;display:flex;flex-direction:column;min-height:0}
 .art-controls{flex:1;min-height:0;box-sizing:border-box;overflow-y:auto;overscroll-behavior:none;padding:18px 20px 20px;scrollbar-width:none}
-.art-panel nav{display:flex;flex:none;border-bottom:1px solid #1a1a1a;background:#0a0a0a;height:46px;padding:4px 16px 0;box-sizing:border-box;gap:6px}
-.art-panel nav button{flex:1;height:42px;position:relative;display:grid;place-items:center;font-size:12px;font-weight:600;color:#777;transition:color .15s}
+.art-panel nav{display:flex;flex:none;border-bottom:1px solid #1a1a1a;background:#0a0a0a;height:46px;padding:0 16px;box-sizing:border-box;gap:6px}
+.art-panel nav button{flex:1;height:45px;position:relative;display:grid;place-items:center;font-size:12px;font-weight:600;color:#777;transition:color .15s}
 .art-panel nav button[aria-pressed=true]{color:white}
 .art-panel nav button[aria-pressed=true]:after{content:'';position:absolute;bottom:0;left:0;right:0;height:2px;background:#eee}
 .art-chars{display:flex;align-items:center;gap:16px;font-size:12px}.art-chars input{flex:1;min-width:0;background:#111111;border:1px solid #ffffff12;border-radius:6px;padding:7px 10px;color:white;caret-color:white;font-family:monospace;font-size:16px}.art-chars input:focus{outline:1px solid white}

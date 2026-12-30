@@ -417,7 +417,7 @@ export function buildHistogram(src: Samples, ref: Samples): TransferFn {
 export const METHODS = ['mkl', 'reinhard', 'hist'] as const;
 export type Method = typeof METHODS[number];
 export const METHOD_LABEL: Record<Method, string> = {
-  mkl: '標準',
+  mkl: '快速',
   reinhard: '經典',
   hist: '直方圖對齊',
 };

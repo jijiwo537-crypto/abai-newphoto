@@ -357,6 +357,7 @@
 | 開啟畫筆 | Enable stamp brush |
 | 備援 | Fallback |
 | 標準 | Standard |
+| 快速 | Fast |
 | 預設 | Default |
 | 經典 | Classic |
 | 樣式 | Style |

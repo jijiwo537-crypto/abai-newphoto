@@ -815,7 +815,7 @@ return (
             onClick={() => { if (!active) void pickLut(l); }}
             className="flex flex-col items-center gap-2 shrink-0 group w-[64px]"
           >
-            <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
+            <div className="relative w-full h-[76px] look-card bg-[#111] overflow-hidden">
               <div className="absolute inset-0 bg-[#1a1a1a]" />
               <CardThumbFast src={cardSrc} delay={li * 24}
                          cacheKey={`${cardSrc}|lut:${l.id}|${getLoadedLut(l.id)?'ready':'pending'}`}
@@ -873,7 +873,7 @@ return (
             onClick={() => pickEffect(id)}
             className="flex flex-col items-center gap-2 shrink-0 group w-[64px]"
           >
-            <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
+            <div className="relative w-full h-[76px] look-card bg-[#111] overflow-hidden">
               <div className="absolute inset-0 bg-[#1a1a1a]" />
               <CardThumbFast src={cardSrc} delay={fi * 24}
                          cacheKey={`${cardSrc}|fx:${id}`}
@@ -962,7 +962,7 @@ return (
                   return (
                     <button key={id} data-blend-card={id} aria-pressed={active} onClick={() => { if (!active) set({ imgBlend: id === 'normal' ? undefined : id }); }}
                       className="flex flex-col items-center gap-2 shrink-0 group w-[64px]">
-                      <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
+                      <div className="relative w-full h-[76px] look-card bg-[#111] overflow-hidden">
                         <div className="absolute inset-0" style={{ isolation: 'isolate', background: 'linear-gradient(150deg,#ffe08a 0%,#ff7a59 34%,#7a5cff 66%,#16204a 100%)' }}>
                           <div className="absolute inset-0" style={{ mixBlendMode: id }}><CardSourceThumb src={cardSrc} /></div>
                         </div>
@@ -1049,13 +1049,15 @@ import { makeLayout, warmGlyphIconsWhenIdle, SymbolPicker, TextEditorPanel, Shap
 export { symbolFontReady, shapeTexDisabled, warmGlyphIconsWhenIdle, SymbolPicker, TextEditorPanel, ShapeEditorPanel, isPointInImgShape, setCardHighQuality } from './layoutPanels.tsx';
 export { swatchStrip, ColorPickerPage, PolaroidFormatPicker, PolaroidPhotoControls, GapSlider, ScatterKindsPicker, GridShapePicker, ShapeGlyph, SmoothRange, CrossStarIcon, ShapeLineIcon, RadialIcon, VortexIcon, CenteredGlyphIcon, HoleGlyph, SymbolGlyph, ColorPick, TextEditSheet, ImgShapeIcon, PathPatternIcon } from './layoutParts.tsx';
 export { TEXT_GLOW_MAX, type ImageCell, getPreviewVideo, effectStrengthKey, GLOW_COLORS, SOFT_COLORS, shapeLineWidth, WAVE_LIKE_KINDS, stitchWidthForGap, lineOutlineW, strokeLineOutline, LINE_GLOW_CAP, GRID_GLOW_CAP, lineWFromUi, lineWToUi, SHAPE_DEFAULT_LINEW, SHAPE_DEFAULT_RATIO, shapeDefaultColorFor, shapeSupportsStretch, OUTLINE_GLOW_SCALE, shapeGlowToUi, shapeGlowFromUi, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, strokeCapOf, shapeTexAvailable, shapeHasNoDash, arrowShaftUi, arrowResize, type ShapeItem, shapePickerSections, PUZZLE_ITEMS, BUBBLE_ITEMS, SCORE_ITEMS, FANCY_ITEMS, ADD_SHAPE_ITEMS, preDecodeIcon, PATTERN_LINE_ICON_KINDS, TEXT_LINE_HEIGHT, type ImageAdjustPanelProps, IMG_SHAPES, IMG_SHAPE_MAX_ZOOM, clampImgZoom, zoomAboutShapeCenter, imgShapePan, drawImgBase, makeShapeMask, GLOW_BLUR_UNIT, GLOW_EXTENT, makeGlowCanvas, type FloatingImage, shapeDotGrid, drawShapeDotsCanvas, makeShapeItem, makeSymbolItem, SHAPE_PATTERNS, SHAPE_PATTERN_ICON_SIZE, shapePatternIconItem, PATH_PATTERN_ICONS, scatterShapeItems } from '../utils/layoutLogic';
-const CardSourceThumb:React.FC<{src:string}>=({src})=>{
+export const CardSourceThumb:React.FC<{src:string}>=({src})=>{
   const ref=useRef<HTMLCanvasElement|null>(null);
   useLayoutEffect(()=>{
     /* 卡片的底圖跟縮圖共用同一份小圖（見 makeCardThumb）：已經有了就直接畫，不再去讀原圖 */
     const key=previewSrc(src,0),ready=cardSourceThumbCache.get(key);
-    if(ready){ref.current?.getContext('2d')!.drawImage(ready,0,0);return;}
-    let dead=false;const img=getPreviewImg(key);
+    /* 先清乾淨再畫：同一格換照片時，去背圖透明的地方會透出上一張 */
+    const put=(b?:HTMLCanvasElement)=>{const c=ref.current,g=c?.getContext('2d');if(!c||!g)return;g.clearRect(0,0,c.width,c.height);if(b)g.drawImage(b,0,0);};
+    if(ready){put(ready);return;}
+    put();let dead=false;const img=getPreviewImg(key);
     const paint=()=>{
       if(dead||!ref.current||!img.naturalWidth)return;
       let base=cardSourceThumbCache.get(key);
@@ -1066,7 +1068,7 @@ const CardSourceThumb:React.FC<{src:string}>=({src})=>{
         cardSourceThumbCache.set(key,base);
         dropBigPreviewImg(img);
       }
-      ref.current.getContext('2d')!.drawImage(base,0,0);
+      put(base);
     };
     if(img.complete)paint();else img.addEventListener('load',paint,{once:true});
     return()=>{dead=true;img.removeEventListener('load',paint);};
@@ -5141,6 +5143,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
   /* 構圖用的 <video> 是臨時開的：套用、取消、整個離開都要收掉（以前只有套用會收，而且沒真的關） */
   useEffect(() => { const v = composeState?.img; return isVideoEl(v) ? () => releaseVideoEl(v) : undefined; }, [composeState?.img]);
+  /* 構圖用的那張原圖（1200 萬像素約 48MB）：構圖關掉後就用不到了，馬上放掉，不等系統回收 */
+  useEffect(() => { const im = composeState?.img; return im instanceof HTMLImageElement ? () => im.removeAttribute('src') : undefined; }, [composeState?.img]);
   const openComposeFor = (id: string) => {
     const layer = floatingImages.find(f => f.id === id);
     /* 佈局小格不是 floatingImages 圖層。編輯面板會為它建立一個臨時 layer，
@@ -5152,12 +5156,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const cell = layoutHit?.images[selectedIndex];
       if (!cell?.url) return;
       const el = new Image();
-      el.onload = () => setComposeState({
+      el.onload = () => void (el.decode ? el.decode().catch(() => {}) : Promise.resolve()).then(() => setComposeState({
         id: cell.id,
         img: el,
         geo: DEFAULT_GEO,
         cell: { layoutId: selectedLayoutId, index: selectedIndex },
-      });
+      }));
       el.src = cell.url;
       return;
     }
@@ -5177,7 +5181,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       return;
     }
     const el = new Image();
-    el.onload = () => setComposeState({ id, img: el, geo: layer.geo || DEFAULT_GEO });
+    el.onload = () => void (el.decode ? el.decode().catch(() => {}) : Promise.resolve()).then(() => setComposeState({ id, img: el, geo: layer.geo || DEFAULT_GEO }));
     // baked 過就從原圖接續，參數還原成上次的樣子
     el.src = layer.origSrc || layer.src;
   };
@@ -15517,7 +15521,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             </button>
             <div className="flex-1 min-w-0">
               <CompactSlider
-                label="循環間隔"
+                loop label="循環間隔"
                 /* 一般情況顯示 0～100（＝0～20 秒）；有影片時是鎖住的，直接顯示影片長度（秒） */
                 value={pageVideoItems.length ? Number(pageVideoDuration.toFixed(1)) : holdToUi(motionHold)}
                 min={0} max={pageVideoItems.length ? Math.max(1, Math.ceil(pageVideoDuration)) : 100}

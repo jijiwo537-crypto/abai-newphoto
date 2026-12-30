@@ -173,7 +173,14 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
         return ["drawMs": statDrawMs, "waitMs": statWaitMs, "skips": statSkips, "draws": statDraws, "cacheBuilds": statCacheBuilds, "cacheHits": statCacheHits, "cacheMB": colorTex.map { Double($0.width * $0.height * 8) / 1_048_576 } ?? 0]
     }
 
+    #if DEBUG
+    static var qaDraw = 0.0, qaWait = 0.0
+    #endif
     func draw(in view: MTKView) {
+        #if DEBUG
+        let qa0 = CACurrentMediaTime(); _ = currentDrawable; let qa1 = CACurrentMediaTime(); Self.qaWait = max(Self.qaWait, (qa1 - qa0) * 1000)
+        defer { Self.qaDraw = max(Self.qaDraw, (CACurrentMediaTime() - qa1) * 1000) }
+        #endif
         if inFlight >= 2 { redrawPending = true; statSkips += 1; return }
         let t0 = CACurrentMediaTime()
         guard let src = source, let drawable = currentDrawable,
@@ -353,6 +360,11 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "curveFilm", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "curveBegin", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "curveTake", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "curveDone", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "curvePlay", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "zoomOff", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "zoomVeto", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "zoomTouch", returnType: CAPPluginReturnPromise),
@@ -378,7 +390,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.view == nil {
                 guard let v = ABAIMetalView.make(frame: .zero) else { call.reject("這台裝置沒有 Metal"); return }
                 parent.insertSubview(v, belowSubview: web)
-                v.onDrawn = { [weak self] s in self?.zoomBaseDrawn(s); guard let me = self else { return }; me.notifyListeners("drawn", data: ["seq": s, "zoomOK": me.zoomCfg?.on == true && me.view?.zoomable == true]) }
+                v.onDrawn = { [weak self] s in self?.zoomBaseDrawn(s); guard let me = self else { return }; if me.curve != nil { me.curveStat["draws", default: 0] += 1; if s == me.curveSeq { return } }; me.curveSeq = s; me.notifyListeners("drawn", data: ["seq": s, "zoomOK": me.zoomCfg?.on == true && me.view?.zoomable == true]) }
                 self.view = v
             }
             /* 局部陰影亮部要的底圖這邊沒有（網頁以為傳過了）：什麼都不改、請網頁連底圖再送一次（不能先畫一張沒有陰影亮部的） */
@@ -439,7 +451,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func hide(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            self.dropZoom()
+            self.dropZoom(); self.curveDrop()
             self.view?.removeFromSuperview()
             self.view = nil
             self.bgView?.removeFromSuperview(); self.bgView = nil
@@ -487,7 +499,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
                 let r = NativeCollageLayerPlugin.TouchTap(target: nil, action: nil)
                 r.onTouches = { [weak self, weak web] phase, touches in
                     guard let self = self, let web = web else { return }
-                    for t in touches { self.zoomFinger(phase, ObjectIdentifier(t), t.location(in: web), t.timestamp) }
+                    for t in touches { self.curveFinger(phase, ObjectIdentifier(t), t.location(in: web)); self.zoomFinger(phase, ObjectIdentifier(t), t.location(in: web), t.timestamp) }
                 }
                 r.onReset = { [weak self] in self?.zoomReset() }
                 web.addGestureRecognizer(r); zoomRec = r
@@ -495,6 +507,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     private func zoomReset() {
+        curvePts = [:]; curveLift()
         if !zoomPts.isEmpty { zoomPts = [:]; zoomOrder = []; zoom.fingers([], CACurrentMediaTime()); zoomRun() }
         zoomDenied = false
     }
@@ -612,6 +625,153 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    // MARK: 拖曲線：手指由原生直接接（12/31）
+    /* 使用者：調整曲線也要高幀率，能 120 就 120。網頁最多一秒 60 格，照片實測只換 47 次（背景算色表 → 過橋 → 原生畫）。
+       現在按下去之後手指直接進原生：同一格裡換控制點、畫曲線、用 ABAIColorCore 算色表（跟網頁同一套公式、逐位元一樣）、換照片顏色。
+       放手把最後的控制點交回網頁，網頁畫好自己的曲線才把原生這條收起來 */
+    private struct Curve { var id: Int; var touch: ObjectIdentifier?; var rect: CGRect; var points: [String: [(x: Double, y: Double)]]; var channel: String; var index: Int; var params: ABAIColorCore.Params; var film: [UInt8]?; var filmSize: Int; var lifted = false }
+    private var curve: Curve?
+    private var curveView: ABAICurveView?
+    private var curvePts: [ObjectIdentifier: CGPoint] = [:]
+    private var curveAt: CGPoint?, curveDirty = false, curveBaking = false, curveNo = 0, curveSeq = -1
+    private var curveLink: CADisplayLink?, curveLast: CFTimeInterval = 0
+    private var curveFilmStore: (key: String, data: [UInt8], size: Int)?
+    private var curveStat: [String: Double] = [:]
+    private var curvePlayUntil: CFTimeInterval = 0, curvePlayFrom: CFTimeInterval = 0, curvePlayCall: CAPPluginCall?
+    private let curveQueue = DispatchQueue(label: "abai.preview.curve", qos: .userInteractive)
+
+    /// 打開曲線那一頁時先把現在的濾鏡表交過來（換濾鏡才會再送），按下去才不用等
+    @objc func curveFilm(_ call: CAPPluginCall) {
+        let key = call.getString("key") ?? "", n = call.getInt("size") ?? 0
+        guard !key.isEmpty, n > 1, let d = call.getString("data").flatMap({ Data(base64Encoded: $0) }), d.count >= n * n * n * 3 else { call.resolve(["ok": false]); return }
+        let bytes = [UInt8](d)
+        DispatchQueue.main.async { self.curveFilmStore = (key, bytes, n); call.resolve(["ok": true]) }
+    }
+    @objc func curveBegin(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            let no = { (why: String) in call.resolve(["ok": false, "why": why]) }
+            guard let web = self.bridge?.webView, let parent = web.superview, let v = self.view, v.superview != nil, v.source != nil else { no("沒有畫面"); return }
+            guard self.curve == nil else { no("還在拖"); return }
+            var touch = self.curvePts.count == 1 ? self.curvePts.first : nil
+            #if DEBUG
+            if touch == nil, call.getBool("qa") == true { touch = (ObjectIdentifier(self), .zero) }
+            #endif
+            guard let t = touch else { no("沒有手指"); return }
+            guard let r = call.getArray("rect") as? [Double], r.count == 4, r.allSatisfy({ $0.isFinite }), r[2] > 1, r[3] > 1, let ch = call.getString("channel"), let index = call.getInt("index"), let raw = call.getObject("curves"), let q = call.getObject("params") else { no("參數不對"); return }
+            var pts: [String: [(x: Double, y: Double)]] = [:]
+            for (k, a) in raw { pts[k] = (a as? [[String: Any]] ?? []).map { (ABAIColorCore.num($0["x"], 0), ABAIColorCore.num($0["y"], 0)) } }
+            guard let mine = pts[ch], mine.count >= 2, mine.indices.contains(index) else { no("沒有這個點"); return }
+            let film = call.getString("film") ?? ""
+            if !film.isEmpty, self.curveFilmStore?.key != film { no("needFilm"); return }
+            var p = ABAIColorCore.Params(); let n = { (k: String) in ABAIColorCore.num(q[k], 0) }
+            p.exposure = n("exposure"); p.brightness = n("brightness"); p.contrast = n("contrast"); p.whites = n("whites"); p.blacks = n("blacks"); p.temp = n("temp"); p.tint = n("tint"); p.sat = n("sat"); p.vib = n("vib")
+            p.lutAmount = ABAIColorCore.num(q["lutAmount"], 100); p.grade = q["grade"] as? [String: Any]
+            if let h = q["hsl"] as? [[String: Any]], h.count == 8 { p.hsl = h.map { (ABAIColorCore.num($0["h"], 0), ABAIColorCore.num($0["s"], 0), ABAIColorCore.num($0["l"], 0)) } }
+            self.curveNo += 1
+            self.curve = Curve(id: self.curveNo, touch: t.0, rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), points: pts, channel: ch, index: index, params: p, film: film.isEmpty ? nil : self.curveFilmStore?.data, filmSize: film.isEmpty ? 0 : self.curveFilmStore?.size ?? 0)
+            self.curveStat = [:]; self.curveLast = 0; self.curveDirty = false; self.curveSeq = v.seq
+            let o = self.curveView ?? ABAICurveView(frame: .zero); self.curveView = o
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            if o.superview !== parent { parent.insertSubview(o, aboveSubview: web) }
+            o.frame = self.curve!.rect.offsetBy(dx: web.frame.minX, dy: web.frame.minY)
+            o.style(color: UIColor(red: CGFloat(call.getInt("r") ?? 255) / 255, green: CGFloat(call.getInt("g") ?? 255) / 255, blue: CGFloat(call.getInt("b") ?? 255) / 255, alpha: 1), dot: CGFloat(call.getDouble("dot") ?? 6), active: index, scale: web.window?.screen.scale ?? 3)
+            o.show(mine); o.isHidden = false
+            CATransaction.commit()
+            self.curveAt = t.1 == .zero ? nil : t.1
+            let l = CADisplayLink(target: Tick { [weak self] l in self?.curveTick(l) }, selector: #selector(Tick.tick(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common); self.curveLink?.invalidate(); self.curveLink = l
+            call.resolve(["ok": true])
+        }
+    }
+    private func curveFinger(_ phase: Int, _ id: ObjectIdentifier, _ p: CGPoint) {
+        if phase == 0 { curvePts[id] = p } else if phase == 1 { if curvePts[id] != nil { curvePts[id] = p } } else { curvePts[id] = nil }
+        guard let c = curve, c.touch == id, !c.lifted else { return }
+        curveAt = p
+        if phase > 1 { curveLift() }
+    }
+    /// 手指離開了：最後的位置先算好，等網頁來拿。保險：網頁一直沒來（換頁、重新載入）就自己收掉，畫面上不會留東西
+    private func curveLift() {
+        guard let c = curve, !c.lifted else { return }
+        curveStep(); curve?.lifted = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in if self?.curve?.id == c.id { self?.curveDrop() } }
+    }
+    /// 手指在這裡 → 控制點（跟網頁 handleCurveMove 同一個規則：不能超出方塊、不能越過左右兩個點）
+    private func curveStep() {
+        guard var c = curve, let at = curveAt else { return }
+        curveAt = nil
+        var pts = c.points[c.channel]!; let i = c.index
+        var x = Double(max(0, min(200, (at.x - c.rect.minX) * 200 / c.rect.width)))
+        let y = Double(max(0, min(200, 200 - (at.y - c.rect.minY) * 200 / c.rect.height)))
+        if i > 0, x / 200 * 255 <= pts[i - 1].x { x = pts[i - 1].x / 255 * 200 + 1 }
+        if i < pts.count - 1, x / 200 * 255 >= pts[i + 1].x { x = pts[i + 1].x / 255 * 200 - 1 }
+        let q = (x: x / 200 * 255, y: y / 200 * 255)
+        if q.x == pts[i].x && q.y == pts[i].y { return }
+        pts[i] = q; c.points[c.channel] = pts; curve = c
+        CATransaction.begin(); CATransaction.setDisableActions(true); curveView?.show(pts); CATransaction.commit()
+        curveStat["moves", default: 0] += 1; curveDirty = true; curveBake()
+    }
+    private func curveBake() {
+        guard curveDirty, !curveBaking, let c = curve else { return }
+        curveDirty = false; curveBaking = true
+        curveQueue.async { [weak self] in
+            let t0 = CACurrentMediaTime(); var p = c.params; p.curves = ABAIColorCore.curveTables(c.points)
+            let b = ABAIColorCore.bake33(p, film: c.film, filmSize: c.filmSize, lanes: 4)
+            let cube = ABAIImageCore.cube(rgba: b, size: 33), ms = (CACurrentMediaTime() - t0) * 1000
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.curveBaking = false
+                guard self.curve?.id == c.id, let v = self.view else { return }
+                v.cube = cube; self.curveStat["bakes", default: 0] += 1; self.curveStat["bakeMax"] = max(self.curveStat["bakeMax"] ?? 0, ms); self.curveStat["bakeSum", default: 0] += ms
+                self.curveBake()
+            }
+        }
+    }
+    private func curveTick(_ l: CADisplayLink) {
+        let now = l.targetTimestamp
+        if curveLast > 0 { let d = (now - curveLast) * 1000; curveStat["ticks", default: 0] += 1; curveStat["gapMax"] = max(curveStat["gapMax"] ?? 0, d) }
+        curveLast = now
+        #if DEBUG
+        if let c = curve, curvePlayUntil > 0 {
+            let t = CACurrentMediaTime()
+            if t < curvePlayUntil { let s = t - curvePlayFrom; curveAt = CGPoint(x: c.rect.midX + 14 * CGFloat(sin(s * 4)), y: c.rect.midY - 40 * CGFloat(sin(s * 6))) }
+            else { curvePlayUntil = 0; curveAt = CGPoint(x: c.rect.midX, y: c.rect.midY - 30); var r: [String: Any] = curveStat; r["drawMax"] = ABAIMetalView.qaDraw; r["waitMax"] = ABAIMetalView.qaWait; r["seconds"] = t - curvePlayFrom; curvePlayCall?.resolve(r); curvePlayCall = nil }
+        }
+        #endif
+        if curve?.lifted == false { curveStep() }
+    }
+    /// 專業測試：原生自己照每一格動手指（真手指沒辦法自動化），回報畫了幾格、算了幾次、最長一格
+    @objc func curvePlay(_ call: CAPPluginCall) {
+        #if DEBUG
+        DispatchQueue.main.async {
+            guard self.curve != nil else { call.reject("沒有在拖曲線"); return }
+            ABAIMetalView.qaDraw = 0; ABAIMetalView.qaWait = 0; self.curveStat = [:]; self.curveLast = 0; self.curvePlayFrom = CACurrentMediaTime(); self.curvePlayUntil = self.curvePlayFrom + (call.getDouble("seconds") ?? 2); self.curvePlayCall = call
+        }
+        #else
+        call.reject("只有測試版有")
+        #endif
+    }
+    /// 網頁來拿最後的控制點。原生的曲線先留著，網頁畫好（curveDone）才收
+    @objc func curveTake(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.curve != nil else { call.resolve(["ok": false]); return }
+            self.curveStep()
+            let c = self.curve!, pts = c.points[c.channel]!
+            var r: [String: Any] = ["ok": true, "points": pts.map { ["x": $0.x, "y": $0.y] }]
+            #if DEBUG
+            if call.getBool("cube") == true { var p = c.params; p.curves = ABAIColorCore.curveTables(c.points); r["cube"] = Data(ABAIColorCore.bake33(p, film: c.film, filmSize: c.filmSize, lanes: 4)).base64EncodedString() }
+            #endif
+            self.curve = nil; self.curveLink?.invalidate(); self.curveLink = nil; self.curveDirty = false
+            let id = self.curveNo; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in if self?.curveNo == id { self?.curveDrop() } }
+            call.resolve(r)
+        }
+    }
+    @objc func curveDone(_ call: CAPPluginCall) { DispatchQueue.main.async { if self.curve == nil { self.curveDrop() }; call.resolve() } }
+    private func curveDrop() {
+        curve = nil; curveAt = nil; curveDirty = false; curveLink?.invalidate(); curveLink = nil; curvePlayUntil = 0; curvePlayCall?.reject("收掉了"); curvePlayCall = nil
+        curveView?.removeFromSuperview(); curveView = nil
+    }
+
     /// WebView 變透明，底下的原生畫面才看得到。關掉時恢復成黑底（跟 capacitor.config 的 backgroundColor 一致）
     /// 給專業測試：WebView 切換透明／不透明的次數（每切一次可能閃一格白）
     static var opaqueFlips = 0
@@ -638,7 +798,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// 12/21 第七輪：網頁這次沒帶色表、只說「用第 cubeId 版」，手上卻不是那一版（畫面元件剛重開、被別的預覽換過）→ 什麼都不改、請網頁連色表再送
     private func needsCube(_ call: CAPPluginCall) -> Bool {
-        guard call.getString("cube") == nil, call.getString("lut") == nil, let id = call.getInt("cubeId") else { return false }
+        guard call.getString("cube") == nil, call.getString("lut") == nil, let id = call.getInt("cubeId"), curve == nil else { return false }
         return view?.cubeId != id
     }
 
@@ -654,6 +814,9 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
 
     private func apply(_ call: CAPPluginCall, web: WKWebView) {
         guard let v = view else { return }
+        #if DEBUG
+        let qa0 = CACurrentMediaTime(); defer { if curve != nil { curveStat["applies", default: 0] += 1; curveStat["applyMax"] = max(curveStat["applyMax"] ?? 0, (CACurrentMediaTime() - qa0) * 1000) } }
+        #endif
         if let lk = call.getString("localKey") {
             if !lk.isEmpty, let st = localStore, st.key == lk, let g64 = call.getString("localGain"), let g = Data(base64Encoded: g64), g.count >= 8, g.count % 4 == 0 {
                 v.local = ABAIMetalView.Local(key: lk, base: st.base, w: st.w, h: st.h, gain: g)
@@ -676,7 +839,8 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         if photo != nil { /* 上面已經算好 */ }
         else if let a = call.getArray("sub") as? [Double], a.count == 4, a[2] > 0, a[3] > 0 { v.sub = CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) }
         else if call.getArray("sub") != nil || call.getBool("noSub") == true { v.sub = nil }
-        if let b = call.getString("cube"), let n = call.getInt("cubeSize") {
+        if curve != nil { v.cubeId = -1 }   // 手指正在拖曲線：顏色由原生算，網頁晚到的舊顏色不要；放手後網頁會再送正式那一版
+        else if let b = call.getString("cube"), let n = call.getInt("cubeSize") {
             v.cube = ABAIImageCore.cube(base64: b, size: n); v.cubeId = v.cube == nil ? -1 : (call.getInt("cubeId") ?? -1)
         } else if let name = call.getString("lut") {
             v.cube = name.isEmpty ? nil : ABAIImageCore.bundledLut(name).flatMap { ABAIImageCore.cube(fromAtlas: $0) }; v.cubeId = -1
@@ -708,5 +872,35 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         } else {
             v.setNeedsDisplay()
         }
+    }
+}
+
+/// 拖曲線時蓋在網頁那個方塊上的曲線和圓點：尺寸、顏色都跟網頁的 SVG 一樣（viewBox 200）
+final class ABAICurveView: UIView {
+    private let clip = CALayer(), line = CAShapeLayer()
+    private var dots: [CAShapeLayer] = [], color = UIColor.white, dot: CGFloat = 6, active = 0
+    override init(frame: CGRect) {
+        super.init(frame: frame); isUserInteractionEnabled = false; backgroundColor = .clear
+        clip.masksToBounds = true; layer.addSublayer(clip); clip.addSublayer(line)
+        line.fillColor = nil; line.lineWidth = 1.5; line.lineCap = .round; line.lineJoin = .round
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func style(color c: UIColor, dot d: CGFloat, active a: Int, scale: CGFloat) {
+        color = c; dot = d; active = a; line.strokeColor = c.cgColor; line.contentsScale = scale; clip.frame = bounds; line.frame = bounds
+        dots.forEach { $0.removeFromSuperlayer() }; dots = []
+    }
+    func show(_ pts: [(x: Double, y: Double)]) {
+        let w = bounds.width, h = bounds.height, s = ABAIColorCore.Spline(pts), p = CGMutablePath()
+        for i in 0...400 {
+            let u = Double(i) / 400, y = 1 - max(0, min(255, s.at(u * 255))) / 255, q = CGPoint(x: CGFloat(u) * w, y: CGFloat(y) * h)
+            if i == 0 { p.move(to: q) } else { p.addLine(to: q) }
+        }
+        line.path = p
+        while dots.count < pts.count {
+            let d = CAShapeLayer(), r = dot * w / 200   // 不加光暈：網頁寫的 drop-shadow 在 iPhone 上對 SVG 圓點沒有作用，一直都是沒光暈的樣子
+            d.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), transform: nil); d.fillColor = color.cgColor; d.contentsScale = line.contentsScale
+            layer.addSublayer(d); dots.append(d)
+        }
+        for (i, q) in pts.enumerated() { dots[i].position = CGPoint(x: CGFloat(q.x / 255) * w, y: CGFloat(1 - q.y / 255) * h) }
     }
 }

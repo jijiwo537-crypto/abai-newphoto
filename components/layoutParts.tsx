@@ -47,7 +47,7 @@ export const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
 /* 經典拼圖動畫頁原先直接使用了創意拼圖檔案內的區域元件；那個元件沒有
    export，桌面開發環境有時直到點進動畫才報錯，iPhone WebKit 則會直接把
    整個 React 畫面清成黑色。這裡保留同款外觀，但讓經典拼圖自己持有元件。 */
-export const CompactSlider = ({ label, value, min, max, onChange, step = 'any', decimals = 0, fixedDecimals = false, onCommit, disabled = false, format }: any) => {
+export const CompactSlider = ({ label, value, min, max, onChange, step = 'any', decimals = 0, fixedDecimals = false, onCommit, disabled = false, format, loop = false }: any) => {
   const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
   const requestedMax = Number.isFinite(Number(max)) ? Number(max) : 100;
   const safeMax = Math.max(safeMin, requestedMax);
@@ -73,7 +73,7 @@ export const CompactSlider = ({ label, value, min, max, onChange, step = 'any', 
           onChange={e => input(Number(e.target.value))}
           onPointerUp={end} onPointerCancel={end} onTouchEnd={end} onKeyUp={end}
           onPointerDown={e => e.stopPropagation()}
-          className="premium-slider w-full"
+          className={`premium-slider w-full${loop ? ' loop-slider' : ''}`} style={loop ? { '--fill': (shown - safeMin) / Math.max(1e-9, safeMax - safeMin) } as React.CSSProperties : undefined}
         />
       </div>
     </div>

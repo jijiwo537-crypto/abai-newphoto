@@ -360,7 +360,7 @@ export const RafRange = ({ min, max, step, value, onChange }: any) => {
 
 /* wide＝圓點用「寬的那一種」（跟特效細項的並排滑桿同一顆）。
    只有指定要換的那幾頁會傳，其他地方維持原樣。 */
-export const CompactSlider = ({ label, value, min, max, onChange, step = "any", decimals = 0, fixedDecimals = false, onCommit, wide = false, format }: any) => {
+export const CompactSlider = ({ label, value, min, max, onChange, step = "any", decimals = 0, fixedDecimals = false, onCommit, wide = false, format, loop = false }: any) => {
   const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
   const requestedMax = Number.isFinite(Number(max)) ? Number(max) : 100;
   const safeMax = Math.max(safeMin, requestedMax);
@@ -386,7 +386,7 @@ export const CompactSlider = ({ label, value, min, max, onChange, step = "any", 
         onPointerCancel={end}
         onTouchEnd={end}
         onKeyUp={end}
-        className={wide ? 'slim-slider w-full' : 'premium-slider w-full'} onPointerDown={e => e.stopPropagation()} />
+        className={`${wide ? 'slim-slider' : 'premium-slider'} w-full${loop ? ' loop-slider' : ''}`} style={loop ? { '--fill': (shown - safeMin) / Math.max(1e-9, safeMax - safeMin) } as React.CSSProperties : undefined} onPointerDown={e => e.stopPropagation()} />
     </div>
   </div>
   );

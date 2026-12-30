@@ -48,6 +48,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "killReport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "knob", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loopSlider", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "bigCube", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
@@ -394,6 +395,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             h.seekToEndOfFile(); let v = (0..<n).map { i -> (String, String) in let x = Double(i) / Double(n - 1); return (String(format: "%.10f", x * x), String(format: "%.10f", 1 - x)) }
             for b in 0..<n { autoreleasepool { var s = ""; s.reserveCapacity(n * n * 40); for g in 0..<n { for r in 0..<n { s += v[r].0; s += " "; s += v[g].1; s += " "; s += v[b].0; s += "\n" } }; h.write(Data(s.utf8)) } }
             try? h.close(); call.resolve(["path": u.path, "bytes": (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0])
+        }
+    }
+    /// 跨頁拼圖動畫頁的循環間隔：按住、推到 t、放開（不送值給網頁），回報線和鈕的位置
+    @objc func loopSlider(_ call: CAPPluginCall) { let t = call.getDouble("t") ?? 0.5
+        DispatchQueue.main.async {
+            func find(_ v: UIView) -> ABAILoopSlider? { if v.isHidden { return nil }; if let s = v as? ABAILoopSlider { return s }; for c in v.subviews { if let s = find(c) { return s } }; return nil }
+            guard let root = self.bridge?.webView?.window, let s = find(root) else { call.resolve(["found": false]); return }
+            s.qaHold(t) { call.resolve($0) }
         }
     }
     @objc func knob(_ call: CAPPluginCall) { DispatchQueue.main.async { var o: [String: Any] = ABAISliderKnob.qa; if call.getBool("reset") == true { ABAISliderKnob.qaReset() }; if let web = self.bridge?.webView, let k = web.superview?.subviews.last(where: { $0 is ABAISliderKnob }) { let c = web.convert(k.center, from: web.superview); o["x"] = c.x; o["y"] = c.y }; call.resolve(o) } }

@@ -746,6 +746,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "show", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "update", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "hide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "over", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "overReport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "menu", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeMenu", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dialog", returnType: CAPPluginReturnPromise),
@@ -1091,7 +1093,9 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    private var groups: [String: ABAIPassthroughView] = [:] { didSet { Self.live = self } }
+    /// 貼在網頁按鈕上的原生玻璃（見 ABAIOverButtons）
+    var overGroups: [String: ABAIOverGroup] = [:]
+    var groups: [String: ABAIPassthroughView] = [:] { didSet { Self.live = self } }
     private static weak var live: NativeGlassPlugin?
     /// 整排頁面由原生縮放時，頁面下方的按鈕跟右邊的加號由同一格的位置決定（網頁送來的位置先不套）
     private static var pinned: [String: CGPoint]?
@@ -1182,7 +1186,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         for id in [page, "drag:" + page] { guard var v: UIView = me.buttons[g]?[id] else { continue }; while let up = v.superview, up !== box { v = up }; if v.superview === box { setPageControlShown(v, false, animated: true) } }
     }
     private var crosspageMenuView: ABAICrosspageMenu?
-    private var buttons: [String: [String: UIButton]] = [:]
+    var buttons: [String: [String: UIButton]] = [:]
     private let tapFeedback = UIImpactFeedbackGenerator(style: .light)
 
     private var homeTabController: UIViewController?
@@ -1955,11 +1959,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         let phase = call.getString("phase") ?? "", p = CGPoint(x: call.getDouble("x") ?? 0, y: call.getDouble("y") ?? 0)
         DispatchQueue.main.async {
             let k = self.sliderKnobView
-            guard ABAIGlass.isLiquid, let web = self.bridge?.webView, let host = web.superview else { call.resolve(["shown": false]); return }
+            guard let web = self.bridge?.webView, let host = web.superview else { call.resolve(["shown": false]); return }
             switch phase {
-            case "warm": k.warm(); call.resolve(["shown": true])
+            case "warm": call.resolve(["shown": true])
             case "down":
-                k.held = false; k.removeFromSuperview(); host.addSubview(k); k.center = web.convert(p, to: host); k.held = true; call.resolve(["shown": true])
+                k.held = false; k.removeFromSuperview(); k.size(CGFloat(call.getDouble("w") ?? Double(ABAISliderKnob.plain))); host.addSubview(k); k.center = web.convert(p, to: host); k.held = true; call.resolve(["shown": true])
             case "move": if k.superview != nil { k.center = web.convert(p, to: host) }; call.resolve()
             case "up":
                 guard k.superview != nil, !k.resting else { call.resolve(); return }
@@ -2006,7 +2010,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         homeTabController?.willMove(toParent: nil); homeTabController?.view.removeFromSuperview(); homeTabController?.removeFromParent()
         homeTabOverlay?.removeFromSuperview(); homeTabController = nil; homeTabOverlay = nil; homeTabModel = nil
         stopGlide(false); follow = [:]; followSeen = []; scroller = nil; Self.pinned = nil
-        groups.values.forEach { $0.layer.removeAllAnimations(); $0.removeFromSuperview() }; groups = [:]; buttons = [:]
+        groups.values.forEach { $0.layer.removeAllAnimations(); $0.removeFromSuperview() }; groups = [:]; buttons = [:]; overGroups = [:]
         clearCrosspagePanel(); crosspageGlassView?.removeFromSuperview(); crosspageGlassView = nil; crosspageGlassSize = nil
         for v in [crosspageMenuView, menuPanel, dialogView, sheetView] as [UIView?] { v?.layer.removeAllAnimations(); v?.removeFromSuperview() }
         crosspageMenuView = nil; menuPanel = nil; projectMenuToken = nil; dialogView = nil; sheetView = nil
@@ -2033,6 +2037,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             if self.crosspageMenuView?.groupID == group { self.crosspageMenuView?.removeFromSuperview(); self.crosspageMenuView = nil }
 
             if group.hasPrefix("crosspage-page-chrome-v4"), self.groups[group] != nil { self.follow = [:]; self.followSeen = []; self.scroller = nil }
+            self.overGroups[group] = nil
             if let box = self.groups.removeValue(forKey: group) {
                 self.buttons.removeValue(forKey: group)
                 if let exit {
@@ -3193,9 +3198,8 @@ final class ABAICrosspageMotionBar: UIView {
     var onSlide: ((Double, Bool) -> Void)?
     private let glass = ABAIGlass.view(radius: 28, interactive: false, dark: true, darkAlpha: 0.6)
     private let play = ABAIPressButton(type: .custom), replay = ABAIPressButton(type: .custom)
-    private let name = UILabel(), value = UILabel(), slider = UISlider()
+    private let name = UILabel(), value = UILabel(), slider = ABAILoopSlider()
     private var unit = 1.0, digits = 1, step = 1.0, playing: Bool?
-    private static let thin: CGFloat = 0.62
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -3214,17 +3218,14 @@ final class ABAICrosspageMotionBar: UIView {
         replay.tintColor = UIColor(white: 1, alpha: 0.7); replay.layer.borderColor = UIColor(white: 1, alpha: 0.15).cgColor
         name.textColor = UIColor(red: 0x88 / 255, green: 0x88 / 255, blue: 0x88 / 255, alpha: 1)
         value.textColor = .white; value.textAlignment = .right
-        /* 系統自己的滑桿：按住時圓鈕會變成透明玻璃。整支等比縮小，線和圓鈕都細，按著的效果不變（12/31 使用者） */
-        slider.minimumTrackTintColor = .white; slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.2)
-        slider.transform = CGAffineTransform(scaleX: Self.thin, y: Self.thin)
         slider.accessibilityIdentifier = "crosspage-motion-hold"
         slider.addAction(UIAction { [weak self] _ in self?.slid(false) }, for: .valueChanged)
-        slider.addAction(UIAction { [weak self] _ in self?.slid(true) }, for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        slider.addAction(UIAction { [weak self] _ in self?.slid(true) }, for: .editingDidEnd)
         for v in [name, value, slider] as [UIView] { glass.contentView.addSubview(v) }
     }
     required init?(coder: NSCoder) { nil }
 
-    private var stepped: Double { (Double(slider.value) / step).rounded() * step }
+    private var stepped: Double { (slider.value / step).rounded() * step }
     private func show(_ v: Double) { value.attributedText = NSAttributedString(string: String(format: "%.\(digits)fS", v * unit), attributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold), .kern: 1.0]) }
     private func slid(_ done: Bool) { let v = stepped; show(v); onSlide?(v, done) }
 
@@ -3242,9 +3243,9 @@ final class ABAICrosspageMotionBar: UIView {
         }
         let enabled = !((o["disabled"] as? Bool) ?? false)
         slider.isEnabled = enabled; for v in [name, value, slider] as [UIView] { v.alpha = enabled ? 1 : 0.45 }
-        slider.minimumValue = Float(n("min", 0)); slider.maximumValue = Float(max(n("min", 0) + 0.001, n("max", 1)))
+        slider.minimumValue = n("min", 0); slider.maximumValue = max(n("min", 0) + 0.001, n("max", 1))
         // 手指正在拖的時候以手指為準，網頁晚一步送回來的舊值不能蓋掉
-        if !slider.isTracking { let v = n("value", 0); if abs(Double(slider.value) - v) > 0.0001 { slider.value = Float(v) }; show(v) }
+        if !slider.isTracking { let v = n("value", 0); if abs(slider.value - v) > 0.0001 { slider.value = v }; show(v) }
     }
 
     override func layoutSubviews() {
@@ -3256,7 +3257,7 @@ final class ABAICrosspageMotionBar: UIView {
         let x: CGFloat = 120, w = max(40, bounds.width - x - 16), top = (h - 39) / 2
         name.frame = CGRect(x: x, y: top, width: w * 0.6, height: 15)
         value.frame = CGRect(x: x + w * 0.6, y: top, width: w * 0.4 + 1, height: 15)   // 字距讓最後一個字右邊多 1 點
-        slider.bounds = CGRect(x: 0, y: 0, width: w / Self.thin, height: 44 / Self.thin)   // 看起來細，手指按得到的高度仍是 44
+        slider.bounds = CGRect(x: 0, y: 0, width: w, height: 44)
         slider.center = CGPoint(x: x + w / 2, y: top + 31)
     }
 }

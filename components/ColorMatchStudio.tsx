@@ -25,6 +25,7 @@ import { ExportActionLift } from './ExportActionLift';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { openGlassMenu, nativeDialog } from '../utils/nativeGlass';
+import { useNativeOver } from '../utils/nativeOver';
 import { flushSync } from 'react-dom';
 import { nativeFinish } from '../utils/nativeFinish';
 import { isNative } from '../utils/native';
@@ -51,8 +52,8 @@ const PICK_LABEL = (m: Pick) => (m === 'cap' ? '專業' : METHOD_LABEL[m]);
 const AI_ENGINE: Partial<Record<Pick, AiEngine>> = { cap: 'cap' };
 const isAi = (m: Pick) => !!AI_ENGINE[m];
 const warmFor = (m: Pick) => { const e = AI_ENGINE[m]; if (e) warmAiColorMatch(e); };
-/** 強度上限：標準等統計法 100；專業可以推到 150（比參考圖再更進一步） */
-const maxFor = (m: Pick) => (m === 'cap' ? 150 : 100);
+/** 強度上限：兩種做法都到 150（比參考圖再更進一步）。上限不一樣的話，切換時滑桿會先被夾到小的那個、再跳回來 */
+const STRENGTH_MAX = 150;
 
 interface Props {
   /** 要調色的照片 */
@@ -83,6 +84,9 @@ interface Props {
     onSave?: () => void;
     onMore?: (el?: HTMLElement | null) => void;
     onBack?: () => void;
+    /** 編輯器自己的復原、重做：仿色這一頁的步驟都退完了，再往前就退編輯器的 */
+    onUndo?: () => void;
+    onRedo?: () => void;
     getOriginalSrc?: () => string | null;
     viewApi?: React.MutableRefObject<Record<string, StudioViewApi | undefined>>;
   };
@@ -90,6 +94,9 @@ interface Props {
   align?: AlignRect | null;
   /** 嵌在編輯器裡：照片第一次真的畫到畫面上了（見 BeautyStudio 的同名參數） */
   onPainted?: () => void;
+  /** 嵌在編輯器裡：編輯器自己還能不能復原、重做 */
+  canUndoHost?: boolean;
+  canRedoHost?: boolean;
 }
 
 /* iPhone 的照片選擇器關掉之後 Safari 偶爾會把整頁捲一點點（照片是照量好的螢幕位置擺的，一捲就錯位）：捲回原位 */
@@ -155,7 +162,7 @@ const toImageData = (img: HTMLImageElement, max: number, from: CanvasImageSource
 export const ColorMatchStudio: React.FC<Props> = ({
   imageSrc, onCancel, onHome, onImportNew, referenceSrc: referenceProp = null, onSendToEditor,
   initialState, onRequestExit, referenceLoading: referenceLoadingProp=false, embedded, align, onPainted, geo,
-}) => {
+ canUndoHost, canRedoHost }) => {
   /* 參考圖庫：很多張、隨時切換、可刪除，離開或換照片都還在（見 utils/matchRefs） */
   const refs = useMatchRefs();
   const [referenceSrc, setReferenceSrc] = useState<string | null>(referenceProp);
@@ -256,7 +263,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const [busy, setBusy] = useState(false);
   /** 正在算的是專業（AI）那一種：加載文字不一樣 */
   const [aiBusy, setAiBusy] = useState(false);
-  /* 預設用專業（AI）；標準排在後面 */
+  /* 預設用專業（AI）；快速排在後面 */
   const [picked, setPicked] = useState<Pick>('cap');
   const pickedRef = useRef<Pick>('cap'); pickedRef.current = picked;
   /** 目前是不是已經有仿色結果在畫（有的話「原圖補畫」就不能再蓋上去） */
@@ -266,7 +273,11 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const keepL = isAi(picked) ? 0 : 1;
   /** SA-LUT：第二顆 LUT 與情境圖（逐點混合） */
   const [aiError, setAiError] = useState('');
-  const [strength, setStrength] = useState(100);
+  /* 兩種做法各記各的強度，直接從「現在選哪個」查出來：切換的那一格，做法和強度一定是同一組。
+     以前是先換做法、下一格才補上那個做法的強度，快速來回切時滑桿和照片會一直跳 */
+  const [strengths, setStrengths] = useState<Record<string, number>>({});
+  const strength = strengths[picked] ?? 100;
+  const setStrength = (v: number, of: Pick = pickedRef.current) => setStrengths(m => m[of] === v ? m : { ...m, [of]: v });
   const strengthInputRef = useRef<HTMLInputElement>(null);
   const strengthTextRef = useRef<HTMLSpanElement>(null);
   /** v：最後一次拖到的值；pending：還沒存回狀態。兩件事分開記 ——
@@ -292,27 +303,20 @@ export const ColorMatchStudio: React.FC<Props> = ({
       setStrength(L.v);
     }
   };
-  // 狀態從別的地方改了（換做法、還原紀錄）：滑桿跟數字跟上
-  useEffect(() => {
+  // 狀態從別的地方改了（換做法、還原紀錄）：滑桿跟數字跟上（畫面更新前就換好，不會先看到舊的）
+  useLayoutEffect(() => {
     const el = strengthInputRef.current;
     if (liveStrengthRef.current.pending) return;
     liveStrengthRef.current.v = strength;
     if (el && Number(el.value) !== strength) el.value = String(strength);
     if (strengthTextRef.current) strengthTextRef.current.textContent = String(strength);
   }, [strength]);
-  /* 兩種做法各記各的強度：切到另一個時，滑桿換成那一個上次的值（沒調過就是 100） */
-  const strengthByRef = useRef<Record<string, number>>({});
+  /* 專業／快速：App 裡是主頁底部同一種系統玻璃分頁列（可以按住拖到另一顆） */
+  const methodsRef = useRef<HTMLDivElement>(null);
+  const methodsNative = useNativeOver(embedded ? 'match-methods-edit' : 'match-methods', true, refs.length > 0, () => methodsRef.current);
   const strengthNowRef = useRef(100); strengthNowRef.current = strength;
-  const pickedPrevRef = useRef<Pick | null>(null);
-  useEffect(() => {
-    const prev = pickedPrevRef.current;
-    pickedPrevRef.current = picked;
-    if (prev === null || prev === picked) return;
-    const L = liveStrengthRef.current;
-    strengthByRef.current[prev] = L.pending ? L.v : strengthNowRef.current;   // 剛拖完還沒存回的也算
-    window.clearTimeout(L.timer); L.pending = false;
-    setStrength(Math.min(maxFor(picked), strengthByRef.current[picked] ?? 100));
-  }, [picked]);
+  /** 換做法：正在拖、還沒存回的強度先記在原本那個做法上，再換 */
+  const choose = (m: Pick) => { if (m === pickedRef.current) return; const L = liveStrengthRef.current; window.clearTimeout(L.timer); if (L.raf) { cancelAnimationFrame(L.raf); L.raf = 0; } if (L.pending) { L.pending = false; setStrength(L.v); } warmFor(m); setPicked(m); };
   const [finalUrl, setFinalUrl] = useState<string | null>(null);
   const [finalPreview, setFinalPreview] = useState<string | null>(null);
   const finalPreviewRef = useRef<string | null>(null);
@@ -462,8 +466,9 @@ export const ColorMatchStudio: React.FC<Props> = ({
     let active = true;
     const urgent = () => !active || !embedded || embedded.isVisible?.() !== false;
     void loadImage(imageSrc).then(async image => {
+      const drop = () => { if (srcImgRef.current !== image) image.removeAttribute('src'); };   // 還沒用上就離開了：原圖（1200 萬像素約 47MB）馬上還
       if (!urgent()) await editorTurn(urgent);
-      if (!active) return;
+      if (!active) { drop(); return; }
       const w = image.naturalWidth, h = image.naturalHeight;
       const k = Math.min(1, PREVIEW_MAX / Math.max(w, h));
       let pixels: ImageData | null = null;
@@ -471,7 +476,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
         pixels = embedded?.previewFor?.(imageSrc, Math.max(1, Math.round(w*k)), Math.max(1, Math.round(h*k))) ?? null;
         if (!pixels || blankData(pixels)) pixels = await safePixels(image, PREVIEW_MAX);
       } catch { /* drawPlain 會直接畫原圖 */ }
-      if (!active) return;
+      if (!active) { drop(); return; }
       plainBmpRef.current?.bmp.close();
       plainBmpRef.current = null;
       plainBmpWaitRef.current = null;
@@ -492,7 +497,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     /* 算過的參考圖：不等圖片解碼，這一下就換上它的顏色（解碼完的那一次會直接命中快取，不會再算） */
     const hit = lutCacheRef.current.src === srcImg ? lutCacheRef.current.map.get(new URL(referenceSrc, location.href).href) : undefined;
     if (hit) { setLuts(hit); setBusy(false); }
-    let active=true;loadImage(referenceSrc).then(image=>{if(active)setRefImg(image);}).catch(() => {});
+    let active=true;loadImage(referenceSrc).then(image=>{if(active)setRefImg(image);else image.removeAttribute('src');}).catch(() => {});
     return()=>{active=false;};
   }, [referenceSrc]);
 
@@ -725,7 +730,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     restoredRef.current = true;
     const st = initialState;
     if (st.picked) setPicked(st.picked);
-    if (st.strength !== undefined) setStrength(Math.max(0,Math.min(maxFor(st.picked || 'mkl'),st.strength)));
+    if (st.strength !== undefined) setStrength(Math.max(0, Math.min(STRENGTH_MAX, st.strength)), st.picked || pickedRef.current);
   }, [initialState]);
 
   /** 現在這一組設定。參考圖也一起存 —— 少了它就重算不出同一組顏色。 */
@@ -793,6 +798,25 @@ export const ColorMatchStudio: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srcImg, luts, picked, strength]);
 
+  /* 仿色這一頁自己的步驟（參考圖、方案、強度）。交給編輯器之後就算編輯器的一步，這裡重新開始記 */
+  type Step = { ref: string | null; picked: Pick; strengths: Record<string, number> };
+  const stepRef = useRef<{ now: Step; past: Step[]; next: Step[]; at: number; quiet: boolean } | null>(null);
+  const [histTick, setHistTick] = useState(0);
+  useEffect(() => {
+    const now: Step = { ref: referenceSrc, picked, strengths }, h = stepRef.current;
+    if (!h) { stepRef.current = { now, past: [], next: [], at: 0, quiet: false }; return; }
+    if (h.quiet) { h.quiet = false; h.now = now; return; }
+    if (h.now.ref === now.ref && h.now.picked === now.picked && JSON.stringify(h.now.strengths) === JSON.stringify(now.strengths)) return;
+    /* 同一次拖動停一下又拖：算同一步 */
+    const same = h.now.ref === now.ref && h.now.picked === now.picked && performance.now() - h.at < 700 && h.past.length > 0;
+    if (!same) h.past.push(h.now); if (h.past.length > 200) h.past.shift();
+    h.next = []; h.now = now; h.at = performance.now(); setHistTick(n => n + 1);
+  }, [referenceSrc, picked, strengths]);
+  const stepTo = (s: Step) => { const h = stepRef.current!, L = liveStrengthRef.current; window.clearTimeout(L.timer); L.pending = false; h.quiet = true; h.now = s; h.at = 0; setReferenceSrc(s.ref); setPicked(s.picked); setStrengths(s.strengths); if (!s.ref) { cancelAiColorMatch(); setBusy(false); setAiBusy(false); } setHistTick(n => n + 1); };
+  const canUndo = !!stepRef.current?.past.length || !!canUndoHost, canRedo = !!stepRef.current?.next.length || !!canRedoHost;
+  const undoStep = () => { commitStrength(); const h = stepRef.current; if (h?.past.length) { h.next.push(h.now); stepTo(h.past.pop()!); } else embedded?.onUndo?.(); };
+  const redoStep = () => { const h = stepRef.current; if (h?.next.length) { h.past.push(h.now); stepTo(h.next.pop()!); } else embedded?.onRedo?.(); };
+
   /* 嵌在編輯器裡：馬上交出預覽尺寸的成品（GPU 一次畫完），原尺寸那張留到存檔才算 */
   const sessionIdRef = useRef(`match-${Math.random().toString(36).slice(2)}`);
   const committedSigRef = useRef('');
@@ -812,6 +836,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     preview.getContext('2d')!.drawImage(out, 0, 0);
     const render = (im: HTMLImageElement, w: number, h: number) => renderAt(im, w, h, amount);
     committedSigRef.current = sig;
+    if (stepRef.current) { stepRef.current.past = []; stepRef.current.next = []; }
     return {
       preview,
       session: sessionIdRef.current,
@@ -1080,6 +1105,11 @@ export const ColorMatchStudio: React.FC<Props> = ({
         <button onClick={embedded.onBack || embedded.onCancel} data-embedded-back aria-label="返回" className="p-2 -ml-2 text-[#aaa] hover:text-white transition-colors active:scale-90">
           <ChevronLeft size={22} />
         </button>
+        {/* 跟編輯器其他分頁同一組：復原、重做（參考圖、方案、強度都算一步） */}
+        <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-4" data-match-hist={histTick}>
+          <button aria-label="復原" onClick={undoStep} disabled={!canUndo} className={`p-2 transition-all ${!canUndo ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="undo" className="text-xl" /></button>
+          <button aria-label="重做" onClick={redoStep} disabled={!canRedo} className={`p-2 transition-all ${!canRedo ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}><Icon name="redo" className="text-xl" /></button>
+        </div>
         {/* 跟編輯器其他分頁同一顆：儲存＋匯出選項（三個點） */}
         <div className="h-8 flex items-center bg-white text-black rounded-full overflow-hidden">
           <button onClick={() => { if (!saving) (embedded.onSave || finishEmbedded)(); }} data-embedded-done className="px-4 py-1.5 text-[11px] font-black whitespace-nowrap">儲存</button>
@@ -1114,6 +1144,9 @@ export const ColorMatchStudio: React.FC<Props> = ({
         ref={stageRef}
         data-color-match-stage
         className="flex-1 min-h-0 relative overflow-hidden touch-none"
+        /* 上面疊著原生玻璃條時，WebKit 會把照片另分一層、照「沒放大」的大小畫好再拉大 → 放手後變糊（人像同一個原因）。
+           整個舞台自己一層，照片就畫在同一層裡 */
+        style={{ willChange: 'transform' }}
         onPointerDown={onStageDown}
         onPointerMove={onStageMove}
         onPointerUp={onStageUp}
@@ -1145,8 +1178,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
         </div>
         {(busy || referenceLoading) && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-black/55 transition-opacity" role="status" aria-label={aiBusy || isAi(picked) ? 'AI仿色中' : '仿色中'}>
-            {/* 標準：一句「仿色中…」；專業（AI 在電腦上要算十幾秒）：三句輪流，讓人知道它在做什麼 */}
-            {/* 標準：一句「仿色中…」。專業：從頭到尾都是專業那幾句（前面先算標準表的那一小段也是），
+            {/* 快速：一句「仿色中…」；專業（AI 在電腦上要算十幾秒）：三句輪流，讓人知道它在做什麼 */}
+            {/* 快速：一句「仿色中…」。專業：從頭到尾都是專業那幾句（前面先算標準表的那一小段也是），
                 四句依序各出現一次，最後一句停著（不會再繞回第一句） */}
             {aiBusy || isAi(picked)
               ? <BusySpinner text="AI仿色中" texts={['AI仿色中', '分析光影與色調', '重建色彩層次', '微調最終色彩']} hold />
@@ -1158,9 +1191,9 @@ export const ColorMatchStudio: React.FC<Props> = ({
         {/* 算的時候也一樣清楚、一樣能按（蓋在壓暗那一層上面，不跟著變暗）；按另一個就改用那個做法算 */}
         {/* 沒選中的那顆用固定的半透明黑底，不用毛玻璃（backdrop-blur）：從存檔頁按「繼續編輯」回來時，
              iPhone 要過幾秒才重算毛玻璃後面的畫面，按鈕一開始的材質就會怪怪的。固定底色第一格就是對的 */}
-        {refs.length > 0 && <div role="group" aria-label="仿色方法" data-cm-float className={`absolute bottom-3 ${embedded ? 'left-3' : 'left-[68px]'} h-11 flex items-center gap-2 z-[6]`}>
-                    {(['cap', 'mkl'] as Pick[]).map(m => (   // 從主頁進來的跟編輯器裡的一樣：只有標準、專業兩種
-            <button key={m} onClick={() => { warmFor(m); setPicked(m); }} data-cm-method={m} aria-pressed={picked === m}
+        {refs.length > 0 && <div role="group" aria-label="仿色方法" data-cm-float ref={methodsRef} data-native-over={methodsNative ? '' : undefined} className={`absolute bottom-3 ${embedded ? 'left-3' : 'left-[68px]'} h-11 flex items-center gap-2 z-[6]`}>
+                    {(['cap', 'mkl'] as Pick[]).map(m => (   // 從主頁進來的跟編輯器裡的一樣：只有快速、專業兩種
+            <button key={m} onClick={() => choose(m)} data-cm-method={m} data-haptic={methodsNative ? 'none' : undefined} data-over-id={m} data-over-title={PICK_LABEL(m)} data-over-on={picked === m ? '1' : '0'} aria-pressed={picked === m}
               className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 whitespace-nowrap transition-[background-color,color,transform] active:scale-95 ${picked === m ? 'bg-white text-black font-bold' : 'bg-black/60 text-white/60'}`}>
               {PICK_LABEL(m)}
             </button>
@@ -1208,7 +1241,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
           <div className="slider-wrap relative h-12 flex items-center justify-center touch-none">
             {/* 跟濾鏡的強度滑桿同一個做法：拖的時候不經過 React，每一格直接叫 GPU 重畫一次、數字直接改；
                 放手（或停下來一下）才把值存回狀態。整個仿色畫面不會每一格重新 render 一次 */}
-            <input ref={strengthInputRef} type="range" min={0} max={maxFor(picked)} defaultValue={Math.min(strength, maxFor(picked))}
+            <input ref={strengthInputRef} type="range" min={0} max={STRENGTH_MAX} defaultValue={strength}
               aria-label="強度" data-cm-slider="強度"
               onInput={(e) => liveStrength(Number((e.target as HTMLInputElement).value))}
               onPointerUp={() => commitStrength()} onTouchEnd={() => commitStrength()} onKeyUp={() => commitStrength()}

@@ -26,7 +26,7 @@ interface NativeGlassApi {
   dialog?(o: NativeDialogOpts): Promise<{ id: string }>;
   closeDialog?(): Promise<void>;
   offset?(o: { group: string; x: number; y: number }): Promise<void>;
-  sliderKnob?(o: { phase: 'warm' | 'down' | 'move' | 'up' | 'hide'; x?: number; y?: number }): Promise<{ shown?: boolean } | void>;
+  sliderKnob?(o: { phase: 'warm' | 'down' | 'move' | 'up' | 'hide'; x?: number; y?: number; /** 白點多寬（點） */ w?: number }): Promise<{ shown?: boolean } | void>;
   sheet?(o: NativeSheetPage): Promise<void>;
   closeSheet?(): Promise<void>;
   addListener(ev: 'sheet', cb: (d: { id: string }) => void): Promise<{ remove: () => void }>;

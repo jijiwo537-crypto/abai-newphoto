@@ -1938,13 +1938,15 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       {/* 畫布。單指在畫布上是繪製，雙指縮放平移。 */}
       <div
         ref={stageRef}
+        /* 12/31 嵌在編輯裡時底下還有編輯自己的畫面，WebKit 會把這裡的照片各自分一層、照「沒放大」的大小畫好再拉大 → 放手後變糊。
+           整個舞台自己一層，照片就畫在同一層裡，放大後照放大的大小重畫 */
         onPointerDown={(e) => {
           // 舞台上的按鈕（前後對比、色票、液化模式）自己處理
           if ((e.target as HTMLElement).closest('button, label, input')) return;
           onPointerDown(e);
         }}
         className="flex-1 relative bg-[#080808] min-h-0 overflow-hidden"
-        style={{ touchAction: 'none' }}
+        style={{ touchAction: 'none', willChange: embedded ? 'transform' : undefined }}
         onWheel={(e) => zoom.wheel(e.clientX, e.clientY, e.deltaY)}
       >
         <div

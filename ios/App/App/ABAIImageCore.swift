@@ -692,6 +692,12 @@ enum ABAIImageCore {
         return Cube(size: size, data: f.withUnsafeBufferPointer { Data(buffer: $0) })
     }
 
+    /// 原生自己算好的 RGBA 位元組
+    static func cube(rgba: [UInt8], size: Int) -> Cube {
+        let d = rgba.withUnsafeBufferPointer { s in [Float](unsafeUninitializedCapacity: s.count) { o, n in for i in 0..<s.count { o[i] = i & 3 == 3 ? 1 : Float(s[i]) / 255 }; n = s.count } }.withUnsafeBufferPointer { Data(buffer: $0) }
+        return Cube(size: size, data: d)
+    }
+
     /// 同上，但色彩表放在檔案裡（64³ 的表 base64 有 5MB 多，不適合整包塞進橋接）
     static func cube(data d: Data, size: Int) -> Cube? {
         guard d.count == size * size * size * 4 * MemoryLayout<Float>.size else { return nil }

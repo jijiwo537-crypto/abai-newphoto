@@ -40,7 +40,7 @@ extension UIColor {
     }
 }
 
-/// 色相、飽和度、明度：線上是漸層，粗細和鈕跟全 App 的滑桿一樣（見 ABAISliderKnob）
+/// 色相、飽和度、明度：線 6 點、圓角 3、漸層；鈕跟全 App 的滑桿一樣（見 ABAISliderKnob）
 final class ABAIColorSlider: UIControl {
     var minimumValue: Double = 0, maximumValue: Double = 100
     var value: Double = 0 { didSet { setNeedsLayout() } }
@@ -48,7 +48,7 @@ final class ABAIColorSlider: UIControl {
     private let thumb = ABAISliderKnob()
     override init(frame: CGRect) {
         super.init(frame: frame)
-        gradient.startPoint = CGPoint(x: 0, y: 0.5); gradient.endPoint = CGPoint(x: 1, y: 0.5); gradient.cornerRadius = ABAISliderKnob.line / 2
+        gradient.startPoint = CGPoint(x: 0, y: 0.5); gradient.endPoint = CGPoint(x: 1, y: 0.5); gradient.cornerRadius = 3
         layer.addSublayer(gradient)
         addSubview(thumb)
     }
@@ -61,14 +61,14 @@ final class ABAIColorSlider: UIControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        gradient.frame = CGRect(x: 0, y: bounds.midY - ABAISliderKnob.line / 2, width: bounds.width, height: ABAISliderKnob.line)
+        gradient.frame = CGRect(x: 0, y: bounds.midY - 3, width: bounds.width, height: 6)
         CATransaction.commit()
         let t = min(1, max(0, (value - minimumValue) / max(1e-9, maximumValue - minimumValue)))
         thumb.place(CGFloat(t), 0, bounds.width, bounds.midY)
     }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -7, dy: -12).contains(p) }
     private func valueAt(_ p: CGPoint) -> Double {
-        return minimumValue + ABAISliderKnob.fraction(p.x, 0, bounds.width) * (maximumValue - minimumValue)
+        return minimumValue + thumb.fraction(p.x, 0, bounds.width) * (maximumValue - minimumValue)
     }
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { thumb.held = true; value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true }
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) { thumb.held = false }

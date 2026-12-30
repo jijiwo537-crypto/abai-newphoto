@@ -274,16 +274,16 @@ final class ABAICollageEditorPanel: UIView {
     func hidePicker() { picker.isHidden = true; select(active) }
 }
 
-/// 全 App 滑桿的鈕（跨頁拼圖動畫頁「循環間隔」那根是系統滑桿縮到 0.62，不走這裡）。
-/// 線 3.67 點、整條同一個淡白；鈕 19×15，比循環間隔那顆（23×15）窄一點。
-/// 按著的樣子照 iOS 27 系統滑桿逐格量出來的做：變成 1.55 倍的液態玻璃（系統的折射材質，看得到底下的線彎曲），
-/// 放大時衝過頭再彈回來；加速時橫向拉長、壓扁，停下來反過來縮窄長高、晃一下才穩住（那種果凍感）。
+/// 全 App 滑桿的鈕：19×15 的白色膠囊。
+/// 一般滑桿按著時一樣是實心白，只放大到 1.3 倍；
+/// 兩個拼圖的「循環間隔」（clear）按著時變成 1.55 倍的液態玻璃（系統的折射材質，看得到底下的線彎曲）。
+/// 動作照 iOS 27 系統滑桿逐格量出來的做：放大時衝過頭再彈回來；加速時橫向拉長、壓扁，停下來反過來縮窄長高、晃一下才穩住（那種果凍感）。
 /// 系統那顆只認真的手指、不能借來用，所以彈性自己算，材質用公開的 UIGlassEffect。
 final class ABAISliderKnob: UIView {
-    static let size = CGSize(width: 19, height: 15), line: CGFloat = 11.0 / 3
-    private static let unit: CGFloat = 0.62, grown: CGFloat = 0.55
+    /// 白點的大小：兩個拼圖的「循環間隔」19×15，其他全部是它的 0.8 倍（跟 styles.css 的 --thumb-w 一樣）
+    static let loop: CGFloat = 19, plain: CGFloat = 15.2
+    private static let unit: CGFloat = 0.62, grown: CGFloat = 0.15
     private let face = UIView()
-    private var glass: UIVisualEffectView?
     private var link: CADisplayLink?, clock = 0.0, lastX: CGFloat?
     private var lift = 0.0, liftV = 0.0, stretch = 0.0, stretchV = 0.0, speed = 0.0, push = 0.0
     /// 放手、彈完、變回白色之後叫一次
@@ -293,34 +293,23 @@ final class ABAISliderKnob: UIView {
     static func qaReset() { qa = [:] }
     private func note() {
         for (k, v) in ["lift": lift, "wide": stretch, "narrow": -stretch] { Self.qa[k] = max(Self.qa[k] ?? 0, v) }
-        Self.qa["frames", default: 0] += 1; Self.qa["glass"] = glass?.isHidden == false ? 1 : Self.qa["glass"] ?? 0
+        Self.qa["frames", default: 0] += 1; Self.qa["alpha"] = min(Self.qa["alpha"] ?? 1, Double(face.alpha))
     }
     #endif
-    override init(frame: CGRect) {
-        super.init(frame: CGRect(origin: .zero, size: Self.size))
-        isUserInteractionEnabled = false
-        face.frame = bounds; face.backgroundColor = .white; face.layer.cornerRadius = 7.5; face.layer.cornerCurve = .continuous
+    init(width w: CGFloat = plain) {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false; size(w)
+        face.backgroundColor = .white; face.layer.cornerCurve = .continuous
         face.layer.shadowColor = UIColor.black.cgColor; face.layer.shadowOpacity = 0.22; face.layer.shadowRadius = 1; face.layer.shadowOffset = CGSize(width: 0, height: 0.5)
-        face.layer.borderColor = UIColor(white: 1, alpha: 0.55).cgColor
         addSubview(face)
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { link?.invalidate() }
 
-    /// 玻璃第一次建立要一點時間：先做好放著，第一次按就不會慢
-    func warm() {
-        #if compiler(>=6.2)
-        guard glass == nil, #available(iOS 26.0, *) else { return }
-        let e = UIGlassEffect(style: .clear); e.isInteractive = false
-        let v = UIVisualEffectView(effect: e), k = 1 + Self.grown
-        v.bounds = CGRect(x: 0, y: 0, width: Self.size.width * k, height: Self.size.height * k); v.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        v.layer.cornerRadius = v.bounds.height / 2; v.layer.cornerCurve = .continuous; v.clipsToBounds = true
-        v.overrideUserInterfaceStyle = .dark; v.isUserInteractionEnabled = false
-        v.transform = CGAffineTransform(scaleX: 1 / k, y: 1 / k)   // 鈕自己再放大 1.55 倍，剛好是原尺寸
-        v.isHidden = true; insertSubview(v, at: 0); glass = v
-        #endif
+    func size(_ w: CGFloat) {
+        let h = w * 15 / 19; bounds = CGRect(x: 0, y: 0, width: w, height: h); face.frame = bounds; face.layer.cornerRadius = h / 2
     }
-    var held = false { didSet { guard held != oldValue else { return }; if held { warm() }; start() } }
+    var held = false { didSet { guard held != oldValue else { return }; start() } }
     var resting: Bool { link == nil }
 
     private final class Beat { weak var knob: ABAISliderKnob?; init(_ k: ABAISliderKnob) { knob = k }; @objc func tick(_ l: CADisplayLink) { if let k = knob { k.step() } else { l.invalidate() } } }
@@ -354,17 +343,15 @@ final class ABAISliderKnob: UIView {
         if !held, abs(lift) < 0.004, abs(liftV) < 0.05, abs(stretch) < 0.004, abs(stretchV) < 0.05 { settle() } else { draw() }
     }
     private func draw() {
-        let k = 1 + lift, on = min(1, max(0, lift / 0.3))
+        let k = 1 + lift
         transform = lift == 0 && stretch == 0 ? .identity : CGAffineTransform(scaleX: k * (1 + stretch), y: k * (1 - stretch))
-        if let g = glass { g.isHidden = on <= 0; face.alpha = 1 - on }
-        else { face.backgroundColor = UIColor(white: 1, alpha: 1 - 0.87 * on); face.layer.borderWidth = on > 0 ? 0.5 : 0 }   // iOS 26 以前沒有液態玻璃
     }
     /// 線從 x0 到 x1（鈕的邊剛好貼著線的兩頭）。t＝0…1
-    func place(_ t: CGFloat, _ x0: CGFloat, _ x1: CGFloat, _ y: CGFloat) { center = CGPoint(x: x0 + Self.size.width / 2 + t * max(0, x1 - x0 - Self.size.width), y: y) }
-    static func fraction(_ x: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> Double { min(1, max(0, Double((x - x0 - size.width / 2) / max(1, x1 - x0 - size.width)))) }
+    func place(_ t: CGFloat, _ x0: CGFloat, _ x1: CGFloat, _ y: CGFloat) { center = CGPoint(x: x0 + bounds.width / 2 + t * max(0, x1 - x0 - bounds.width), y: y) }
+    func fraction(_ x: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> Double { min(1, max(0, Double((x - x0 - bounds.width / 2) / max(1, x1 - x0 - bounds.width)))) }
 }
 
-/// 一般滑桿。線的兩頭各留 7（跟以前同一個位置）。觸控範圍比外觀大，跟網頁 .slider-wrap 一樣好抓。拖動中每一格送 valueChanged，放手送 editingDidEnd
+/// 一般滑桿。線 2 點深灰、兩頭各留 7（跟以前同一條）。觸控範圍比外觀大，跟網頁 .slider-wrap 一樣好抓。拖動中每一格送 valueChanged，放手送 editingDidEnd
 final class ABAIPremiumSlider: UIControl {
     var minimumValue: Double = 0, maximumValue: Double = 100
     var value: Double = 0 { didSet { setNeedsLayout() } }
@@ -372,7 +359,7 @@ final class ABAIPremiumSlider: UIControl {
     private(set) var dragging = false { didSet { thumb.held = dragging } }
     override init(frame: CGRect) {
         super.init(frame: frame)
-        track.backgroundColor = UIColor(white: 1, alpha: 0.2); track.layer.cornerRadius = ABAISliderKnob.line / 2; track.isUserInteractionEnabled = false; addSubview(track)
+        track.backgroundColor = ABAIUI.iconOff; track.layer.cornerRadius = 1; track.isUserInteractionEnabled = false; addSubview(track)
         addSubview(thumb)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -380,12 +367,12 @@ final class ABAIPremiumSlider: UIControl {
     private func part(_ v: Double) -> CGFloat { CGFloat(min(1, max(0, (v - minimumValue) / max(1e-9, maximumValue - minimumValue)))) }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let b = bounds, x0: CGFloat = 7, x1 = max(x0, b.width - 7), h = ABAISliderKnob.line, t = part(value)
+        let b = bounds, x0: CGFloat = 7, x1 = max(x0, b.width - 7), h: CGFloat = 2, t = part(value)
         track.frame = CGRect(x: x0, y: b.midY - h / 2, width: x1 - x0, height: h)
         thumb.place(t, x0, x1, b.midY)
     }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -7, dy: -14).contains(p) }
-    private func valueAt(_ p: CGPoint) -> Double { minimumValue + ABAISliderKnob.fraction(p.x, 7, bounds.width - 7) * (maximumValue - minimumValue) }
+    private func valueAt(_ p: CGPoint) -> Double { minimumValue + thumb.fraction(p.x, 7, bounds.width - 7) * (maximumValue - minimumValue) }
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
         dragging = true; sendActions(for: .editingDidBegin)
         value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true
@@ -395,6 +382,62 @@ final class ABAIPremiumSlider: UIControl {
     }
     override func endTracking(_ touch: UITouch?, with event: UIEvent?) { dragging = false; sendActions(for: .editingDidEnd) }
     override func cancelTracking(with event: UIEvent?) { dragging = false; sendActions(for: .editingDidEnd) }
+}
+
+/// 跨頁拼圖動畫頁的「循環間隔」：線照系統滑桿縮到 0.62 的樣子（走過的地方變白），鈕是 19×15，按著只放大一點、一直是白的。
+/// 跟系統滑桿一樣：從鈕上開始拖、不會跳值，拖到頭尾輕輕震一下
+final class ABAILoopSlider: UIControl {
+    var minimumValue: Double = 0, maximumValue: Double = 100
+    var value: Double = 0 { didSet { if value != oldValue { setNeedsLayout() } } }
+    private let track = UIView(), fill = UIView(), thumb = ABAISliderKnob(width: ABAISliderKnob.loop)
+    private var from = (x: CGFloat(0), t: CGFloat(0)), tap: UIImpactFeedbackGenerator?
+    private static let line: CGFloat = 11.0 / 3
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        track.backgroundColor = UIColor(white: 1, alpha: 0.2); fill.backgroundColor = .white
+        for v in [track, fill] { v.layer.cornerRadius = Self.line / 2; v.isUserInteractionEnabled = false; addSubview(v) }
+        addSubview(thumb)
+        isAccessibilityElement = true; accessibilityTraits = .adjustable
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    #if DEBUG
+    func qaHold(_ t: Double, _ done: @escaping ([String: Any]) -> Void) {
+        let old = value; thumb.held = true; var i = 0
+        Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] m in
+            guard let self = self else { m.invalidate(); return }; i += 1
+            if i <= 24 { self.value = old + (self.minimumValue + t * (self.maximumValue - self.minimumValue) - old) * Double(i) / 24; self.layoutIfNeeded(); return }
+            guard i > 60 else { return }; m.invalidate()
+            let o: [String: Any] = ["found": true, "fill": self.fill.frame.maxX, "knob": self.thumb.center.x, "line": self.track.frame.height, "w": self.thumb.bounds.width]
+            self.thumb.held = false; self.value = old; done(o)
+        }
+    }
+    #endif
+    private var part: CGFloat { CGFloat(min(1, max(0, (value - minimumValue) / max(1e-9, maximumValue - minimumValue)))) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let y = bounds.midY - Self.line / 2
+        track.frame = CGRect(x: 0, y: y, width: bounds.width, height: Self.line)
+        thumb.place(part, 0, bounds.width, bounds.midY)
+        fill.frame = CGRect(x: 0, y: y, width: thumb.center.x, height: Self.line)
+    }
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        let x = touch.location(in: self).x
+        guard abs(x - thumb.center.x) <= 26 else { return false }
+        from = (x, part); tap = UIImpactFeedbackGenerator(style: .light); tap?.prepare(); thumb.held = true; return true
+    }
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        let was = part, t = min(1, max(0, from.t + (touch.location(in: self).x - from.x) / max(1, bounds.width - thumb.bounds.width)))
+        guard t != was else { return true }
+        value = minimumValue + Double(t) * (maximumValue - minimumValue)
+        if t == 0 || t == 1 { tap?.impactOccurred(); tap?.prepare() }
+        sendActions(for: .valueChanged); return true
+    }
+    private func finish() { thumb.held = false; tap = nil; sendActions(for: .editingDidEnd) }
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { finish() }
+    override func cancelTracking(with event: UIEvent?) { finish() }
+    private func nudge(_ d: Double) { value = min(maximumValue, max(minimumValue, value + d * (maximumValue - minimumValue) / 10)); sendActions(for: .valueChanged); sendActions(for: .editingDidEnd) }
+    override func accessibilityIncrement() { nudge(1) }
+    override func accessibilityDecrement() { nudge(-1) }
 }
 
 /// 網頁的分段選擇（底 #0a0a0a、框 #222、內距 2、圓角 4；按鈕高 24、10px 粗體；選中底 #333 白字，其他 #555）

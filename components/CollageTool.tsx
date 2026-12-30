@@ -1142,6 +1142,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
      套用完把裁切結果 bake 成新的一張圖塞回這個物件，寬度不變、
      高度依新的長寬比重算，並讓中心留在原地。 */
   const [composeState, setComposeState] = useState<{ id: string; img: HTMLImageElement | HTMLVideoElement; geo: GeoParams; vid?: boolean } | null>(null);
+  /* 構圖用的那張原圖（1200 萬像素約 48MB）：構圖關掉後就用不到了，馬上放掉，不等系統回收 */
+  useEffect(() => { const im = composeState?.img; return im instanceof HTMLImageElement ? () => im.removeAttribute('src') : undefined; }, [composeState?.img]);
   /* 主畫布每畫完一次就檢查一次的待辦：回傳 true 就做完拿掉。
      構圖按完成之後，要等主畫布「真的已經用新圖畫好」的那一格才關掉構圖畫面 ——
      不然一關掉看到的還是舊圖，要再等一下才變成構圖的結果。 */
@@ -1168,7 +1170,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       return;
     }
     const el = new Image();
-    el.onload = () => setComposeState({ id, img: el, geo: o.geo || DEFAULT_GEO });
+    /* 解碼好才打開：打開的第一格就有照片 */
+    el.onload = () => void (el.decode ? el.decode().catch(() => {}) : Promise.resolve()).then(() => setComposeState({ id, img: el, geo: o.geo || DEFAULT_GEO }));
     // baked 過就從原圖接續，參數還原成上次的樣子
     el.src = o.origSrc || o.src;
   }, []);
@@ -5944,6 +5947,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     return () => { delete (window as any).__abaiOverlayVsMain; };
   }, []);
   /* 專業測試用：每張照片套同一組濾鏡＋調節（原生照片層第二段的比對）。withLut＝也套清單裡第一個濾鏡（先下載好） */
+  /* 測試用：一次選中全部照片（＝點一下底圖區），再打開編輯頁 */
+  useEffect(() => { (window as any).__abaiCollageSelectAll = () => { selectedRegionPhotoRef.current = null; selectedObjRef.current = null; setSelectedObj(null); setBaseSelected(false); setSelectedRegionPhoto(null); setRegionAll(true); setActiveTab('objedit'); }; return () => { delete (window as any).__abaiCollageSelectAll; }; }, []);
+  useEffect(() => { (window as any).__abaiCollageOpenCompose = openComposeFor; return () => { delete (window as any).__abaiCollageOpenCompose; }; }, [openComposeFor]);
   useEffect(() => {
     /* 專業測試（P4）：第 i 格照片套構圖（旋轉、翻轉…），走跟按「完成」一樣的流程（烤圖＋寫原生檔）；回傳寫好原生檔了沒 */
     (window as any).__abaiCollageComposePhoto = async (i: number, geo: Partial<GeoParams>) => {
@@ -10333,7 +10339,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
               <ReplayIcon size={15} />
             </button>
             <div className="flex-1 min-w-0">
-              <CompactSlider label="循環間隔" value={holdToUi(motionHold)} min={0} max={100} step={1}
+              <CompactSlider loop label="循環間隔" value={holdToUi(motionHold)} min={0} max={100} step={1}
                 format={(v: number) => `${holdFromUi(v).toFixed(1)}s`}
                 onChange={(v: number) => setMotionHold(holdFromUi(v))} />
             </div>
@@ -11517,6 +11523,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                          只有面板看的那條網址。 */
                       img={panelImgOf(sel)}
                       hideShape={regionEditing || allEditing || baseVideoEditing}
+                      /* 一次選了全部照片：構圖只能對單張做，不放這一顆，剩下三個平均分 */
+                      hideCompose={allEditing}
                       onlyFilterTune={simple}
                       isolateFxUpdates={regionEditing||allEditing||liveObjFx}
                       onAdjustmentStart={regionEditing ? ()=>{regionSliderHeld.current=true;regionBlend.current?.setHeld(true);} : allEditing ? ()=>{allSliderHeld.current=true;allBlend.current?.setHeld(true);} : liveObjFx ? ()=>{maskSliderLive.current={id:sel.id,patch:{}};} : undefined}

@@ -412,18 +412,28 @@ enum ABAIColorCore {
     }
 
     /// 32³ 主表（r、g、b 各一份，已截成 32 位元），以及「可分離」快路是否適用
-    static func masterTable(_ p: Params, film: [UInt8]?, filmSize: Int) -> (r: [Double], g: [Double], b: [Double], separable: Bool) {
+    static func masterTable(_ p: Params, film: [UInt8]?, filmSize: Int, lanes: Int = 1) -> (r: [Double], g: [Double], b: [Double], separable: Bool) {
         let D = makeDeveloper(p, film: film, filmSize: filmSize), stage = D.stage
         let gridLin = (0..<32).map { f32(D.fast.toLinear(Double($0) * 255 / 31)) }
         var R = [Double](repeating: 0, count: 32768), G = R, B = R
-        var idx = 0
-        for lb in 0..<32 { for lg in 0..<32 { for lr in 0..<32 {
-            let o = D.color(gridLin[lr], gridLin[lg], gridLin[lb])
-            R[idx] = o.0; G[idx] = o.1; B[idx] = o.2; idx += 1
+        R.withUnsafeMutableBufferPointer { R in G.withUnsafeMutableBufferPointer { G in B.withUnsafeMutableBufferPointer { B in
+            let r = R.baseAddress!, g = G.baseAddress!, b = B.baseAddress!
+            spread(32, lanes) { lb in
+                var idx = lb << 10
+                for lg in 0..<32 { for lr in 0..<32 {
+                    let o = D.color(gridLin[lr], gridLin[lg], gridLin[lb])
+                    r[idx] = o.0; g[idx] = o.1; b[idx] = o.2; idx += 1
+                } }
+            }
         } } }
         let separable = D.grade == nil && !D.hasLut && !D.hasHsl && p.curves == nil && stage.wb == nil && !D.hasVib && stage.sat == 1 && stage.tone == nil && stage.peak <= 1
         return (R, G, B, separable)
     }
+    /// 主表分給幾個核心一起算（每一格互不相干，結果跟一個核心算的逐位元一樣）
+    private static func spread(_ n: Int, _ lanes: Int, _ f: (Int) -> Void) {
+        if lanes <= 1 { for i in 0..<n { f(i) } } else { DispatchQueue.concurrentPerform(iterations: n, execute: f) }
+    }
+
     /// 逐像素精確參考（不經格點內插）：0…255 的 sRGB → 0…255
     static func exactPixel(_ D: Developer, _ r: UInt8, _ g: UInt8, _ b: UInt8) -> (Double, Double, Double) {
         D.color(f32(D.fast.toLinear(Double(r))), f32(D.fast.toLinear(Double(g))), f32(D.fast.toLinear(Double(b))))
@@ -436,9 +446,9 @@ enum ABAIColorCore {
     }
 
     /// lutBake.bakeColorLut(processPixels, 33)：33³ 個格點、抖色為 0 → RGBA8
-    static func bake33(_ p: Params, film: [UInt8]?, filmSize: Int) -> [UInt8] {
+    static func bake33(_ p: Params, film: [UInt8]?, filmSize: Int, lanes: Int = 1) -> [UInt8] {
         let size = 33, n = size * size * size, step = 255.0 / 32.0
-        let (R, G, B, separable) = masterTable(p, film: film, filmSize: filmSize)
+        let (R, G, B, separable) = masterTable(p, film: film, filmSize: filmSize, lanes: lanes)
         let sLUT = 0.12156862745
         var rr = [Double](repeating: 0, count: 256), gg = rr, bb = rr
         if separable {
@@ -448,8 +458,9 @@ enum ABAIColorCore {
             }
         }
         var out = [UInt8](repeating: 255, count: n * 4)
-        var i = 0
-        for bi in 0..<size { for gi in 0..<size { for ri in 0..<size {
+        out.withUnsafeMutableBufferPointer { buf in let out = buf.baseAddress!
+        spread(size, lanes) { bi in var i = bi * size * size * 4
+          for gi in 0..<size { for ri in 0..<size {
             // makeIdentityGrid：Math.round（.5 進位）
             let sr = Int((Double(ri) * step + 0.5).rounded(.down)), sg = Int((Double(gi) * step + 0.5).rounded(.down)), sb = Int((Double(bi) * step + 0.5).rounded(.down))
             var r: Double, g: Double, b: Double
@@ -477,8 +488,42 @@ enum ABAIColorCore {
             }
             out[i] = u8(r); out[i + 1] = u8(g); out[i + 2] = u8(b); out[i + 3] = 255
             i += 4
-        } } }
+          } } } }
         return out
+    }
+
+    // MARK: 曲線（utils/curveLut.ts：控制點 → 單調三次樣條 → 256 格）
+    struct Spline {
+        private let x: [Double], y: [Double], dx: [Double], c: [Double]
+        init(_ p: [(x: Double, y: Double)]) {
+            let s = p.enumerated().sorted { $0.element.x == $1.element.x ? $0.offset < $1.offset : $0.element.x < $1.element.x }.map { $0.element }
+            x = s.map { $0.x }; y = s.map { $0.y }
+            let n = s.count; var d = [Double](), m = [Double](), c = [Double]()
+            for i in 0..<max(0, n - 1) { d.append(s[i + 1].x - s[i].x); m.append((s[i + 1].y - s[i].y) / d[i]) }
+            if n > 2 {
+                c.append(m[0])
+                for i in 0..<(n - 2) { let a = m[i], b = m[i + 1]; c.append(a * b <= 0 ? 0 : 3 * (d[i] + d[i + 1]) / ((d[i] + 2 * d[i + 1]) / a + (d[i + 1] + 2 * d[i]) / b)) }
+                c.append(m[n - 2])
+            }
+            dx = d; self.c = c
+        }
+        func at(_ v: Double) -> Double {
+            let n = x.count
+            if v <= x[0] { return y[0] }
+            if v >= x[n - 1] { return y[n - 1] }
+            if n == 2 { return y[0] + (v - x[0]) / (x[1] - x[0]) * (y[1] - y[0]) }
+            var k = 0; while v > x[k + 1] { k += 1 }
+            let t = (v - x[k]) / dx[k], t2 = t * t, t3 = t2 * t
+            return y[k] * (2 * t3 - 3 * t2 + 1) + dx[k] * c[k] * (t3 - 2 * t2 + t) + y[k + 1] * (-2 * t3 + 3 * t2) + dx[k] * c[k + 1] * (t3 - t2)
+        }
+        /// Math.round：剛好一半往上
+        var table: [UInt8] { (0..<256).map { UInt8(max(0, min(255, (at(Double($0)) + 0.5).rounded(.down)))) } }
+    }
+    /// 四條曲線的控制點 → 色彩核心要的表；全部都是直線（photoPixelCore 的 hasCurves）回 nil
+    static func curveTables(_ c: [String: [(x: Double, y: Double)]]) -> (rgb: [UInt8], r: [UInt8], g: [UInt8], b: [UInt8])? {
+        guard c.values.contains(where: { $0.count > 2 || $0.contains { $0.x != $0.y } }) else { return nil }
+        let t = { (k: String) -> [UInt8] in (c[k]?.count ?? 0) >= 2 ? Spline(c[k]!).table : (0..<256).map { UInt8($0) } }
+        return (t("rgb"), t("r"), t("g"), t("b"))
     }
 
     // MARK: 局部陰影／亮部（utils/localTone.ts）

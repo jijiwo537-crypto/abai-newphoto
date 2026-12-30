@@ -9,6 +9,7 @@ type Kit = {
   enter(tool: string): void; backHome(): Promise<unknown>;
   heldGrab(key: string, el: Element, stable?: boolean): Promise<boolean>; heldDiff(label: string, name: string, lines: string[], soft?: boolean): Promise<boolean>;
 };
+import { mergeGone, multiTabs, ratioLook, cardCorner, matchHistory, overResidue, artCentre, composeChips, matchToggle, overGone, stripLook } from './nativeQAOver';
 const NAMES: Record<string, string> = { edit: '編輯', beauty: '美顏', match: '仿色', art: '藝術效果', dot: '點陣文字' };
 const frame = () => new Promise<number>(r => requestAnimationFrame(r));
 const shownEl = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 100 && r.height > 100 && !e.closest('[data-prewarm]') && getComputedStyle(e).visibility !== 'hidden'; };
@@ -41,13 +42,53 @@ export function zoomFingers(np: any) {
   return { send, up: () => { for (const id of [...on.keys()]) send('up', id, 0, 0); } };
 }
 
+/** 12/31 使用者：進構圖時照片變黑；進人像／仿色時預覽閃一下。直接看螢幕上真正的畫面（逐格） */
+export const screenLook = async () => {
+  const qa: any = await nativePlugin<any>('ABAIQA').catch(() => null), real = !!(window as any).__abaiReal;
+  const look = async (el: Element) => { if (!qa?.screenGrab) return null; const r = el.getBoundingClientRect(), w = r.width * .5, h = r.height * .5, t = performance.now(), o = await qa.screenGrab({ key: 'shotlook', x: r.left + r.width * .25, y: r.top + r.height * .25, w, h, pixels: true, real }), s = atob(o.px || ''); let sum = 0, dark = 0, n = 0; for (let i = 0; i < s.length; i += 16) { const l = (s.charCodeAt(i) * 3 + s.charCodeAt(i + 1) * 6 + s.charCodeAt(i + 2)) / 10; sum += l; if (l < 10) dark++; n++; } return { t, s, light: n ? sum / n : -1, dark: n ? dark / n : 1 }; };
+  const apart = (a: string, b: string) => { if (!a || a.length !== b.length) return 99; let d = 0, n = 0; for (let i = 0; i < a.length; i += 4) { d += Math.abs(a.charCodeAt(i) - b.charCodeAt(i)) + Math.abs(a.charCodeAt(i + 1) - b.charCodeAt(i + 1)) + Math.abs(a.charCodeAt(i + 2) - b.charCodeAt(i + 2)); n += 3; } return d / n; };
+  return { look, apart };
+};
+/** 進構圖後 2.6 秒，逐格看照片那一塊有沒有變黑 */
+export const composeSeen = async (S: Awaited<ReturnType<typeof screenLook>>, say: (good: boolean, t: string) => void, sleep: (ms: number) => Promise<unknown>, name: string, go: () => void) => {
+  const stage = () => Array.from(document.querySelectorAll<HTMLCanvasElement>('canvas[data-compose-canvas]')).find(e => e.getClientRects().length) ?? null;
+  go(); const t0 = performance.now(), row: string[] = []; let worst = 0, seen = 0, first = 0; while (performance.now() - t0 < 2600) { const c = stage(); if (!c || c.getBoundingClientRect().width < 40) { await frame(); continue; } if (!first) first = performance.now() - t0; const o = await S.look(c); if (!o) return; seen++; worst = Math.max(worst, o.dark); if (row.length < 14) row.push(`${(o.t - t0).toFixed(0)}ms ${o.light.toFixed(0)}`); await sleep(25); }
+  let ink = -1; const c = stage(); if (c) { const m = document.createElement('canvas'); m.width = m.height = 16; const g = m.getContext('2d')!; g.drawImage(c, 0, 0, 16, 16); const d = g.getImageData(0, 0, 16, 16).data; ink = 0; for (let i = 0; i < d.length; i += 4) ink += (d[i] * 3 + d[i + 1] * 6 + d[i + 2]) / 10 / 256; }
+  say(seen > 3 && worst < .5, `${name}：照片一直都在（最黑的一格有 ${(worst * 100).toFixed(0)}% 是黑的；${first.toFixed(0)}ms 出現；畫布裡亮度 ${ink.toFixed(0)}；逐格亮度 ${row.join('、')}）`);
+};
+
+/** 去背圖：中間有照片、四周透明 */
+const cutout = async (f: File): Promise<File> => {
+  const b = await createImageBitmap(f), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const g = c.getContext('2d')!; g.beginPath(); g.ellipse(c.width / 2, c.height / 2, c.width * .47, c.height * .47, 0, 0, 7); g.clip(); g.drawImage(b, 0, 0); b.close();
+  const blob = await new Promise<Blob>(r => c.toBlob(v => r(v!), 'image/png')); c.width = c.height = 1; const file = new File([blob], 'qa-cut.png', { type: 'image/png' });
+  try { const { rememberNativeFile } = await import('./nativeBridge'), { isNative } = await import('./isNative'); if (isNative()) rememberNativeFile(file, await (await import('./nativeImage')).blobToNativeFile(blob, 'png')); } catch { /* 電腦上沒有原生 */ } return file;
+};
+/** 在仿色頁放一張參考圖，等顏色算好 */
+const makeMatch = async (q: Kit) => {
+  document.querySelector<HTMLButtonElement>('[data-edit-tab="match"]')?.click(); for (let i = 0; i < 100 && !Array.from(document.querySelectorAll('[data-cm-pickref]')).some(e => e.getClientRects().length); i++) await q.sleep(100); await q.sleep(1200);
+  const ref = await q.photos(2, { w: 1200, h: 1600 }); (window as any).__abaiQAFiles = () => ref.slice(1); Array.from(document.querySelectorAll<HTMLButtonElement>('[data-cm-pickref]')).find(e => e.getClientRects().length)?.click();
+  const row = () => Array.from(document.querySelectorAll<HTMLElement>('[data-cm-method]')).find(e => e.getClientRects().length); for (let i = 0; i < 300 && !row(); i++) await q.sleep(100); if (!row()) throw Error('仿色的方案按鈕沒出現');
+  const busy = () => Array.from(document.querySelectorAll<HTMLElement>('[role="status"]')).some(e => /仿色中/.test(e.getAttribute('aria-label') || e.textContent || '') && e.getClientRects().length); await q.sleep(600); for (let i = 0; i < 300 && busy(); i++) await q.sleep(100); await q.sleep(1200);
+};
+/** 使用者平常會遇到的狀態：套了濾鏡＋調過曝光、開著特效、放大過、直的照片、去背圖 */
+const dress = async (q: Kit, kind: string) => {
+  const btn = (re: RegExp) => Array.from(document.querySelectorAll<HTMLElement>('button')).find(b => re.test((b.textContent || '').trim()) && b.getClientRects().length);
+  if (kind === '濾鏡＋曝光') { btn(/^濾鏡$/)?.click(); await q.sleep(900); Array.from(document.querySelectorAll<HTMLElement>('button')).filter(b => b.getClientRects().length && /^F\d+$/.test((b.textContent || '').trim()))[2]?.click(); await q.sleep(2000); btn(/^調節$/)?.click(); await q.sleep(900); btn(/曝光/)?.click(); await q.sleep(900);
+    const ex = Array.from(document.querySelectorAll<HTMLInputElement>('input[type=range]')).find(e => e.getClientRects().length); if (ex) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(ex, '12'); for (const t of ['input', 'change']) ex.dispatchEvent(new Event(t, { bubbles: true })); } await q.sleep(1200); }
+  if (kind === '柔光') { btn(/^特效$/)?.click(); await q.sleep(1000); btn(/柔光/)?.click(); await q.sleep(2500); }
+  if (kind === '剛做完仿色') await makeMatch(q);
+  if (kind === '放大過') { const np = await nativePlugin<any>('NativePreview').catch(() => null), hand = zoomFingers(np), el = content(); if (el) { const s = el.parentElement!.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2 - 20; hand.send('down', 1, cx - 48, cy); hand.send('down', 2, cx + 48, cy); await frame(); for (let i = 1; i <= 16; i++) { hand.send('move', 1, cx - 48 - i * 4, cy); hand.send('move', 2, cx + 48 + i * 4, cy); await frame(); } hand.up(); await q.sleep(1200); } }
+};
+const STATES = ['濾鏡＋曝光', '柔光', '放大過', '直的照片', '剛做完仿色'];   // 編輯頁不收去背圖
+const stateFile = async (q: Kit, kind: string) => { const f = kind === '直的照片' ? await q.photos(1, { w: 3024, h: 4032 }) : await q.photos(1); f[0] = await textured(f[0]); if (kind === '去背圖') f[0] = await cutout(f[0]); return f; };
+
 export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promise<Out> }[] {
   const one = (tool: string) => async (): Promise<Out> => {
     const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
     const np: any = tool === 'edit' ? await nativePlugin<any>('NativePreview').catch(() => null) : tool === 'beauty' || tool === 'match' ? await nativePlugin<any>('ABAIToolZoom').catch(() => null) : null, qa: any = await nativePlugin<any>('ABAIQA').catch(() => null), tz = () => (window as any).__abaiToolZoom;
     const hand = zoomFingers(np);
     try {
-      const f = await q.photos(1); if (tool === 'edit' || tool === 'match') f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f;
+      const f = await q.photos(1); if (tool === 'edit' || tool === 'match' || tool === 'beauty') f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f;
       q.enter(tool); if (tool === 'dot') await q.sleep(9000); else await q.settle();
       for (let w = 0; w < 150 && !(content() && photoOf(content()!)); w++) await q.sleep(100);
       await q.sleep(2500); try { await qa?.whitePause?.({ on: true }); } catch { /* 舊版沒有 */ }
@@ -146,5 +187,135 @@ export function zoomSteps(q: Kit): { id: string; name: string; run: () => Promis
     } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { hand.up(); await q.backHome(); }
     return { ok, detail: lines.join('；') };
   };
-  return [{ id: 'zoomRing', name: '編輯：放大到很大時，照片四周沒有多出一圈東西（按著、放手都一樣）', run: ring }, ...Object.keys(NAMES).map(t => ({ id: `zoomFeel-${t}`, name: `照片縮放手感：${NAMES[t]}`, run: one(t) })), { id: 'zoomHero', name: '照片一飛進來就縮放：不能看到兩張照片（編輯、美顏、仿色）', run: hero }];
+  /** 12/30 使用者：編輯裡的人像、仿色縮放時照片忽大忽小（編輯頁自己那張沒放大的照片從後面露出來） */
+  const embed = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+    const np: any = await nativePlugin<any>('ABAIToolZoom').catch(() => null), qa: any = await nativePlugin<any>('ABAIQA').catch(() => null), hand = zoomFingers(np), tz = () => (window as any).__abaiToolZoom;
+    try {
+      const f = await q.photos(1); f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f; q.enter('edit'); await q.settle(); await q.sleep(2500); try { await qa?.whitePause?.({ on: true }); } catch { /* 舊版沒有 */ }
+      for (const tool of ['beauty', 'match', 'beauty', 'match'] as const) {
+        const name = tool === 'beauty' ? '人像' : '仿色', host = () => document.querySelector<HTMLElement>(`[data-studio-host="${tool}"]`); document.querySelector<HTMLButtonElement>(`[data-edit-tab="${tool}"]`)?.click();
+        const layer = () => { const e = host()?.querySelector<HTMLElement>('[data-zoom-content]'); return e && shownEl(e) && photoOf(e) ? e : null; }; for (let w = 0; w < 150 && !layer(); w++) await q.sleep(100); await q.sleep(1200);
+        const el = layer(); if (!el) { say(false, `${name}：沒有出現`); continue; } const stage = el.parentElement!, s = stage.getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2 - 20;
+        if (np) { for (let w = 0; w < 30 && !tz()?.armed; w++) await q.sleep(100); say(!!tz()?.armed, `${name}：切過來就備好給原生畫${tz()?.stat.why ? `（${tz().stat.why}）` : ''}`); await np.zoomStat({ reset: true }); }
+        const seen = (c: HTMLElement) => c.checkVisibility?.({ opacityProperty: true, visibilityProperty: true } as any) ?? getComputedStyle(c).visibility !== 'hidden';
+        const behind = () => Array.from(document.querySelectorAll<HTMLElement>('canvas,img')).filter(c => { const r = c.getBoundingClientRect(); return r.width > 100 && r.height > 100 && r.bottom > s.top && r.top < s.bottom && !host()!.contains(c) && seen(c); }).length;
+        let punched = 0, most = 0, would = 0, off = 0, back = 0, was = 0; const r0 = 48, r1 = 118; hand.send('down', 1, cx - r0, cy); hand.send('down', 2, cx + r0, cy); await frame();
+        for (let i = 1; i <= 30; i++) { const r = r0 + (r1 - r0) * i / 30; hand.send('move', 1, cx - r, cy); hand.send('move', 2, cx + r, cy); await frame(); await Promise.resolve(); const web = camOf(el).k; if (web < was - 1e-3) back++; was = web;
+          if (tz()?.stat.punched) { punched++; most = Math.max(most, behind()); if (!would) { const u = document.querySelectorAll('[data-abai-punch-under]'); u.forEach(e => e.removeAttribute('data-abai-punch-under')); would = behind(); u.forEach(e => e.setAttribute('data-abai-punch-under', '')); } } }
+        await q.sleep(400); if (np) { const st = await np.zoomStat({}); off = Math.abs(st.k - camOf(el).k); say(punched > 10 && !!st.shown && !(st.refused ?? 0), `${name}：縮放中由原生畫（${punched}／30 格）`); say(most === 0, `${name}：後面沒有別的照片露出來（沒藏的話會露出 ${would} 張）`); say(off < .02, `${name}：原生跟網頁的倍率一樣（差 ${off.toFixed(3)}）`); }
+        say(back === 0 && was > 1.8, `${name}：一路變大到 ${was.toFixed(2)} 倍，沒有忽大忽小（往回 ${back} 次）`);
+        const key = `embed-${tool}-${Date.now() % 100000}`, got = await q.heldGrab(`${key}-held`, stage, true), k0 = camOf(el).k; hand.up(); await q.sleep(1500); say(Math.abs(camOf(el).k - k0) < .01, `${name}：放手後大小不變`);
+        if (got && await q.heldGrab(`${key}-settled`, stage, true)) { if (!await q.heldDiff(`${name}（編輯裡）：按著 vs 放手`, key, lines, true)) ok = false; }
+        if (document.querySelector('[data-abai-punch-under]')) say(false, `${name}：放手後還有東西被藏著`);
+        for (let i = 0; i < 3 && camOf(el).k > 1.001; i++) { hand.send('down', 1, cx - 130, cy); hand.send('down', 2, cx + 130, cy); for (let j = 1; j <= 14; j++) { hand.send('move', 1, cx - 130 + j * 8, cy); hand.send('move', 2, cx + 130 - j * 8, cy); await frame(); } hand.up(); await q.sleep(800); }
+      }
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { hand.up(); try { await qa?.whitePause?.({ on: false }); } catch { /* 舊版沒有 */ } await q.backHome(); }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 12/31 使用者：曲線也要高幀率。跟曝光滑桿同一把尺量：每格改一次，數原生真的畫出幾版 */
+  const curve = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); }, st = () => (window as any).__abaiEditNativeState, native = !!await nativePlugin<any>('NativePreview').catch(() => null);
+    const btn = (re: RegExp) => Array.from(document.querySelectorAll<HTMLElement>('button')).find(b => re.test((b.textContent || '').trim()) && b.getClientRects().length);
+    try {
+      const f = await q.photos(1); f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f; q.enter('edit'); await q.settle(); await q.sleep(2500);
+      const run = async (name: string, step: (i: number) => void, least: number) => {
+        let on = true, last = 0, n = 0, long = 0; const seen: number[] = [], t0 = performance.now(), d0 = st()?.drawn ?? 0; let was = d0, changes = 0;
+        while (on) { const t = await frame(); if (last) { n++; long = Math.max(long, t - last); } last = t; const d = st()?.drawn ?? 0; if (d !== was) { changes += d - was; was = d; seen.push(t); } step(n); on = performance.now() - t0 < 2000; }
+        const s = (performance.now() - t0) / 1000, fps = n / s, draws = changes / s; say(!native || !!st()?.shown, `${name}：一直由原生畫`); say(fps >= least && (!native || draws >= least * .85), `${name}：畫面每秒 ${fps.toFixed(0)} 格、照片每秒換 ${draws.toFixed(0)} 次（要 ≥${least}）、最長一格 ${long.toFixed(0)}ms`); };
+      const cap = await (async () => { const a: number[] = []; let l = await frame(); for (let i = 0; i < 40; i++) { const t = await frame(); a.push(t - l); l = t; } a.sort((x, y) => x - y); return a[20] < 12 ? 120 : 60; })();
+      btn(/^調節$/)?.click(); await q.sleep(1000); btn(/曝光/)?.click(); await q.sleep(1200);
+      const ex = Array.from(document.querySelectorAll<HTMLInputElement>('input[type=range]')).find(e => e.getClientRects().length), set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      if (ex) { const v0 = +ex.value; ex.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await run('曝光滑桿（對照）', i => { set.call(ex, String(v0 + 30 * Math.sin(i / 20))); ex.dispatchEvent(new Event('input', { bubbles: true })); }, 0); set.call(ex, String(v0)); ex.dispatchEvent(new Event('input', { bubbles: true })); ex.dispatchEvent(new Event('change', { bubbles: true })); ex.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await q.sleep(900); }
+      btn(/曲線/)?.click(); await q.sleep(1500); const svg = document.getElementById('curvesSvg'); if (!svg) throw Error('曲線沒有出現');
+      const w = window as any, P = await nativePlugin<any>('NativePreview').catch(() => null), box = () => document.getElementById('curvesSvg')!;
+      const ev = (t: string, dx: number, dy: number) => { const b = box().getBoundingClientRect(); box().dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: b.left + b.width / 2 + dx, clientY: b.top + b.height / 2 + dy })); };
+      const grab = async (key: string) => { const el = content(); return !!el && q.heldGrab(key, el.parentElement!, true); };
+      const drag = async (name: string, pics = true) => { if (!P?.curvePlay) return; w.__abaiCurveQA = true; ev('mousedown', 0, 0); await q.sleep(400); say(box().dataset.native === '1', `${name}：按下去由原生接手`); if (box().dataset.native !== '1') { ev('mouseup', 0, 0); await q.sleep(600); return; }
+        const s = await P.curvePlay({ seconds: 2 }), hz = s.ticks / s.seconds, n = s.draws / s.seconds, key = `curve-${Date.now() % 1e5}`; say(hz >= 110 && s.gapMax < 25, `${name}：曲線每秒 ${hz.toFixed(0)} 格（要 ≥110）、最長一格 ${s.gapMax.toFixed(1)}ms`); say(n >= 100, `${name}：照片每秒換 ${n.toFixed(0)} 次（要 ≥100）；算一次顏色平均 ${(s.bakeSum / s.bakes).toFixed(1)}ms、最久 ${s.bakeMax.toFixed(1)}ms、等畫布最久 ${s.waitMax?.toFixed(1)}ms、畫一次最久 ${s.drawMax?.toFixed(1)}ms、網頁送來 ${s.applies ?? 0} 次最久 ${(s.applyMax ?? 0).toFixed(1)}ms`);
+        await q.sleep(400); if (pics) await grab(`${key}-held`); w.__abaiCurveCube = w.__abaiEditCube = ''; ev('mouseup', 0, -30); await q.sleep(1300); say(!box().dataset.native, `${name}：放手後換回網頁的曲線`);
+        const a = atob(w.__abaiCurveCube || ''), b = atob(w.__abaiEditCube || ''); let most = 0, bad = 0; /* 跟上一次停在同一個位置：網頁不必重算、不會再送一次 */ if (b.length) for (let i = 0; i < a.length; i++) { const d = Math.abs(a.charCodeAt(i) - b.charCodeAt(i)); if (d) bad++; most = Math.max(most, d); } if (pics) say(a.length === 143748 && (a.length === b.length || !b.length) && most <= 1, `${name}：原生算的顏色跟網頁正式那一版比：${bad} 個數字不同、最多差 ${most}（色表 ${a.length}／${b.length}）`);
+        if (pics && await grab(`${key}-settled`) && !await q.heldDiff(`${name}：按著 vs 放手`, key, lines, true)) ok = false; };
+      await drag('第一次拖（不拍照）', false); await drag('第二次拖（不拍照）', false); await drag('第三次拖（不拍照）', false); await drag('拖曲線'); await drag('拍過照再拖', false);
+      if (P?.curvePlay) { /* 換手那一下看不出來：網頁畫的跟原生畫的曲線、圓點比 */ const key = `curveLook-${Date.now() % 1e5}`, el = box().parentElement!; w.__abaiCurveQA = 'off'; ev('mousedown', 0, -30); await q.sleep(900); const a = await q.heldGrab(`${key}-held`, el, true); ev('mouseup', 0, -30); await q.sleep(900); w.__abaiCurveQA = true; ev('mousedown', 0, -30); await q.sleep(900); const on = box().dataset.native === '1', b = await q.heldGrab(`${key}-settled`, el, true); ev('mouseup', 0, -30); await q.sleep(900); if (a && b && !await q.heldDiff(`曲線和圓點：網頁畫的 vs 原生畫的${on ? '' : '（原生沒接）'}`, key, lines, true)) ok = false; }
+      for (let i = 0; i < 6; i++) { ev('mousedown', 0, -30); await q.sleep(i % 2 ? 20 : 120); ev('mouseup', 0, -30); await q.sleep(i % 2 ? 500 : 420); } await q.sleep(900); say(!box().dataset.native, '連點 6 下：沒有卡在原生');
+      btn(/^濾鏡$/)?.click(); await q.sleep(1200); { const card = Array.from(document.querySelectorAll<HTMLElement>('button')).filter(b => b.getClientRects().length && /^F\d+$/.test((b.textContent || '').trim()))[2]; card?.click(); await q.sleep(2500); say(!!card, `套了濾鏡 ${card?.textContent?.trim() ?? '（找不到）'}`); } btn(/^調節$/)?.click(); await q.sleep(900); btn(/曲線/)?.click(); await q.sleep(1800); await drag('套了濾鏡再拖曲線'); await q.sleep(4000); await drag('套了濾鏡、等 4 秒再拖'); w.__abaiCurveQA = false;
+      btn(/^特效$/)?.click(); await q.sleep(1200); btn(/柔光/)?.click(); await q.sleep(2500); btn(/^調節$/)?.click(); await q.sleep(900); btn(/曲線/)?.click(); await q.sleep(1500);
+      { let n = 0, last = 0, long = 0; const b = svg.isConnected ? svg.getBoundingClientRect() : document.getElementById('curvesSvg')!.getBoundingClientRect(), s2 = document.getElementById('curvesSvg')!, x = b.left + b.width / 2, y = b.top + b.height / 2 - 30, ev = (t: string, px: number, py: number) => s2.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, clientX: px, clientY: py })); ev('mousedown', x, y); await q.sleep(150); const t0 = performance.now(); while (performance.now() - t0 < 2000) { const t = await frame(); if (last) { n++; long = Math.max(long, t - last); } last = t; ev('mousemove', x + 14 * Math.sin(n / 25), y - 30 * Math.sin(n / 18)); } ev('mouseup', x, y); say(n / 2 >= 55, `開著柔光時拖曲線（網頁畫）：每秒 ${(n / 2).toFixed(0)} 格（要 ≥55）、最長一格 ${long.toFixed(0)}ms`); }
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { (window as any).__abaiCurveQA = false; await q.backHome(); }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 12/31 使用者：相簿去背檔太多時，打開不支援去背的功能，照片一直卡住出不來。用假的相簿（前 450 張都是去背圖） */
+  const gallery = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); }, w = window as any;
+    const G = await import('./nativeGallery'), old = G.cachedFirstPage('images'); let path = '';
+    try { const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d')!.fillRect(0, 0, 64, 64); const blob = await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/jpeg')); path = await (await import('./nativeImage')).blobToNativeFile(blob, 'jpg'); } catch { /* 電腦上沒有原生 */ }
+    const scene = async (name: string, clear: number, total: number, cached: number, within: number) => {
+      const items = Array.from({ length: total }, (_, i) => ({ id: `qa-${name}-${i}`, w: 100, h: 100, video: false, duration: 0, maybeAlpha: true })); let asked = 0, before = -1, turn: Promise<unknown> = Promise.resolve();
+      w.__abaiQAGallery = { access: async () => ({ status: 'authorized' }), request: async () => ({ status: 'authorized' }), albums: async () => ({ albums: [] }), assets: async (o: any) => { await q.sleep(20); return { total, items: items.slice(o.offset, o.offset + Math.max(o.limit, cached && !o.offset ? cached : 0)) }; },
+        alphaFlags: (o: any) => { asked += o.ids.length; const p = turn.then(() => q.sleep(o.ids.length * 4)).then(() => ({ flags: Object.fromEntries(o.ids.map((id: string) => [id, +id.split('-').pop()! < clear])) })); turn = p; return p; }, thumbs: async (o: any) => ({ items: path ? o.ids.map((id: string) => ({ id, path })) : [] }), rawIds: async () => ({ raw: [] }), export: async () => ({ items: [] }), manageLimited: async () => {}, openSettings: async () => {}, addListener: async () => ({ remove: async () => {} }) };
+      if (cached) G.rememberFirstPage('images', { total, items: items.slice(0, cached) }); const t0 = performance.now(), job = G.openGallery({ limit: 1, filter: 'images', noAlpha: true }), cells = () => document.querySelectorAll('[data-abai-gallery] [data-asset]').length; let first = 0;
+      while (performance.now() - t0 < within) { await q.sleep(30); if (cells()) { first = performance.now() - t0; before = asked; break; } } const box = document.querySelector<HTMLElement>('[data-abai-gallery]'); await q.sleep(2500); const got = cells();
+      say(first > 0 && got >= Math.min(18, total - clear), `${name}：${first ? `${(first / 1000).toFixed(1)} 秒出現第一張` : '一直沒有出現'}（要 <${within / 1000} 秒）、停一下後有 ${got} 張；第一張出現前查了 ${before} 張`); if (clear === 0) say(before <= 60, `${name}：前面的先查先出現，不用等整頁查完`);
+      const x = Array.from(box?.querySelectorAll('button') ?? []).find(b => /取消|關閉|返回/.test(b.getAttribute('aria-label') || b.textContent || '')); x?.click(); await Promise.race([job, q.sleep(4000)]); await q.sleep(600); say(!document.querySelector('[data-abai-gallery]'), `${name}：關得掉`); };
+    try { await scene('都是一般PNG', 0, 600, 0, 900); await scene('前450張是去背圖', 450, 600, 0, 5000); await scene('上次留下的第一頁全是去背圖', 150, 300, 150, 4000); } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { delete w.__abaiQAGallery; if (old) G.rememberFirstPage('images', old); else G.rememberFirstPage('images', { total: -1, items: [] }); }
+    return { ok, detail: lines.join('；') };
+  };
+  /** 12/31 使用者：去背圖的濾鏡、特效縮圖透出上一張照片 */
+  const ghost = async (): Promise<Out> => {
+    const [{ createRoot }, { createElement }, { CardSourceThumb }] = await Promise.all([import('react-dom/client'), import('react'), import('../components/GridLayoutTool')]);
+    const pic = async (clear: boolean) => { const c = document.createElement('canvas'); c.width = 300; c.height = 360; const g = c.getContext('2d')!; g.fillStyle = clear ? '#fff' : '#d02020'; if (clear) g.fillRect(120, 0, 60, 360); else g.fillRect(0, 0, 300, 360); return URL.createObjectURL(await new Promise<Blob>(r => c.toBlob(b => r(b!), 'image/png'))); };
+    const a = await pic(false), b = await pic(true), host = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;width:64px;height:76px;opacity:.01'; document.body.appendChild(host); const root = createRoot(host);
+    const corner = () => { const c = host.querySelector('canvas'); if (!c) return -1; return c.getContext('2d')!.getImageData(6, 20, 1, 1).data[3]; }, mid = () => { const c = host.querySelector('canvas')!; return c.getContext('2d')!.getImageData(c.width >> 1, 20, 1, 1).data[3]; };
+    try { root.render(createElement(CardSourceThumb, { src: a })); await q.sleep(900); const x = corner(); root.render(createElement(CardSourceThumb, { src: b })); await q.sleep(900); const y = corner(), m = mid(); root.render(createElement(CardSourceThumb, { src: a })); await q.sleep(300); root.render(createElement(CardSourceThumb, { src: b })); await q.sleep(300); const z = corner(); const good = x === 255 && y === 0 && z === 0 && m === 255;
+      return { ok: good, detail: `${good ? '✓' : '✗'} 一般照片換成去背圖：透明的地方是空的（換之前 ${x}、換之後 ${y}、再換一次 ${z}，要 255、0、0；圖案本身 ${m}）` }; } finally { root.unmount(); host.remove(); URL.revokeObjectURL(a); URL.revokeObjectURL(b); }
+  };
+  const composeBlack = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); }, S = await screenLook();
+    const see = (name: string, go: () => void) => composeSeen(S, say, q.sleep, name, go);
+    const tap = (re: RegExp) => Array.from(document.querySelectorAll<HTMLElement>('button')).find(b => re.test((b.textContent || '').trim()) && b.getClientRects().length)?.click();
+    const leave = async () => { document.querySelector<HTMLElement>('[data-compose-head] button')?.click(); await q.sleep(1200); };
+    try { const f = await q.photos(2); f[0] = await textured(f[0]); (window as any).__abaiQAFiles = () => f.slice(0, 1); q.enter('edit'); await q.settle(); await q.sleep(2500); const W = window as any;
+      for (let i = 0; i < 3; i++) { await see(`編輯第 ${i + 1} 次進構圖`, () => tap(/^構圖$/)); await leave(); }
+      tap(/^構圖$/); await q.sleep(900); W.__abaiEditQA?.changeDraftGeo?.({ ...W.__abaiEditQA.draftGeo(), quarter: 1 }); await q.sleep(600); Array.from(document.querySelectorAll<HTMLElement>('[data-compose-head] button')).pop()?.click(); await q.sleep(2000); await see('編輯：已經轉過 90 度再進構圖', () => tap(/^構圖$/)); await leave();
+      document.querySelector<HTMLButtonElement>('[data-edit-tab="beauty"]')?.click(); await q.sleep(3000); await see('編輯：從人像進構圖', () => tap(/^構圖$/)); await leave(); await q.backHome();
+      for (const kind of STATES) { const one = await stateFile(q, kind); (window as any).__abaiQAFiles = () => one; q.enter('edit'); await q.settle(); await q.sleep(3000); await dress(q, kind); for (let i = 0; i < 2; i++) { await see(`編輯（${kind}）第 ${i + 1} 次進構圖`, () => tap(/^構圖$/)); await leave(); } await q.backHome(); }
+      /* 剛匯入、照片還沒畫好就點構圖 */
+      for (let i = 0; i < 3; i++) { const one = await stateFile(q, '直的照片'); (window as any).__abaiQAFiles = () => one; q.enter('edit'); const btn = () => Array.from(document.querySelectorAll<HTMLElement>('[data-edit-tab="compose"]')).find(b => b.getClientRects().length); for (let w = 0; w < 400 && !btn(); w++) await frame(); await q.sleep(i * 250); await see(`編輯（匯入後 ${i * 250}ms 就點）進構圖`, () => btn()?.click()); await leave(); await q.backHome(); }
+      { const why = (window as any).__abaiComposeSaves as string[] | undefined; lines.push(`（保護機制救回 ${why?.length ?? 0} 次${why?.length ? `：${[...new Set(why)].join('、')}` : ''}）`); }
+      (window as any).__abaiQAFiles = () => f; q.enter('collage'); await q.settle(); await q.sleep(3500); const open = (window as any).__abaiCollageOpenCompose; if (!open) say(false, '創意拼圖：找不到測試入口'); else for (let i = 0; i < 3; i++) { await see(`創意拼圖第 ${i + 1} 次進構圖`, () => open('region-photo-0')); await leave(); } await q.backHome();
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { await q.backHome(); }
+    /* 每進一次構圖以前會留一張 5.6MB 的底圖，連進 20 幾次就 145MB，網頁程序會被系統關掉 */
+    { await q.sleep(1500); const list = (((window as any).__qaCanvases?.() ?? []) as string[]).map(x => parseFloat(x.split(' ')[1]) || 0), mb = list.reduce((a, b) => a + b, 0); say(mb < 40, `進出構圖 ${STATES.length * 2 + 11} 次後回主頁，留著的畫布共 ${mb.toFixed(0)}MB、${list.length} 張（要小於 40MB）`); }
+    return { ok, detail: lines.join('；') };
+  };
+  const studioFlash = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); }, S = await screenLook();
+    try { for (const kind of ['一般', ...STATES.filter(k => k !== '放大過')]) { const f = await stateFile(q, kind); (window as any).__abaiQAFiles = () => f; q.enter('edit'); await q.settle(); await q.sleep(4000); await dress(q, kind);
+      const box = content()?.parentElement?.getBoundingClientRect(); if (!box) throw Error('找不到預覽'); const el = { getBoundingClientRect: () => box } as Element;
+      for (const [tab, name] of [['beauty', '濾鏡→人像'], ['filter', '人像→濾鏡'], ['match', '濾鏡→仿色'], ['filter', '仿色→濾鏡'], ['beauty', '濾鏡→人像（第二次）'], ['match', '人像→仿色'], ['beauty', '仿色→人像'], ['adjust', '人像→調節'], ['match', '調節→仿色']] as const) {
+        const was = await S.look(el); if (!was) break; let bare = 0, late = 0; if (tab === 'beauty' || tab === 'match') { const b0 = performance.now(), look = () => { const p = document.querySelector<HTMLElement>(`[data-studio-host="${tab}"] :is([data-beauty-controls], .color-match-panel)`); if (!p || getComputedStyle(p).visibility !== 'visible') { bare++; late = performance.now() - b0; } if (performance.now() - b0 < 900) requestAnimationFrame(look); }; setTimeout(() => requestAnimationFrame(look), 0); } const t0 = performance.now(), row: string[] = [], got: { t: number; s: string; light: number; dark: number }[] = []; let hidden = ''; document.querySelector<HTMLButtonElement>(`[data-edit-tab="${tab}"]`)?.click();
+        while (performance.now() - t0 < 2200) { const o = await S.look(el); if (o) got.push(o); if (!hidden && document.querySelector('[data-abai-punch-under],[data-abai-punch-hide]')) hidden = `${(performance.now() - t0).toFixed(0)}ms 有東西被藏`; await q.sleep(12); }
+        const end = got[got.length - 1].s; let worst = 0, at = 0; for (const o of got) { const d = Math.min(S.apart(o.s, end), S.apart(o.s, was.s)); if (d > worst) { worst = d; at = o.t - t0; } if (d > 1 && row.length < 8) row.push(`${(o.t - t0).toFixed(0)}ms 差${d.toFixed(1)}亮${o.light.toFixed(0)}`); }
+        say(bare <= 1, `${kind}・${name}：下方工具列一直都在（不見 ${bare} 格${bare ? `，最晚 ${late.toFixed(0)}ms` : ''}）`); say(worst < 2.5, `${kind}・${name}：中間沒有閃（看了 ${got.length} 格，最不像的一格差 ${worst.toFixed(1)}，在 ${at.toFixed(0)}ms；切換前後差 ${S.apart(was.s, end).toFixed(1)}${hidden ? `；${hidden}` : ''}${row.length ? `；${row.join('、')}` : ''}）`); await q.sleep(500); }
+      await q.backHome(); }
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { await q.backHome(); }
+    return { ok, detail: lines.join('；') };
+  };
+  const glassButtons = async (): Promise<Out> => {
+    const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+    const tap = (re: RegExp) => Array.from(document.querySelectorAll<HTMLElement>('button')).find(b => re.test((b.textContent || '').trim()) && b.getClientRects().length)?.click(), head = async () => { document.querySelector<HTMLElement>('[data-compose-head] button')?.click(); await q.sleep(900); };
+    const load = async (tool: string) => { const f = await stateFile(q, '直的照片'); (window as any).__abaiQAFiles = () => f; q.enter(tool); await q.settle(); await q.sleep(3000); };
+    try {
+      await load('edit'); tap(/^構圖$/); await q.sleep(1200); ratioLook(say, '編輯'); await composeChips(say, q.sleep, '編輯', true); await overResidue(say, '編輯', () => document.querySelector<HTMLElement>('[data-compose-head] button')?.click()); await q.sleep(600); tap(/^濾鏡$/); await q.sleep(2500); await cardCorner(say, 'button:has([data-filter-thumb])', '編輯的濾鏡'); tap(/^特效$/); await q.sleep(2500); await cardCorner(say, 'button[data-fx-tool]', '編輯的特效'); await mergeGone(say, q.sleep); await overGone(say, q.sleep, 'compose-over', '編輯的構圖');
+      document.querySelector<HTMLButtonElement>('[data-edit-tab="beauty"]')?.click(); await q.sleep(2500); tap(/液化$/); await q.sleep(900); { const e = document.querySelector<HTMLElement>('[data-beauty-lq-modes] button'); say(!!e && getComputedStyle(e).opacity === '1' && !document.querySelector('[data-beauty-lq-modes][data-native-over]'), '人像的液化：是原本的按鈕'); } tap(/^調節$/); await q.sleep(500);
+      await makeMatch(q); if (await stripLook(say, q.sleep, 'match-methods-edit', '編輯裡的仿色', true)) { /* 量完接著連切 */ } await matchToggle(say, q.sleep, 'match-methods-edit', '編輯裡的仿色'); await matchHistory(say, q.sleep); tap(/^調節$/); await overGone(say, q.sleep, 'match-methods-edit', '編輯裡的仿色'); await q.backHome();
+      await load('match'); await makeMatch(q); await stripLook(say, q.sleep, 'match-methods', '主頁的仿色', true); await matchToggle(say, q.sleep, 'match-methods', '主頁的仿色'); await q.backHome(); await overGone(say, q.sleep, 'match-methods', '主頁的仿色');
+      await load('collage'); (window as any).__abaiCollageSelectAll?.(); await q.sleep(1200); multiTabs(say, false, '創意拼圖選到全部照片'); (window as any).__abaiCollageOpenCompose?.('region-photo-0'); await q.sleep(1500); ratioLook(say, '創意拼圖'); await composeChips(say, q.sleep, '創意拼圖'); await overResidue(say, '創意拼圖', () => document.querySelector<HTMLElement>('[data-compose-head] button')?.click()); await q.sleep(600); await overGone(say, q.sleep, 'compose-over', '創意拼圖的構圖');
+    } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { await q.backHome(); }
+    return { ok, detail: lines.join('；') };
+  };
+  const artText = async (): Promise<Out> => { const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+    try { const f = await q.photos(1); (window as any).__abaiQAFiles = () => f; q.enter('art'); await q.settle(); await q.sleep(3500); await artCentre(say, q.sleep); } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); } finally { await q.backHome(); } return { ok, detail: lines.join('；') }; };
+  return [{ id: 'artText', name: '藝術效果：每一排按鈕的文字都在按鈕正中間', run: artText }, { id: 'glassButtons', name: '構圖、仿色、液化的按鈕是原生玻璃：位置大小不變、置中、按得到、不殘留；仿色快速切方案滑桿不亂跳', run: glassButtons }, { id: 'composeBlack', name: '編輯、創意拼圖：進構圖時照片一直都在，不會變黑', run: composeBlack }, { id: 'studioFlash', name: '編輯：切換人像、仿色和其他分頁時預覽圖不會閃', run: studioFlash }, { id: 'curve120', name: '編輯：拖曲線跟拖滑桿一樣順（原生畫，每秒 120 格），按著跟放手一樣', run: curve }, { id: 'galleryAlpha', name: '相簿很多去背檔：不支援去背的功能打開相簿，一般照片很快出現、不會卡住', run: gallery }, { id: 'cardGhost', name: '去背圖的濾鏡、特效縮圖不會透出上一張照片', run: ghost }, { id: 'zoomEmbed', name: '編輯裡的人像、仿色：縮放時照片不會忽大忽小、後面沒有另一張照片露出來、來回切換也一樣', run: embed }, { id: 'zoomRing', name: '編輯：放大到很大時，照片四周沒有多出一圈東西（按著、放手都一樣）', run: ring }, ...Object.keys(NAMES).map(t => ({ id: `zoomFeel-${t}`, name: `照片縮放手感：${NAMES[t]}`, run: one(t) })), { id: 'zoomHero', name: '照片一飛進來就縮放：不能看到兩張照片（編輯、美顏、仿色）', run: hero }];
 }

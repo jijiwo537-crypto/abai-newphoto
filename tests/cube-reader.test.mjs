@@ -17,8 +17,8 @@ test('不完整、太大、一維的都會講清楚',()=>{
  const f=cube(9);assert.throws(()=>read(f.subarray(0,f.length-60),500),/256 階|不完整/);assert.throws(()=>read(Buffer.from('LUT_3D_SIZE 300\n0 0 0\n'),99),/256 階/);assert.throws(()=>read(Buffer.from('LUT_1D_SIZE 32\n'),99),/3D/);
 });
 test('新增的內建濾鏡：清單有登記、圖檔是 512×512',()=>{
- assert.match(readFileSync(new URL('../App.tsx',import.meta.url),'utf8'),/id: 'f24', name: 'F23', url: '\.\/luts\/f24\.png/);
- assert.match(readFileSync(new URL('../ios/App/App/ABAIPipeline.swift',import.meta.url),'utf8'),/withExtension: "png"/);const p=readFileSync(new URL('../public/luts/f24.png',import.meta.url));assert.equal(p.readUInt32BE(16),512);assert.equal(p.readUInt32BE(20),512);
+ assert.match(readFileSync(new URL('../App.tsx',import.meta.url),'utf8'),/id: 'f24', name: 'F23', url: '\.\/luts\/f24\.png[^}]*\},\s*\{ id: 'f25', name: 'F24', url: '\.\/luts\/f25\.png/);
+ assert.match(readFileSync(new URL('../ios/App/App/ABAIPipeline.swift',import.meta.url),'utf8'),/withExtension: "png"/);for(const id of ['f24','f25']){const p=readFileSync(new URL(`../public/luts/${id}.png`,import.meta.url));assert.equal(p.readUInt32BE(16),512);assert.equal(p.readUInt32BE(20),512);}
 });
 const hist={exports:{},require:()=>({}),structuredClone};
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../utils/editorHistory.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText+';this.S=()=>({__histKey:null,selectedLutIdx:24,params:{},geo:{},history:{items:[{selectedLutIdx:23,params:{}},{selectedLutIdx:5,params:{}}],idx:1},batch:{solo:{0:{selectedLutIdx:23,params:{},geo:{}}}}});this.O=x=>JSON.parse(x)',hist);

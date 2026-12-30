@@ -466,7 +466,9 @@ export function stageAndWarp(
   g: GeoParams,
   maxSize?: number
 ): HTMLCanvasElement {
-  return warpCanvas(stageCanvas(img, srcW, srcH, g, maxSize), g, maxSize);
+  const staged = stageCanvas(img, srcW, srcH, g, maxSize), out = warpCanvas(staged, g, maxSize);
+  if (out !== staged) staged.width = staged.height = 0;   // 中間那張用完就還（以前拖角度每一格留一張）
+  return out;
 }
 
 /* ── 影片用的構圖：同一套幾何，但寫成一個矩陣 ──────────────────────────
