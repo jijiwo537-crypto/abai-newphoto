@@ -1,4 +1,17 @@
-# 【最新・12/28 晚　拼圖與縮放全部走原生 120 格】
+# 【最新・12/30　欄位升降、選取框、第一次點擊、相簿首次授權】
+
+> 工作分支 `claude/v134-fixes`；`main` 要等使用者在手機上看過、說可以才更新。
+
+- 使用者 12/30 明確說：開發階段可以直接更新手機上的 ABAI（`com.abai.photo.quality`），不在乎測試動到草稿。用 `devicectl device install app` 蓋上去更新，不刪 App、不碰手機上其他 App。
+- 正式版做法：`git archive` 到 `~/Library/Caches/abai-official-<編號>/src` → `cp -Rc node_modules` → `npm run build` → `npx cap sync ios` → `xcodebuild -configuration Release ABAI_BUNDLE_ID=com.abai.photo.quality`。簽章 2027/01/06 到期，之後要重編。
+- **跨頁欄位開關**：`utils/sheetMove.ts`。頁面先一次擺好終點，位移縮放交給網頁合成器（最高 60 格）；原生加號由 `NativeGlass.reposition` 的 `slide` 用同一條曲線走。中途量到的位置都不是終點，要量位置先看 `sheetMoving()`。
+- 任何「打開欄位」都要走 `crossRise`／`crossEdit`，不要直接 `setActiveTab`，不然外框要等內容建好才升。
+- **固定螢幕大小的介面**用 `utils/crossUi.ts` 的 `uiPx`，不要在畫的當下用 1／倍率 算死。
+- 第一次點擊慢：`components/PanelWarmup.tsx` 閒置時先把分頁內容備好。新增分頁要一起加進去。
+- 比例動畫的「物件在圖案底下」已走原生；仍由網頁畫的：影片、毛玻璃／馬賽克物件、空格、無縫照片、全部照片特效、圖案太大張。
+- 電腦上可以先跑 `crossSheetGlide`、`crossPhotoDock`；`crossSheetGlide` 還沒加進固定測試入口的名單，也還沒在手機上自動跑過。
+
+# 【12/28 晚　拼圖與縮放全部走原生 120 格】
 
 > 比下面所有內容新；衝突時以這節為準。分支 `claude/v134-fixes`，`origin/main` 還停在舊版，要手機測過才合併。
 
