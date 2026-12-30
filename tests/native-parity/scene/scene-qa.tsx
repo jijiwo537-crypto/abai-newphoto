@@ -64,6 +64,12 @@ export const CASES: Record<string, any> = {
   'ratio-link-full': { layout: 'image-full', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 40, linkMode: 'dash', holes: holesIn(12, 700, 900), maskColor: '#ffffff' },
   'ratio-link-glow': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', linkMode: 'solid', glowMode: 'image', holeGlow: 60, holeGlowColor: '#ff5fa2', holes: holesIn(18, 300, 650) },
   'ratio-link-glow-dash': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 12, holeType: 'heart', holeSize: 45, linkMode: 'dash', linkColor: '#ffd60a', glowMode: 'image', holeGlow: 80, holeGlowColor: '#7df9ff', holes: holesIn(12, 520, 660), maskColor: '#1f2a44' },
+  'ratio-gingham': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 12, holeType: 'star', holeSize: 40, holes: holesIn(12, 300, 650), patternType: 'gingham', stripeN: 10, stripeDir: 'g0', stripeA: '#e4572e', stripeB: '#ffffff', linkMode: 'solid', maskColor: '#ffd6a5' },
+  'ratio-gingham-tilt': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 6, holeType: 'heart', holeSize: 40, holes: holesIn(6, 880, 280), patternType: 'gingham', stripeN: 24, stripeDir: 'g50', stripeA: '#2a6f97', stripeB: '#f6f1e7' },
+  'ratio-mask-photo': { layout: 'mask-left', canvasRatio: '3:4', holeCount: 14, holeType: 'star', holeSize: 45, holes: holesIn(14, 300, 650), maskShot: true, maskColor: '#ffffff' },
+  'ratio-mask-photo-link': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 10, holeType: 'heart', holeSize: 45, holes: holesIn(10, 600, 400), maskShot: true, linkMode: 'solid', glowMode: 'image', holeGlow: 50, holeGlowColor: '#ffffff', patternType: 'dot', dotSize: 40, dotGap: 30 },
+  'ratio-mask-photo-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 12, holeType: 'circle', holeSize: 45, holes: holesIn(12, 520, 660), maskShot: true, linkMode: 'dash' },
+  'ratio-mask-photo-text': { layout: 'mask-left', canvasRatio: '3:4', holeCount: 10, holeType: 'custom', customText: 'Abai', holeSize: 45, holes: holesIn(10, 300, 650), maskShot: true },
   'ratio-heart-grid': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 0, holes: [], patternType: 'heart', dotSize: 60, dotGap: 10, maskColor: '#c7e8c0' },
   'ratio-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 14, holeType: 'circle', holeSize: 45, holes: holesIn(14, 520, 660), maskColor: '#1f2a44', objects: [text({})] },
   'ratio-full': { layout: 'image-full', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 40, holes: holesIn(12, 700, 900), maskColor: '#ffffff', objects: [text({})] },
@@ -338,6 +344,8 @@ createRoot(document.getElementById('root')!).render(params.has('simple')
    中間每一格，整張裡不能露出任何底色（底色換成洋紅來抓：照片和色塊之間有縫就會看到） */
 (window as any).__abaiRatioCompare = async (target: any, dump = false) => {
   (window as any).__abaiCreativeProbe.fitBase(); await new Promise(f => setTimeout(f, 400));   // 照片先照 App 的規則鋪滿（測試作品是硬塞的）
+  { const p = (window as any).__abaiCreativeProbe, w = window as any;   // 遮罩照片：畫面準備好之後才放得進去（只放一次）
+    if (st.maskShot && !p.state().maskImageState) { const im = new Image(); im.src = URL.createObjectURL(files[1]); await im.decode(); p.setMaskPhoto(im); await new Promise(f => setTimeout(f, 900)); if (!p.state().maskImageState?.img) return { error: '遮罩照片沒放上去' }; } }
   const probe = (window as any).__abaiCreativeProbe, { paintRatioPlan } = await import('../../../utils/ratioStage'), S = window.devicePixelRatio || 1;
   const st0 = probe.state(), out = probe.ratioPlan(target); if (typeof out === 'string') return { why: out }; if (!out.sheet) return { error: '圖案太大張' };
   const photos = st0.photoRegion?.photos?.length ? st0.photoRegion.photos.map((p: any) => probe.decodedRegionPhotos.get(p.src)) : [st0.imageState.img];

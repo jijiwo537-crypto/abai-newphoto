@@ -3274,8 +3274,11 @@ async function scenarioPro(run: string) {
         g.__abaiCollageSetGlow?.(50); await sleep(1500); await rideRatio('發光＋比例 1', ratio(1)); await rideRatio('發光＋比例 3', ratio(3)); await rideRatio('發光＋比例 2', ratio(2)); g.__abaiCollageSetGlow?.(0); await sleep(1800);
         /* 12/30：圖案連線、連線又發光也改由原生動 */
         g.__abaiCollageSetLink?.(true); await sleep(1500); await rideRatio('連線＋比例 1', ratio(1)); await rideRatio('連線＋比例 3', ratio(3)); g.__abaiCollageSetGlow?.(50); await sleep(1500); await rideRatio('連線又發光＋比例 2', ratio(2)); await rideRatio('連線又發光＋比例 1', ratio(1)); g.__abaiCollageSetGlow?.(0); g.__abaiCollageSetLink?.(false); await sleep(1800);
-        /* 還由網頁每格重畫的（遮罩是格紋…）：照原本的標準 */
-        g.__abaiCollageSetPattern?.('gingham'); await sleep(1500); await morphRatio('格紋（網頁畫）＋比例 2', ratio(2)); await morphRatio('格紋（網頁畫）＋比例 3', ratio(3), true); await morphRatio('格紋（網頁畫）＋比例 2 再一次', ratio(2)); g.__abaiCollageSetPattern?.('none'); await sleep(1800);
+        /* 12/30：格紋（有轉角度）、照片遮罩（含連線）也改由原生動 */
+        g.__abaiCollageSetPattern?.('gingham', 'g30'); await sleep(1500); await rideRatio('格紋＋比例 2', ratio(2)); await rideRatio('格紋＋比例 3', ratio(3)); g.__abaiCollageSetPattern?.('none');
+        { const im = new Image(); im.src = URL.createObjectURL(f[0]); await im.decode(); g.__abaiCollageSetMaskPhoto?.(im); g.__abaiCollageSetLink?.(true); await sleep(2000); await rideRatio('照片遮罩＋連線＋比例 1', ratio(1)); await rideRatio('照片遮罩＋連線＋比例 2', ratio(2)); g.__abaiCollageSetLink?.(false); g.__abaiCollageSetMaskPhoto?.(null); await sleep(1800); URL.revokeObjectURL(im.src); }
+        /* 還由網頁每格重畫的（物件壓在圖案底下…）：照原本的標準 */
+        g.__abaiCollageSetBelow?.(true); await sleep(1500); await morphRatio('物件在圖案底下（網頁畫）＋比例 2', ratio(2)); await morphRatio('物件在圖案底下（網頁畫）＋比例 3', ratio(3), true); await morphRatio('物件在圖案底下（網頁畫）＋比例 2 再一次', ratio(2)); g.__abaiCollageSetBelow?.(false); await sleep(1800);
         if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st), oneBox: true }), sp = (v?.spikes ?? []) as any[]; { const o = recOneBox(v); say(o.ok, o.text); }
           /* 比例動畫正在走的那半秒，每一塊本來就一直變：照「移動中」的規則判（佔 12% 以上才算閃）。原生只看整張平均動多少，畫面素的時候會誤以為沒在動。其他時間一塊都不准閃 */
           for (const f of (v?.flashes ?? []) as any[]) { const at = (v.wall ?? 0) + f.ms, on = v.wall ? runs.find(q => at >= q.from && at <= q.to) : undefined; if (on) f.moving = true; f.when = on ? `${on.label}開始後 ${Math.round(at - on.from)}ms` : '不在動畫中'; }
@@ -3294,7 +3297,7 @@ async function scenarioPro(run: string) {
         click(ratio(1)); await sleep(150); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
         st.dispatchEvent(new PointerEvent('pointerdown', at)); const cut = frame(); await sleep(40); st.dispatchEvent(new PointerEvent('pointerup', at)); await sleep(900); say(near(cut, frame(), .6), '半路碰畫面：那一刻就到定位，之後沒有再動');
         /* ⑥ 停好後交回原生，跟動畫最後一格一樣 */
-        await sleep(900); { const gs: any = await api?.gestureStat?.().catch(() => null); /* 比例動畫已經是原生圖層自己走，只有「格紋」那三趟還由網頁畫、才需要蓋：一趟要蓋一次、掀一次 */ say(!gs?.veiled && (gs?.veilOn ?? 0) >= 3 && gs.veilOn === gs.veilOff, `動畫中蓋住底下那張原生照片：蓋上 ${gs?.veilOn ?? 0} 次、掀開 ${gs?.veilOff ?? 0} 次、現在${gs?.veiled ? '還蓋著' : '沒有蓋著'}`); }
+        await sleep(900); { const gs: any = await api?.gestureStat?.().catch(() => null); /* 比例動畫已經是原生圖層自己走，只有「物件在圖案底下」那三趟還由網頁畫、才需要蓋：一趟要蓋一次、掀一次 */ say(!gs?.veiled && (gs?.veilOn ?? 0) >= 3 && gs.veilOn === gs.veilOff, `動畫中蓋住底下那張原生照片：蓋上 ${gs?.veilOn ?? 0} 次、掀開 ${gs?.veilOff ?? 0} 次、現在${gs?.veiled ? '還蓋著' : '沒有蓋著'}`); }
         const now = g.__abaiLiftNow?.(); say(now?.side === 'native' && now.seq === now.ack && parseFloat(cv().style.opacity || '1') < .5, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
         const hand = (g.__abaiWmHandoff ?? []).slice(-3) as any[]; say(!!hand.length && hand.every(h => !h.forced), `交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
       } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }

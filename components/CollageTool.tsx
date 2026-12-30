@@ -2123,7 +2123,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (st.dotGap !== undefined) setDotGap(st.dotGap);
     setDotSquash(st.dotSquash ?? 50);
     if (st.stripeN !== undefined) setStripeN(st.stripeN);
-    if (st.stripeDir === 'h' || st.stripeDir === 'v') setStripeDir(st.stripeDir);
+    if (/^(h|v|g[\d.]+)$/.test(st.stripeDir ?? '')) setStripeDir(st.stripeDir);   // g30＝格紋的角度
     if (st.stripeA !== undefined) setStripeAPick(autoTex(st.stripeA, st.maskColor ?? maskColor, texStripeColorFor));
     if (st.stripeB !== undefined) setStripeBPick(!st.stripeB || String(st.stripeB).toUpperCase() === '#FFFFFF' ? null : st.stripeB);
     if (st.symmetryEnabled !== undefined) setSymmetryEnabled(st.symmetryEnabled);
@@ -5994,9 +5994,11 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     };
     /* 專業測試：圖案發光的作品（切換比例走網頁那條） */
     (window as any).__abaiCollageSetGlow = (v: number) => setHoleGlow(v);
-    (window as any).__abaiCollageSetPattern = (v: string) => setPatternType(v as any);
+    (window as any).__abaiCollageSetPattern = (v: string, dir?: string) => { setPatternType(v as any); if (dir) setStripeDir(dir as any); };
+    (window as any).__abaiCollageSetMaskPhoto = (img: HTMLImageElement | null) => { setMaskImageState(img ? { img, src: img.src } : null); setMaskTransform({ x: 0, y: 0, w: 0, h: 0 }); };
+    (window as any).__abaiCollageSetBelow = (on: boolean) => setObjects(prev => prev.map(o => ({ ...o, below: on })));
     (window as any).__abaiCollageSetLink = (on: boolean) => setLinkMode(on ? 'solid' : 'none');
-    return () => { delete (window as any).__abaiCollageSetGlow; delete (window as any).__abaiCollageSetLink; delete (window as any).__abaiCollageSetPattern; delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
+    return () => { delete (window as any).__abaiCollageSetGlow; delete (window as any).__abaiCollageSetLink; delete (window as any).__abaiCollageSetPattern; delete (window as any).__abaiCollageSetMaskPhoto; delete (window as any).__abaiCollageSetBelow; delete (window as any).__abaiCollageAddOutline; delete (window as any).__abaiCollageSetPhotoFx; delete (window as any).__abaiCollageAddText; delete (window as any).__abaiCollageAddMany; };
   }, [lutList]);
   const guidedBufs = useRef({ raw: new Uint8Array(0) });
   const guidedState = useRef<{ oGen: number; dKey: string; pAll: boolean; pRect: { x0: number; y0: number; pw: number; ph: number } | null }>({ oGen: -1, dKey: '', pAll: false, pRect: null });
@@ -7272,7 +7274,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 測試用：切換比例的動畫拆成的那些圖層（tests/native-parity/scene/ratio.cjs） */
     ratioPlan: (target: CanvasRatio) => { const plan = planRatioTo(target, true); return typeof plan === 'string' ? plan : { plan, sheet: packRatio(plan.sprites, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }, get2dWide) }; }, setRatio: (r: CanvasRatio) => flushSync(() => setCanvasRatio(r)),
     /* 測試用：改照片區的設定（例如打開無縫），比對各種作品 */
-    patchRegion: (patch: any) => setPhotoRegion((r: any) => r ? { ...r, ...patch } : r),
+    patchRegion: (patch: any) => setPhotoRegion((r: any) => r ? { ...r, ...patch } : r), setMaskPhoto: (img: HTMLImageElement) => setMaskImageState({ img, src: img.src }),
     state: () => ({ ...envSrcRef.current, holes, objects: objectsRef.current, imageState }),
     decodedRegionPhotos: decodedRegionPhotos.current,
     fxCanvasOf,
@@ -7844,7 +7846,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setMaskColor(e.maskColor); setPatternType(e.patternType);
     setDotPick(autoTex(e.dotColor, e.maskColor, texDotColorFor)); setDotSize(e.dotSize); setDotGap(e.dotGap); setDotSquash(e.dotSquash ?? 50);
     if (e.stripeN !== undefined) setStripeN(e.stripeN);
-    if (e.stripeDir === 'h' || e.stripeDir === 'v') setStripeDir(e.stripeDir);
+    if (/^(h|v|g[\d.]+)$/.test(e.stripeDir ?? '')) setStripeDir(e.stripeDir);   // g30＝格紋的角度（以前上一步不會還原）
     if (e.stripeA !== undefined) setStripeAPick(autoTex(e.stripeA, e.maskColor, texStripeColorFor));
     if (e.stripeB !== undefined) setStripeBPick(!e.stripeB || String(e.stripeB).toUpperCase() === '#FFFFFF' ? null : e.stripeB);
     setMaskImageState(e.maskImageState ?? null);
@@ -8069,7 +8071,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (objects.some(o => o.below || o.type === 'shape' && isBackdropMask(o.kind))) return '有毛玻璃、馬賽克或圖案底下的物件';
     if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(maskColor)) return '色塊顏色';
     const fx = photoRegion?.globalFx;
-    return ratioBlock({ layout, patternType, maskImage: !!maskImageState, linkMode, linkColor, glowMode, holes, region: photoRegion ? { ...photoRegion, globalFx: fx && !splitPhotoOptics(fx as any) && supportsSceneColour(fx as any) ? undefined : fx } as any : null, video: isVideoEl(imageState.img) || !!allVideosRef.current().length });
+    return ratioBlock({ layout, patternType, linkMode, glowMode, holes, region: photoRegion ? { ...photoRegion, globalFx: fx && !splitPhotoOptics(fx as any) && supportsSceneColour(fx as any) ? undefined : fx } as any : null, video: isVideoEl(imageState.img) || !!maskImageState?.img && isVideoEl(maskImageState.img) || !!allVideosRef.current().length });
   };
   const planRatioTo = (target: CanvasRatio, test = false): RatioPlan | string => {
     const why = ratioWhy(); if (why && !(test && why === '畫面不在原生')) return why;
@@ -8080,7 +8082,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     const w = ratioWay.current, seen = w ? mixPose(w.from, w.to, ratioEase((performance.now() - w.t0) / w.ms)) : { ...now, box: place(baseCss!.w, baseCss!.h, viewTRef.current) };
     const boxB = place(to.cw * fit, to.ch * fit), dpr = window.devicePixelRatio || 1;
     return planRatio({ layout, region: photoRegion as any, baseW, baseH, gs: imageState!.globalScale || 1, now, seen, to, boxB, origin: [stage.left, stage.top], dpr,
-      maskColor, patternType, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, holes, holeType, customText, holeAngle, link: linkMode === 'none' ? undefined : { dash: linkMode === 'dash', color: linkColor || null }, glow: holeGlow > 0 && holes.length ? { amount: holeGlow, color: holeGlowColor } : undefined, sizeOf: getHoleSize, inside: (h, mw, mh) => isHoleFullyInsideMask(h, 1, mw, mh),
+      maskColor, maskPhoto: maskImageState?.img ? { img: maskImageState.img, w: maskImageState.img.width, h: maskImageState.img.height, t: maskTransform } : undefined, patternType, dotColor, dotGap, dotSize, dotSquash, stripeN, stripeDir, stripeA, stripeB, holes, holeType, customText, holeAngle, link: linkMode === 'none' ? undefined : { dash: linkMode === 'dash', color: linkColor || null }, glow: holeGlow > 0 && holes.length ? { amount: holeGlow, color: holeGlowColor } : undefined, sizeOf: getHoleSize, inside: (h, mw, mh) => isHoleFullyInsideMask(h, 1, mw, mh),
       /* 物件大小不跟著比例變，只是整張顯示的倍率不同：照走完那一刻的倍率畫 */
       objects: shown.map(o => ({ id: o.id, paint: (scale, shift) => { const a = liftPaint(o.id, 'object', scale, 1, undefined, undefined, shift); return a && { c: a.c, at: [a.at[0] * a.page[0] / scale, a.at[1] * a.page[1] / scale, a.at[2] * a.page[0] / scale, a.at[3] * a.page[1] / scale] }; } })) });
   };

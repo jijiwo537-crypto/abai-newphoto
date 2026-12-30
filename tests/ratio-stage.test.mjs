@@ -41,25 +41,34 @@ test('超出遮罩就整顆不畫的圖案：半路在同一刻出現', () => {
   assert.ok(!n || !n.on || n.on.length === 49);
 });
 test('圖案發光：光墊在圖案底下、跟著同一顆走，一樣的共用一張圖', () => {
-  assert.equal(ratioBlock({ layout: 'mask-right', patternType: 'none', maskImage: false, linkMode: 'none', glowMode: 'image', holes: [1], region: null, video: false }), '');
+  assert.equal(ratioBlock({ layout: 'mask-right', patternType: 'none', linkMode: 'none', glowMode: 'image', holes: [1], region: null, video: false }), '');
   const holes = [{ id: 'a', x: 200, y: 300, side: 'image' }, { id: 'b', x: 350, y: 700, side: 'both' }], s = scene('mask-right', '4:5', '9:16', { holes }), off = planRatio(s), on = planRatio({ ...s, glow: { amount: 50, color: '#ff0000' } });
   assert.equal(on.sprites.length, off.sprites.length + 1); const list = find(on.nodes, '照片上的圖案').kids, first = list.findIndex(n => !n.id.startsWith('光')); assert.ok(first >= 2 && list.slice(first).every(n => !n.id.startsWith('光')));
   for (const n of list.slice(0, first)) { const body = list.find(m => m.id === n.id.slice(1)); for (const e of [0, .3, 1]) { const mid = m => [0, 1].map(j => { const v = i => m.a[i] + (m.b[i] - m.a[i]) * e; return v(j) + v(j + 2) / 2; }), x = mid(n), y = mid(body); assert.ok(Math.hypot(x[0] - y[0], x[1] - y[1]) < 1, '光跟圖案分開了'); } }
 });
 test('圖案連線：兩端整路都黏著圖案、線在圖案底下；沒選顏色的在遮罩上挖穿，選了的畫上去', () => {
-  const s0 = { layout: 'mask-right', patternType: 'none', maskImage: false, linkMode: 'solid', glowMode: 'off', holes: [1], region: null, video: false }; assert.equal(ratioBlock(s0), ''); assert.equal(ratioBlock({ ...s0, patternType: 'dots', linkColor: '#ff0000' }), '');
+  const s0 = { layout: 'mask-right', patternType: 'none', linkMode: 'solid', glowMode: 'off', holes: [1], region: null, video: false }; assert.equal(ratioBlock(s0), ''); assert.equal(ratioBlock({ ...s0, patternType: 'dots', linkColor: '#ff0000' }), '');
   const holes = [{ id: 'a', x: 100, y: 300, side: 'both' }, { id: 'b', x: 150, y: 700, side: 'both' }], s = scene('mask-right', '4:5', '9:16', { holes }), p = planRatio({ ...s, link: { dash: false, color: null } }), c = planRatio({ ...s, link: { dash: true, color: '#ff0000' } });
   const kids = find(p.nodes, '照片上的圖案').kids, n = kids[0]; assert.equal(n.id, '線圖:a>b');
   for (const e of [0, .4, 1]) { const at = (a, b) => a + (b - a) * e; for (const [i, id] of [[0, 'a'], [2, 'b']]) { const q = find(p.nodes, `圖:${id}`), x = [0, 1].map(j => at(q.a[j], q.b[j]) + at(q.a[j + 2], q.b[j + 2]) / 2), y = [0, 1].map(j => at(n.lines.a[0][i + j], n.lines.b[0][i + j])); assert.ok(Math.hypot(x[0] - y[0], x[1] - y[1]) < 1, '線沒黏著圖案'); } }
   const lit = find(planRatio({ ...s, link: { dash: false, color: null }, glow: { amount: 50, color: '#00ff00' } }).nodes, '照片上的圖案').kids.map(k => k.id); assert.equal(lit.filter(i => i.startsWith('線光')).length, 3); assert.ok(lit.findLastIndex(i => i.startsWith('線光')) < lit.indexOf('線圖:a>b') && lit.indexOf('線圖:a>b') < lit.indexOf('圖:a'));
   assert.ok(find(p.nodes, '洞裡的照片').mask.some(m => m.id === '線洞:a>b')); assert.equal(find(p.nodes, '遮罩上的連線'), null); assert.equal(find(c.nodes, '遮罩上的連線').kids[0].lines.color, '#ff0000'); assert.ok(find(c.nodes, '遮罩上的連線').kids[0].lines.dash[1] > 0);
 });
+test('格紋：每一刻剛好一組橫條，直條橫條都蓋滿色塊；轉了角度也一樣', () => {
+  for (const dir of ['g0', 'g50']) { const p = planRatio(scene('mask-right', '4:5', '9:16', { patternType: 'gingham', stripeN: 10, stripeDir: dir })), g = find(p.nodes, '格紋'), rows = g.kids.filter(n => n.id.startsWith('格紋橫'));
+    assert.equal(g.turn, dir === 'g50' ? 45 : undefined); for (let i = 0; i < 49; i++) assert.equal(rows.filter(n => !n.on || n.on[i]).length, 1, `第 ${i} 步`);
+    assert.ok(g.kids.filter(n => n.id.startsWith('格紋交')).every(n => n.mask.length === 1)); }
+});
+test('照片遮罩：圖案裡的花色跟著圖案的角度轉，磚蓋得滿', () => {
+  const p = planRatio(scene('mask-right', '4:5', '9:16', { maskPhoto: { img: null, w: 900, h: 700, t: null }, holes: [{ id: 'a', x: 100, y: 300, side: 'image', angle: 30 }] })), n = find(p.nodes, '圖:a'), t = n.kids[0]; assert.equal(n.mask.length, 1); assert.equal(t.turn, 30); assert.ok(find(p.nodes, '遮罩照片'));
+  for (const k of ['a', 'b']) { const x0 = Math.min(...t.kids.map(q => q[k][0])), y0 = Math.min(...t.kids.map(q => q[k][1])), x1 = Math.max(...t.kids.map(q => q[k][0] + q[k][2])), y1 = Math.max(...t.kids.map(q => q[k][1] + q[k][3])); assert.ok(x0 <= n[k][0] + .5 && y0 <= n[k][1] + .5 && x1 >= n[k][0] + n[k][2] - .5 && y1 >= n[k][1] + n[k][3] - .5); }
+});
 test('讀不到螢幕上的位置就不報，不拿終點充數', () => {
   for (const f of ['ABAICollageRatio', 'ABAICrossRide']) assert.doesNotMatch(readFileSync(new URL(`../ios/App/App/${f}.swift`, import.meta.url), 'utf8').split('\n').filter(l => /shownPage|"strip"/.test(l)).join('\n'), /presentation\(\) \?\? l/);
 });
 test('還拆不開的作品照舊由網頁畫，不勉強', () => {
-  const s = { layout: 'mask-right', patternType: 'none', maskImage: false, linkMode: 'none', glowMode: 'off', holes: [1], region: null, video: false };
-  assert.equal(ratioBlock(s), ''); for (const more of [{ video: true }, { linkMode: 'solid', patternType: 'dots' }, { maskImage: true }, { patternType: 'gingham' }]) assert.notEqual(ratioBlock({ ...s, ...more }), '');
+  const s = { layout: 'mask-right', patternType: 'none', linkMode: 'none', glowMode: 'off', holes: [1], region: null, video: false };
+  assert.equal(ratioBlock(s), ''); for (const more of [{ video: true }, { region: { multi: true, photos: [{ src: '' }, { src: 'a' }] } }, { region: { seamless: true, photos: [] } }]) assert.notEqual(ratioBlock({ ...s, ...more }), '');
 });
 test('原生：同一個開始時間、同一條曲線、最高 120 幀', () => {
   const s = readFileSync(new URL('../ios/App/App/ABAICollageRatio.swift', import.meta.url), 'utf8');
