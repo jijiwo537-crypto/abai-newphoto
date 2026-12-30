@@ -407,7 +407,7 @@ final class ABAIObjectLift {
     var drive: Drive?
     private func step(_ l: CADisplayLink) {
         if var d = drive {
-            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); mix?.screen = (0, 0, 0); spent = [:]; watch(true) } else { d.gaps.append(now - d.last); if now - d.last > 20 { spent["慢格晚叫"] = max(spent["慢格晚叫"] ?? 0, CACurrentMediaTime() * 1000 - now) } }; d.last = now
+            let now = l.timestamp * 1000; if d.began == 0 { d.began = now; mix?.slow = (0, 0, 0); mix?.screen = (0, 0, 0); mix?.delays = []; spent = [:]; watch(true) } else { d.gaps.append(now - d.last); if now - d.last > 20 { spent["慢格晚叫"] = max(spent["慢格晚叫"] ?? 0, CACurrentMediaTime() * 1000 - now) } }; d.last = now
             let t = min(1, (now - d.began) / d.ms), e = t * t * (3 - 2 * t)
             let p = zip(d.from, d.to).map { CGPoint(x: $0.x + ($1.x - $0.x) * CGFloat(e), y: $0.y + ($1.y - $0.y) * CGFloat(e)) }
             drive = d; move(p)
@@ -415,7 +415,7 @@ final class ABAIObjectLift {
             if mode == .drag, moved, guides.isEmpty { let u = unitsPerPoint; d.off = max(d.off, hypot(cfg.cx - from.cx - Double(p[0].x - starts[0].x) * u, cfg.cy - from.cy - Double(p[0].y - starts[0].y) * u) / u) }
             if t >= 1 {
                 drive = nil; watch(false); let g = d.gaps.sorted(), sum = g.reduce(0, +)
-                let w = mix?.slow; d.done(["screenGap": mix?.screen.gap ?? 0, "late": mix?.screen.late ?? 0, "firstShown": mix?.screen.first ?? 0, "busy": busy, "spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
+                let w = mix?.slow; d.done(["screenGap": mix?.screen.gap ?? 0, "late": mix?.screen.late ?? 0, "firstShown": mix?.screen.first ?? 0, "busy": busy, "delay": (mix?.delays.sorted()).flatMap { $0.isEmpty ? nil : $0[$0.count / 2] } ?? 0, "spent": spent, "wait": w?.wait ?? 0, "draw": w?.draw ?? 0, "turns": w?.turns ?? 0, "slowAt": d.gaps.firstIndex(of: g.last ?? 0) ?? -1, "ticks": g.count, "ms": sum, "slowest": g.last ?? 0, "p95": g.isEmpty ? 0 : g[Int(Double(g.count - 1) * 0.95)], "off": d.off, "steps": d.steps, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled])
             } else { drive = d }
             return
         }
