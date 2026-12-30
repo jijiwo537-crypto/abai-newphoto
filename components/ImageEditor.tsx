@@ -2774,21 +2774,30 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     let dead = false;
     const idle = () => !isInteractingRef.current && !activeDragRef.current && !maskSliderLiveRef.current
       && !maskPaintingRef.current && !isDirtyRef.current;
+    /* 測試：這一輪準備卡在哪（最近 24 筆） */
+    const why = (what: string) => { const g = window as any; const l = g.__abaiMaskWarmWhy as string[] | undefined; if (l) { l.push(`${Math.round(performance.now())} ${what}`); if (l.length > 24) l.shift(); } };
+    let asked = false;
     void (async () => {
       for (let step = 0, tries = 0; step < 2 && tries < 40; tries++) {
         await editorTurn(() => dead);
         if (dead) return;
-        if (!idle()) { await new Promise(r => setTimeout(r, 120)); continue; }
+        if (!idle()) { why('手還沒空'); await new Promise(r => setTimeout(r, 120)); continue; }
         if (step === 0) { if (!maskGpu()) return; step = 1; continue; }   // 建 GPU、編著色器自己一格
         const p = paramsRef.current, m = snapOf(p), base = maskNoActiveRef.current;
         if (!m.maskCreated) return;
         const { list, active } = maskList(p);
-        if (!base?.width || maskPreKeyOf(p, base.width, base.height, list, active) !== maskNoActiveKeyRef.current) { await new Promise(r => setTimeout(r, 120)); continue; }
+        if (!base?.width || maskPreKeyOf(p, base.width, base.height, list, active) !== maskNoActiveKeyRef.current) {
+          /* 剛畫好、還沒調整的遮色片不必重畫畫面，底圖就一直沒留下來 → 第一次拖才臨時準備，那一格停 60～70 毫秒。
+             等一下還是沒有就請它重畫一次（畫出來一模一樣，只是順便留底圖） */
+          why(base?.width ? '底圖對不上' : '沒有底圖');
+          if (!asked && tries > 1) { asked = true; isDirtyRef.current = true; }
+          await new Promise(r => setTimeout(r, asked ? 32 : 60)); continue;
+        }
         try { maskComposite(m, base, maskNoActiveKeyRef.current); } catch { /* 用到時照樣會自己準備 */ }
         // 後續的 2D 路徑不可誤用離屏暖機結果。
         maskLiveSrcRef.current = null;
         maskLiveKeyRef.current = '';
-        step = 2; (globalThis as any).__abaiMaskWarm = { at: performance.now(), key: `${maskGpuSrcRef.current}`, sel: maskLiveSelKeyRef.current };   // 專業測試看有沒有趕上
+        why('好了'); step = 2; (globalThis as any).__abaiMaskWarm = { at: performance.now(), key: `${maskGpuSrcRef.current}`, sel: maskLiveSelKeyRef.current };   // 專業測試看有沒有趕上
       }
       /* 還沒有任何調整時，上面那次沒跑到「算調整」那一段：分小塊先跑熱（整個編輯階段只做一次） */
       while (maskWarmRef.current < MASK_WARM_PARTS) {
