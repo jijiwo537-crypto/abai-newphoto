@@ -273,7 +273,9 @@ export class ClassicVectorScene {
 
   /** 系統捲動時（每秒 120 格，不等網頁）多畫的寬度，全部放在正在滑過去的那一邊；停著時左右各半 */
   private travel = 0; private seenLeft = NaN; private stepped = 0; private rest: ReturnType<typeof setTimeout> | undefined;
-  private lead() { return Number(this.viewport?.dataset.sceneLead) || 0; }
+  private lead() { return Math.min(Number(this.viewport?.dataset.sceneLead) || 0, this.leadMost); }
+  /** 大螢幕機型：多畫的寬度加上去，整張畫布不能超過系統給的上限（1677 萬像素，留一點餘裕） */
+  private leadMost = Infinity;
   /** 後面那一邊只留一點點，其餘全部給前面；總寬不變，畫布不用重新配置 */
   private margins() { const e = this.lead(), d = e ? this.travel : 0, all = SCENE_MARGIN * 2 + e, back = 12; return { l: d < 0 ? all - back : d > 0 ? back : all / 2, r: d > 0 ? all - back : d < 0 ? back : all / 2 }; }
   private onScroll = () => {
@@ -413,6 +415,7 @@ export class ClassicVectorScene {
     // 手勢、動畫、靜止時都用同樣的超取樣
     const dpr = Math.max(1, window.devicePixelRatio || 1) * SCENE_SUPERSAMPLE;
     // 暫存畫布固定是螢幕大小，不跟著物件大小。物件再大也不會配出巨大的點陣，放開手指時解析度也不變
+    this.leadMost = Math.max(0, Math.floor(16e6 / (dpr * dpr * (vr.height + SCENE_MARGIN * 2 + 1)) - vr.width - SCENE_MARGIN * 2 - 1));
     const side = this.margins(), w = Math.max(1, Math.ceil(vr.width + side.l + side.r));
     const h = Math.max(1, Math.ceil(vr.height + SCENE_MARGIN * 2));
     const x = (vr.left - hr.left - side.l) / k;
