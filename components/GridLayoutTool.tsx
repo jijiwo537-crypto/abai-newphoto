@@ -13804,7 +13804,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           ref={containerRef}
           data-grid-preview-viewport="1"
           data-sys-scroll={sysScroll ? '1' : undefined}
-          data-scene-lead={isNative() && pages.length > 1 && activeTab !== 'motion' ? 400 : undefined}
+          data-scene-lead={isNative() && pages.length > 1 && activeTab !== 'motion' ? 460 : undefined}
           onScroll={(e) => {
             /* 分割線在縮放容器外，必須跟 scroll 事件同一幀重定位。只靠
                activePageIndex 的 React 更新會等到滑動停下才移動。 */
