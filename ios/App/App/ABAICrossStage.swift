@@ -823,7 +823,6 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         let read = { (k: String) in (call.getArray(k) ?? []).compactMap { $0 as? [NSNumber] }.map { CGPoint(x: $0[0].doubleValue, y: $0[1].doubleValue) } }, a = read("from"), b = read("to"), ms = call.getDouble("ms") ?? 800
         DispatchQueue.main.async {
             guard let l = self.liftView?.lift, l.active, !a.isEmpty, a.count == b.count else { call.resolve(["ok": false, "why": "沒有接手"]); return }
-            l.mix?.direct = call.getBool("direct") ?? false
             l.drive = .init(from: a, to: b, ms: ms, done: { call.resolve($0) })
         }
     }
