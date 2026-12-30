@@ -1151,7 +1151,9 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
         for (let i = Math.max(0, first); i <= last; i++) if (i - first < 8 || last - i < 8) { const v = V(i); if (v > m) { m = v; at = i; } }
         const ph = side ? '停好（橫）' : `${was}→${await phase()}`, tally = phases[ph] ||= [0, 0]; tally[1]++; if (seen > n * .12) tally[0]++;
         if (seen > n * .12) cells++; else if (blind.length < 8) { blind.push(`${ph} ${label} ${(performance.now() - from).toFixed(0)}ms 暗的 ${first}～${last}／${n}、佈局 ${Math.round(q.top)}～${Math.round(q.bottom)}`); if (blind.length <= 3) { const o = { x: 0, y: view.top, w: innerWidth, h: foot - view.top - 2 }; await qa.screenGrab({ key: 'blindA', ...o }); await qa.screenGrab({ key: 'blindB', ...o }); await qa.screenDiff({ a: 'blindA', b: 'blindB', name: `比例看不到佈局${blind.length}` }); } } if (m > worst) worst = m; if (m >= 30) { leaks++; if (where.length < 6) where.push(`${label} ${side ? '橫' : '直'}第 ${at} 點亮度 ${m}`); } };
-      for (const id of ['ratio:1:1', 'ratio:2:3', 'ratio:9:16', 'ratio:4:5', 'orientation:landscape', 'orientation:portrait', 'ratio:3:4', 'ratio:9:16']) {
+      /* 手機熱的時候截圖比較慢，一輪拍不到規定的張數：再拍一輪，不是降低張數（最多三輪） */
+      const covered = () => { const a = phases['蓋住→蓋住'] ?? [0, 0]; return a[1]; };
+      for (let lap = 0; lap < 3 && (!lap || looks - covered() <= 24); lap++) for (const id of ['ratio:1:1', 'ratio:2:3', 'ratio:9:16', 'ratio:4:5', 'orientation:landscape', 'orientation:portrait', 'ratio:3:4', 'ratio:9:16']) {
         one(`[data-cross-segment-id="${id}"]`)?.click(); const t0 = from = performance.now(); while (performance.now() - t0 < 620) { await look(id + ' 途中', false); await frame(); }
         await k.sleep(300); if (one('canvas[data-layout-ghost]')) linger++; await look(id + ' 停好', false);
         const page = one('[data-page-id]')!.getBoundingClientRect(), q = box(); if (Math.abs(q.left - page.left) < .4 && Math.abs(q.right - page.right) < .4) await look(id + ' 停好', true);
