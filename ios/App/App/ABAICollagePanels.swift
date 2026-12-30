@@ -274,33 +274,56 @@ final class ABAICollageEditorPanel: UIView {
     func hidePicker() { picker.isHidden = true; select(active) }
 }
 
-/// 網頁 .premium-slider：軌道 2px #333、白點 14px；白點的行程兩端各縮 7px（拉到底白點邊緣貼齊軌道兩端）。
-/// 觸控範圍比外觀大（上下各多 14px），跟網頁 .slider-wrap 一樣好抓。拖動中每一格送 valueChanged，放手送 editingDidEnd
+/// 全 App 滑桿的樣子（跟跨頁拼圖動畫頁「循環間隔」那根系統滑桿縮到 0.62 一樣；網頁那一份在 styles.css）：
+/// 線 3.67 點、白色膠囊鈕 23×15，走過的那一段白色、其餘 20% 白；按著時鈕變大、變成透明玻璃
+final class ABAISliderKnob: UIView {
+    static let size = CGSize(width: 23, height: 15), line: CGFloat = 11.0 / 3
+    override init(frame: CGRect) {
+        super.init(frame: CGRect(origin: .zero, size: Self.size))
+        isUserInteractionEnabled = false; backgroundColor = .white; layer.cornerRadius = 7.5; layer.cornerCurve = .continuous
+        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.22; layer.shadowRadius = 1; layer.shadowOffset = CGSize(width: 0, height: 0.5)
+        layer.borderColor = UIColor(white: 1, alpha: 0.55).cgColor
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    var held = false { didSet {
+        guard held != oldValue else { return }
+        let on = held
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            self.transform = on ? CGAffineTransform(scaleX: 1.42, y: 1.42) : .identity
+            self.backgroundColor = UIColor(white: 1, alpha: on ? 0.13 : 1); self.layer.borderWidth = on ? 0.5 : 0
+        }
+    } }
+    /// 線從 x0 到 x1（鈕的邊剛好貼著線的兩頭）。t＝0…1
+    func place(_ t: CGFloat, _ x0: CGFloat, _ x1: CGFloat, _ y: CGFloat) { center = CGPoint(x: x0 + Self.size.width / 2 + t * max(0, x1 - x0 - Self.size.width), y: y) }
+    static func fraction(_ x: CGFloat, _ x0: CGFloat, _ x1: CGFloat) -> Double { min(1, max(0, Double((x - x0 - size.width / 2) / max(1, x1 - x0 - size.width)))) }
+}
+
+/// 一般滑桿。線的兩頭各留 7（跟以前同一個位置）。觸控範圍比外觀大，跟網頁 .slider-wrap 一樣好抓。拖動中每一格送 valueChanged，放手送 editingDidEnd
 final class ABAIPremiumSlider: UIControl {
     var minimumValue: Double = 0, maximumValue: Double = 100
     var value: Double = 0 { didSet { setNeedsLayout() } }
-    private let track = UIView(), thumb = UIView()
-    private(set) var dragging = false
+    private let track = UIView(), fill = UIView(), thumb = ABAISliderKnob()
+    private(set) var dragging = false { didSet { thumb.held = dragging } }
     override init(frame: CGRect) {
         super.init(frame: frame)
-        track.backgroundColor = ABAIUI.iconOff; track.layer.cornerRadius = 1; track.isUserInteractionEnabled = false
-        thumb.backgroundColor = .white; thumb.layer.cornerRadius = 7; thumb.isUserInteractionEnabled = false
-        addSubview(track); addSubview(thumb)
+        track.backgroundColor = UIColor(white: 1, alpha: 0.2); fill.backgroundColor = .white
+        for v in [track, fill] { v.layer.cornerRadius = ABAISliderKnob.line / 2; v.isUserInteractionEnabled = false; addSubview(v) }
+        addSubview(thumb)
     }
     required init?(coder: NSCoder) { fatalError() }
     override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 16) }
+    private func part(_ v: Double) -> CGFloat { CGFloat(min(1, max(0, (v - minimumValue) / max(1e-9, maximumValue - minimumValue)))) }
     override func layoutSubviews() {
         super.layoutSubviews()
-        let b = bounds
-        track.frame = CGRect(x: 7, y: b.midY - 1, width: max(0, b.width - 14), height: 2)
-        let span = max(1e-9, maximumValue - minimumValue), t = min(1, max(0, (value - minimumValue) / span))
-        thumb.frame = CGRect(x: t * max(0, b.width - 14), y: b.midY - 7, width: 14, height: 14)
+        let b = bounds, x0: CGFloat = 7, x1 = max(x0, b.width - 7), h = ABAISliderKnob.line, t = part(value)
+        track.frame = CGRect(x: x0, y: b.midY - h / 2, width: x1 - x0, height: h)
+        thumb.place(t, x0, x1, b.midY)
+        /* 兩邊都有的（−100…100）從 0 開始，其他從最左邊開始 */
+        let c = thumb.center.x, zero = minimumValue < 0 && maximumValue > 0 ? x0 + ABAISliderKnob.size.width / 2 + part(0) * max(0, x1 - x0 - ABAISliderKnob.size.width) : x0
+        fill.frame = CGRect(x: min(c, zero), y: b.midY - h / 2, width: abs(c - zero), height: h)
     }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -7, dy: -14).contains(p) }
-    private func valueAt(_ p: CGPoint) -> Double {
-        let w = max(1, bounds.width - 14), t = min(1, max(0, (p.x - 7) / w))
-        return minimumValue + t * (maximumValue - minimumValue)
-    }
+    private func valueAt(_ p: CGPoint) -> Double { minimumValue + ABAISliderKnob.fraction(p.x, 7, bounds.width - 7) * (maximumValue - minimumValue) }
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
         dragging = true; sendActions(for: .editingDidBegin)
         value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true

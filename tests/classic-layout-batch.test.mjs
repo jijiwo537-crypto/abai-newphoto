@@ -50,7 +50,9 @@ test('inset size uses stored 50..100, defaults to 80, and keeps a stable center'
 });
 test('inset photos share page units and layout chrome stays outside the image',()=>{
  assert.doesNotMatch(source,/data-inset-photo-layer="1"[^\n]*viewBox/);
- assert.match(source,/outline: `calc\(var\(--layout-grid-stroke, 1px\) \* \$\{crispStroke\(0\.75\)\}\) solid/);
+ /* 佈局的選取框跟照片的框同一種畫法：同一條向量線，不是畫在外面的 outline（圖層被系統收掉會只剩半圈） */
+ const frame=source.slice(source.indexOf('data-layout-selection-frame')-40,source.indexOf('data-layout-selection-frame')+900);
+ assert.match(frame,/<svg data-layout-selection-frame/);assert.match(frame,/data-frame-hug/);assert.match(frame,/snapFrame\(/);assert.doesNotMatch(frame,/outline:/);
 });
 test('layout corner resize preserves the opposite corner, including rotation',()=>{
  for(const a of [0,30,90,173])for(const sx of [-1,1])for(const sy of [-1,1])for(const ratio of [.2,.7,1,2,4]){

@@ -245,8 +245,7 @@
 /* 原生工具列接手時，網頁那排固定在定位（只拿來量位置），進出由原生自己滑 */
 .cross-dock-native{transform:none;transition:none}
 /* 構圖：緊貼標題列下緣（--cross-workspace-top 是工具頁自己的座標，不含瀏海），標題列的返回鍵照常露出。
-   底色從標題列的黑慢慢接到下面工具區的 #0b0b0b，上下都看不到一條色差 */
-.cross-compose-shell>div{top:var(--cross-workspace-top,56px)!important;background:linear-gradient(to bottom,#000 0,#0b0b0b 65%)!important}
+   底色見檔案最後面 */
 @media(prefers-reduced-motion:reduce){.cross-dock-layer{transition:none!important}}
 
 /* v16: full-bleed scrolling. The sheet's rounded frame is the only clipping
@@ -430,9 +429,15 @@
 .cross-main-dock .cross-photo-tool span{font-size:10.5px;font-weight:500;line-height:12px;white-space:nowrap}
 .cross-main-dock .cross-photo-tool:disabled{opacity:.35}
 
-/* 照片編輯、樣式、構圖沒選中的按鈕：以前底是白 5%、圖示 40%、文字 20%，跟背景融在一起（12/30、12/31 使用者）。
-   底色比照同一個介面的媒體卡片、素材圓鈕（#303030），圖示與文字比照欄位裡其他按鈕 */
-.crosspage-v3 [data-tool-disc="off"]{background:#2e2e2e}
-.crosspage-v3 [data-tool-glyph="off"]{opacity:.95}
-.crosspage-v3 [data-tool-label="off"],.crosspage-v3 [data-tool-tab="off"]{color:rgba(255,255,255,.8)}
-.cross-compose-shell [data-compose-chip="off"]{background:#2e2e2e;border-color:rgba(255,255,255,.16);color:rgba(255,255,255,.9)}
+/* 照片編輯、樣式沒選中的按鈕：介於原本（底 5%、圖示 40%、文字 20%，融進背景）與 12/31 調太亮的那版中間 */
+.crosspage-v3 [data-tool-disc="off"]{background:#1f1f20}
+.crosspage-v3 [data-tool-glyph="off"]{opacity:.68}
+.crosspage-v3 [data-tool-label="off"]{color:rgba(255,255,255,.48)}
+/* 構圖的比例、翻轉、旋轉：沒選中只比背景亮一點；選中只有外框變亮，不整顆變白。最底下裁切／角度／翻轉／梯形照原本 */
+.cross-compose-shell [data-compose-chip="off"]{background:#161616;border-color:rgba(255,255,255,.14);color:rgba(255,255,255,.68)}
+.cross-compose-shell [data-compose-chip="on"]{background:#161616;border-color:#fff;color:#fff}
+/* 構圖從標題列到螢幕最下面同一片黑：以前上半是漸層深灰、最底下分頁那一條是玻璃，接起來有色差，兩側還露出玻璃的邊 */
+.cross-compose-shell>div{top:var(--cross-workspace-top,56px)!important;background:#000!important}
+.crosspage-v3:has(.cross-compose-shell) .cross-expanded::after{content:'';position:absolute;z-index:0;inset:0 0 -60px;background:#000;pointer-events:none}
+/* 佈局、動畫、貼圖、符號裡的按鈕：玻璃底上白 10% 的邊框幾乎看不到 */
+.crosspage-v3 .cross-expanded:is([data-cross-tab=layout],[data-cross-tab=motion],[data-cross-tab=add]) .cross-tool-body button:is([class*="border-white/10"],[class*="border-white/5"]){border-color:rgba(255,255,255,.24)}

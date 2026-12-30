@@ -41,7 +41,7 @@ function watchGlContexts() {
     if (ctx && /webgl/.test(type) && !glSeen.has(this)) {
       glSeen.add(this); glMade++;
       try { const st = (new Error().stack || '').split('\n').map(l => l.replace(/^.*\//, '').replace(/\)$/, '')).filter(l => l && !/stability/.test(l)).slice(2, 6).join('←'); glSites.set(st, (glSites.get(st) || 0) + 1); } catch { /* 量不到 */ }
-      this.addEventListener('webglcontextlost', () => { glLost++; glSeen.delete(this); }, { once: true });
+      this.addEventListener('webglcontextlost', () => { glLost++; glSeen.delete(this); window.dispatchEvent?.(new Event('abai-gl-lost')); }, { once: true });
     }
     return ctx;
   };

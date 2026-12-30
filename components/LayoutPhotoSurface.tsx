@@ -1,3 +1,4 @@
+import {onScreenRevive} from '../utils/screenRevive';
 import React,{useLayoutEffect,useEffect,useRef} from 'react';
 import {applyPhotoFx,hasPhotoFx,releasePhotoFxSurface,settlePhotoFx,getLoadedLut,type PhotoFx} from '../utils/photoFx';
 import {LayoutPhotoJobs,prepareLayoutPhoto} from '../utils/layoutPhotoJobs';
@@ -165,6 +166,14 @@ export function LayoutPhotoSurface({cells,rects,width,height,gap:gapProp,radius:
   useEffect(()=>{gone.current=false;return()=>{gone.current=true;if(swapTimer.current)clearTimeout(swapTimer.current);swapTimer.current=0;};},[]);
   useEffect(()=>{liveBases++;const both=[baseRef.current,baseRefB.current];return()=>{liveBases--;if(baseTimer.current)clearTimeout(baseTimer.current);baseStrips.current?.stop();for(const b of both)if(b){releaseSeamShared(b);b.width=b.height=1;}};},[]);
   useEffect(()=>{const both=[ref.current,refB.current];return()=>{cancelAnimationFrame(frame.current);strips.current?.stop();if(settleTimer.current)clearTimeout(settleTimer.current);for(const r of resources.current.values())releaseResource(r);resources.current.clear();for(const element of both)if(element){releaseSeamShared(element);dropLiveSeam(element);element.width=element.height=1;}dropLiveCell();};},[]);
+  /* 從背景回來：畫布的內容可能已經被系統收走，但「畫過了」的紀錄還在，會一直不重畫 → 紀錄全部作廢，照現在的內容重畫 */
+  useEffect(()=>onScreenRevive(({lost})=>{
+    strips.current?.stop();baseStrips.current?.stop();
+    const b=baseState.current;if(b)baseState.current={...b,key:'',look:'',dark:true};
+    baseDirty.current=true;frontKey.current='';frontPartial.current=-1;paintedView.current=null;lastView.current='';flatState.current=null;retries.current=0;
+    if(lost){shownId.current='';shownAll.current='';}
+    drawRef.current(false,true);
+  }),[]);
   useEffect(()=>{
     // 在「同一個」transform 畫格裡重畫，不要晚一格另排 rAF。來源和特效照樣快取，縮放只是重新取樣看得到的像素
     // 縮放、移動、捲動都算「正在動」：換成更清楚那份要等停手（見 previewCopies 的 whenPreviewStill）

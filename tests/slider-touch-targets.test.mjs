@@ -32,6 +32,25 @@ test('lowfi default and filter icon match the requested settings without card bu
   assert.doesNotMatch(read(p),/bg-black\/55 border border-white\/25/);
  }
 });
+test('全 App 的滑桿：只有一份樣子，一根都沒漏，看得到的線在原來的地方',()=>{
+ const css=read('styles.css'),i=css.indexOf('全 App 的滑桿'),all=css.slice(i);
+ assert.ok(i>0);assert.match(all,/input\[type=range\] \{ --thumb-w: 23px !important/);
+ assert.match(all,/::-webkit-slider-thumb \{[^}]*width: 23px !important; height: 15px !important/);
+ assert.match(all,/dense \{ left: 9px !important; width: calc\(100% - 18px\)/);assert.match(all,/beauty-range \{ left: -7px !important; width: calc\(100% \+ 14px\)/);
+ // 白線的程式一定要比 React 先載入，而且每一種寫法的滑桿都是真的 range
+ const idx=read('index.tsx');assert.ok(idx.indexOf("utils/sliderFill")<idx.indexOf("from 'react'")&&idx.includes('utils/sliderFill'));
+ const box={exports:{}};vm.runInNewContext(ts.transpileModule(read('utils/sliderFill.ts'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,box);
+ const span=box.exports.sliderSpan,f0=t=>+(t.match(/\* ([\d.]+)\)/)?.[1]??0);
+ const near=(v,a)=>assert.equal([...v].map(f0).join(),a.join());near(span(40,0,100),[0,.4]);near(span(50,-100,100),[.5,.75]);near(span(-50,-100,100),[.25,.5]);near(span(24,24,180),[0,0]);
+ // 原生面板同一組尺寸
+ assert.match(read('ios/App/App/ABAICollagePanels.swift'),/CGSize\(width: 23, height: 15\), line: CGFloat = 11\.0 \/ 3/);
+ assert.match(read('ios/App/App/ABAIColorPicker.swift'),/thumb = ABAISliderKnob\(\)/);
+});
+test('網頁重新開始時，原生那一側全部收掉（開頭 logo 還在，底下按鈕、＋、✕ 不能先出現）',()=>{
+ const m=read('ios/App/App/MainViewController.swift'),g=read('ios/App/App/NativeGlassPlugin.swift');
+ assert.match(m,/observe\(\\\.isLoading/);for(const k of ['glass.webRestarted()','run(stage.watch,','run(swap.watch,','run(zoom.off)','run(raw.closeEditor)','run(camera.stop)','run(collage.hide)','run(preview.hide)'])assert.ok(m.includes(k),k);
+ const w=g.slice(g.indexOf('func webRestarted()'),g.indexOf('static var qaLeft'));for(const k of ['homeTabOverlay = nil','groups = [:]','clearCrosspagePanel()','menuPanel = nil','sheetView = nil','removePlanCTA()'])assert.ok(w.includes(k),k);
+});
 test('off-center thumb drag claims immediately, updates diagonally, prevents scroll and releases',()=>{
  const listeners=new Map(),events=[];
  class Input {

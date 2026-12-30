@@ -843,13 +843,17 @@ async function scenarioPro(run: string) {
   if (!st || st.run !== run) {
     st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB(), projects: await projectIds(), began: Date.now() };
     note(`開始，共 ${rounds} 輪；可用記憶體 ${st.startMB}MB`);
-  } else if (st.current && st.current.id === 'webKillReload' && r29) {
+  } else if (st.current && (st.current.id === 'webKillReload' || st.current.id === 'webKillCrosspage') && r29) {
     /* R29 後半：這次重新載入是測項自己要求的，不算閃退，改成驗收重載後的狀態 */
     const c = st.current; const lines: string[] = []; let ok = true;
     const g1 = r29.loads === 1; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 網頁程序被關掉後重新載入 ${r29.loads} 次（要剛好 1 次、不連續重載）`);
     const g2 = !r29.editorOpen; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 重載後停在首頁，沒有自動跳進編輯器（自動開同一份草稿可能再閃退）`);
     const g3 = !!r29.prompt; if (!g3) ok = false; lines.push(`${g3 ? '✓' : '✗'} 有問「要繼續上次的編輯嗎？」`);
-    try {
+    try { const qa = await nativePlugin<any>('ABAIQA'); const k = await qa?.killReport?.();
+      if (k) { const g5 = k.before > 0 && k.left === 0; if (!g5) ok = false; const back = (k.rows as number[][]).filter(v => v[1] > 0).slice(-1)[0];
+        lines.push(`${g5 ? '✓' : '✗'} 關掉前掛著 ${k.before} 塊原生按鈕，網頁一重新開始剩 ${k.left} 塊（要 0）；之後的變化 ${(k.rows as number[][]).map(v => `${v[0]}毫秒:${v[1]}`).join('→')}${back ? '' : '（沒有再出現）'}`); }
+    } catch (e: any) { ok = false; lines.push(`✗ 讀原生紀錄出錯：${String(e?.message ?? e)}`); }
+    if (!r29.cross) try {
       const T = await import('./toolDraft'); const d: any = T.hasDraft() ? await Promise.race([T.loadDraft(), sleep(20000).then(() => null)]) : null;
       const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
       const g4 = exp !== undefined && Math.abs(+exp - r29.exposure) < 0.5; if (!g4) ok = false;
@@ -3988,6 +3992,14 @@ async function scenarioPro(run: string) {
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
+        { id: 'collageGrabSharp', name: '創意拼圖：四邊長條往外、往裡都按得到，正中間仍是拖動；把字拉高之後邊緣一樣清楚', limitSec: 90, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); stepProg = lines.join('；'); }, st = await creative(2);
+          for (const [name, add] of [['文字', () => g.__abaiCollageAddText?.()], ['空心星形', () => g.__abaiCollageAddOutline?.()]] as const) {
+            await nothing(st); await add(); await sleep(1200); const c = st.querySelector('canvas')!.getBoundingClientRect(); if (!chosen()) { await tapAt(c.left + c.width / 2, c.top + c.height / 2); await sleep(700); } const a = chosen(); if (!a) { say(false, `${name}：點不到（測試要修）`); continue; }
+            const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-grab-pad]')?.dataset.grabPad ?? '', pads = [...document.querySelectorAll<HTMLElement>('[data-grab-pad]')].filter(e => e.getBoundingClientRect().width > 0), miss: string[] = [];
+            for (const e of pads) { const key = e.dataset.grabPad!, p = e.parentElement!.getBoundingClientRect(), dx = key === 'l' ? -1 : key === 'r' ? 1 : 0, dy = key === 't' ? -1 : key === 'b' ? 1 : 0; for (const d of [key === 'b' ? 6 : 16, -3]) if (at(p.left + p.width / 2 + dx * d, p.top + p.height / 2 + dy * d) !== key) miss.push(`${key}${d > 0 ? '外' : '裡'}`); }
+            say(pads.length === 4 && !miss.length && !at(a.x, a.y), `${name}：${pads.length} 個長條往外往裡都按得到${miss.length ? `（沒按到 ${miss.join('、')}）` : ''}、正中間${at(a.x, a.y) ? '被吃掉' : '仍是拖動'}（${pads.map(e => `${e.dataset.grabPad} ${e.getBoundingClientRect().width.toFixed(0)}×${e.getBoundingClientRect().height.toFixed(0)}`).join('、')}）`); }
+          return { ok, detail: lines.join('；') }; } },
         { id: 'collageLift120', name: '創意拼圖移動、縮放、旋轉物件：原生圖層每秒 120 格、緊跟手指、按著＝放手、放手不跳', limitSec: 240, run: async (): Promise<StepOut> => {
           const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); stepProg = lines.join('；'); };
           const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null); if (!nat?.liftDrive) return { ok: false, detail: '✗ 這一版沒有原生物件圖層' };

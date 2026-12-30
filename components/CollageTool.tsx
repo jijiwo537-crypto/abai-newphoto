@@ -35,6 +35,7 @@ import { frameBudgetOk, runMeasured } from '../utils/frameBudget';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { reframeBasePhoto } from '../utils/reframeBasePhoto';
 import {MASK_SHAPE_ITEMS,isBackdropMask,maskSampleReach,maskGeometry,maskDefaults,drawBackdropMask,drawBackdropMaskBatch,disposeBackdropMasks,trimBackdropMasks,type BackdropMaskLayer,type BackdropPhotoLayer} from '../utils/backdropMasks';
+import { onScreenRevive } from '../utils/screenRevive';
 import {sliderHeld,SLIDER_RELEASE_EVENT} from '../utils/sliderTouch';
 import {BackdropMaskControls} from './BackdropMaskControls';
 import { previewViewport, type SceneWindow } from '../utils/previewViewport';
@@ -62,6 +63,7 @@ import { CreativeSeamless } from '../utils/creativeSeamless';
 import {drawCoveredPhoto} from '../utils/coveredPhoto';
 import { scenePixelEdge } from '../utils/scenePixelGrid';
 import { frameLine, crispStroke, snapFrame, refitFrames, STRETCH_BAR, stretchBarLong } from '../utils/selectionFrame';
+import { grabPad } from './grabPad';
 import { imgShapeXform as frameShapeXform } from '../utils/gridShapePaint';
 import { GuidedWindowGpu, readGpuWindow } from '../utils/guidedWindowGpu';
 import { holdTimeout } from '../utils/holdTimer';
@@ -7168,7 +7170,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => {
     const redraw = () => { if (canvasRef.current) renderToCanvasRef.current(canvasRef.current, previewScaleRef.current); };
     window.addEventListener('abai-font-ready', redraw);
-    return () => window.removeEventListener('abai-font-ready', redraw);
+    const revive = onScreenRevive(({ lost }) => { if (lost) { regionBlend.current?.clear(); setLutRevision(n => n + 1); } redraw(); });
+    return () => { window.removeEventListener('abai-font-ready', redraw); revive(); };
   }, []);
   /* 12/20 創意拼圖手勢中照片改由網頁同一層畫（見 utils/nativeCollageLayer.ts setWebMotion）：手指在畫面上真的移動
      （含捏合、拖照片、拖底圖、拖物件）時網頁不挖洞、照片跟框線圖案一起畫，全部手指放開等原生靜下來再交回原生。
@@ -10206,14 +10209,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 style={{ left: cx, top: cy, width: ink.w * k, height: ink.h * k,
                   transform: `translate(-50%, -50%) rotate(${o.rot || 0}deg)`, touchAction: 'none' }}>
                 {([
-                  ['t','left-1/2 top-0','translate(-50%,-50%)','w-24 h-4 cursor-ns-resize'],
-                  ['r','right-0 top-1/2','translate(50%,-50%)','w-8 h-12 cursor-ew-resize'],
-                  ['b','left-1/2 bottom-0','translate(-50%,50%)','w-24 h-4 cursor-ns-resize'],
-                  ['l','left-0 top-1/2','translate(-50%,-50%)','w-8 h-12 cursor-ew-resize'],
+                  ['t','left-1/2 top-0','translate(-50%,-50%)','w-6 h-2 cursor-ns-resize'],
+                  ['r','right-0 top-1/2','translate(50%,-50%)','w-2 h-6 cursor-ew-resize'],
+                  ['b','left-1/2 bottom-0','translate(-50%,50%)','w-6 h-2 cursor-ns-resize'],
+                  ['l','left-0 top-1/2','translate(-50%,-50%)','w-2 h-6 cursor-ew-resize'],
                 ] as const).filter(([side]) => !(o.type === 'shape' && WAVE_LIKE_KINDS.has(o.kind)) || side === 'l' || side === 'r').map(([side,pos,tx,size]) => (
                   <div key={side} data-stretch-handle className={`absolute ${pos} ${size} pointer-events-auto flex items-center justify-center touch-none no-pointer-events`}
                     style={{ transform: tx }} onPointerDown={(e) => beginObjStretch(e, o, side, k)}
                     onPointerMove={moveObjStretch} onPointerUp={endObjStretch} onPointerCancel={endObjStretch}>
+                    {grabPad(side, ink.w * k, ink.h * k)}
                     {/* 四邊擠壓的控制點：順著那一邊的細長小長條（跟跨頁拼圖同一個大小） */}
                     <span data-stretch-bar={side} style={{ opacity: objStretching ? 0 : 1, ...(side === 't' || side === 'b' ? { width: stretchBarLong(ink.w * k), height: STRETCH_BAR.thick } : { width: STRETCH_BAR.thick, height: stretchBarLong(ink.h * k) }) }} className={`rounded-full block bg-white ${o.type === 'image' ? 'shadow-[0_1px_3px_rgba(0,0,0,0.5)]' : ''} ${objStretching ? 'invisible' : ''}`} />
                   </div>

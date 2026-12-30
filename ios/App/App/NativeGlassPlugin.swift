@@ -1978,6 +1978,22 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { self.sheetView?.dismiss(); self.sheetView = nil; call.resolve() }
     }
 
+    /// 網頁重新開始（見 MainViewController）：所有原生按鈕、面板、對話框立刻拿掉，不播退場動畫、不通知網頁
+    func webRestarted() {
+        homeTabEpoch += 1; homeTabExiting = false
+        homeTabController?.willMove(toParent: nil); homeTabController?.view.removeFromSuperview(); homeTabController?.removeFromParent()
+        homeTabOverlay?.removeFromSuperview(); homeTabController = nil; homeTabOverlay = nil; homeTabModel = nil
+        stopGlide(false); follow = [:]; followSeen = []; scroller = nil; Self.pinned = nil
+        groups.values.forEach { $0.layer.removeAllAnimations(); $0.removeFromSuperview() }; groups = [:]; buttons = [:]
+        clearCrosspagePanel(); crosspageGlassView?.removeFromSuperview(); crosspageGlassView = nil; crosspageGlassSize = nil
+        for v in [crosspageMenuView, menuPanel, dialogView, sheetView] as [UIView?] { v?.layer.removeAllAnimations(); v?.removeFromSuperview() }
+        crosspageMenuView = nil; menuPanel = nil; projectMenuToken = nil; dialogView = nil; sheetView = nil
+        removePlanCTA()
+    }
+    /// 測試用：這個外掛現在還有幾塊畫面掛在網頁旁邊
+    static var qaLeft: Int { live?.qaLayers ?? -1 }
+    var qaLayers: Int { groups.count + [homeTabOverlay, crosspagePanelOverlay, crosspageGlassView, crosspageMenuView, menuPanel, dialogView, sheetView, planSubscribeButton].filter { ($0 as UIView?)?.superview != nil }.count }
+
     @objc func closeMenu(_ call: CAPPluginCall) {
         let projectOnly = call.getBool("projectOnly") == true
         DispatchQueue.main.async {

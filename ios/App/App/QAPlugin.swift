@@ -46,6 +46,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "killReport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
@@ -368,9 +369,21 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             let sel = NSSelectorFromString("_killWebContentProcess")
             guard wv.responds(to: sel) else { call.resolve(["ok": false, "why": "這版 WebKit 沒有測試用的關閉方法"]); return }
             call.resolve(["ok": true])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = wv.perform(sel) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                /* 關掉的前後，每 1/60 秒數一次網頁旁邊還掛著幾塊原生按鈕：網頁一重來就要是 0，等新的首頁自己要才回來 */
+                let t0 = CACurrentMediaTime(), was = MainViewController.restarts; self.killBefore = NativeGlassPlugin.qaLeft; self.killRows = []; self.killLeft = -1
+                Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { t in
+                    let n = NativeGlassPlugin.qaLeft, ms = Int((CACurrentMediaTime() - t0) * 1000)
+                    if MainViewController.restarts > was && self.killLeft < 0 { self.killLeft = n }
+                    if self.killRows.last?.1 != n { self.killRows.append((ms, n)) }
+                    if ms > 15000 { t.invalidate() }
+                }
+                _ = wv.perform(sel)
+            }
         }
     }
+    private var killRows: [(Int, Int)] = [], killBefore = 0, killLeft = -1
+    @objc func killReport(_ call: CAPPluginCall) { DispatchQueue.main.async { call.resolve(["before": self.killBefore, "left": self.killLeft, "rows": self.killRows.map { [$0.0, $0.1] }, "restarts": MainViewController.restarts]) } }
     @objc func recStop(_ call: CAPPluginCall) {
         let label = call.getString("label") ?? "rec"
         /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）：網頁給幾段「畫面應該完全不動」的時間

@@ -259,6 +259,7 @@ export const installSliderTouch = () => {
       if (notifiedStart) return;
       notifiedStart = true;
       held++;
+      el.dataset.held = '1';   // 按著的樣子（見 styles.css）
       el.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, cancelable: true, pointerId: id,
         pointerType: e.pointerType, clientX: cx, clientY: cy,
@@ -319,7 +320,7 @@ export const installSliderTouch = () => {
     const end = (cancelled: boolean, cx: number, cy: number) => {
       if (done) return;
       done = true;
-      if (notifiedStart) { held = Math.max(0, held - 1); if (!held) window.dispatchEvent?.(new Event(SLIDER_RELEASE_EVENT)); }
+      if (notifiedStart) { delete el.dataset.held; held = Math.max(0, held - 1); if (!held) window.dispatchEvent?.(new Event(SLIDER_RELEASE_EVENT)); }
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onPointerEnd, true);
       window.removeEventListener('pointercancel', onPointerEnd, true);

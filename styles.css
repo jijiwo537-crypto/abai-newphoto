@@ -804,3 +804,32 @@ html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-t
 /* 相機「構圖線」開關只有 24 點高：看起來不變，可按範圍上下各多 6 點（設定列間距 12 點，不會碰到隔壁） */
 button[data-shell-hit] { position: relative; }
 button[data-shell-hit]::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+
+/* ── 全 App 的滑桿：同一種樣子（使用者 12/30：全部改成跨頁拼圖動畫頁「循環間隔」那一根）───────────────
+   那一根是 iOS 系統的滑桿等比縮到 0.62：線 3.67 點、白色膠囊鈕 23×15 點，鈕走過的那一段是白的、其餘是 20% 白。
+   只換線和鈕；每一根滑桿看得到的線從哪裡到哪裡、佔多高、手指按得到多大，都跟以前一樣（其他東西一點都不會移動）。
+   ‧ --from／--to：白的那一段從哪裡到哪裡，utils/sliderFill.ts 照數值寫上去；兩邊都有的滑桿（−100…100）從 0 的位置開始
+   ‧ --thumb-w：鈕的寬度，utils/sliderTouch.ts 用它算「手指在這裡＝多少」
+   ‧ 有顏色意義的（色相、飽和度、明度、色溫）線上保留漸層，鈕一樣
+   ‧ 舊的各種樣式散在好幾個元件裡，所以這裡用 !important 蓋過去：以後要改只改這一份 */
+input[type=range] { --thumb-w: 23px !important; -webkit-appearance: none !important; appearance: none !important; background: transparent !important; }
+/* 看得到的線＝滑桿自己的寬度。以前有的往外多長 7 或 32、線的兩頭再留白，看得到的長度其實就是外層的寬度 */
+.slider-wrap > input[type=range] { left: 0 !important; width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; }
+.slider-wrap > input[type=range].custom-range.dense { left: 9px !important; width: calc(100% - 18px) !important; }
+.slider-wrap > input[type=range].beauty-range { left: -7px !important; width: calc(100% + 14px) !important; }
+input[type=range]::-webkit-slider-runnable-track {
+  -webkit-appearance: none !important; width: 100% !important; height: 3.6667px !important; border: 0 !important; border-radius: 1.8333px !important; box-shadow: none !important;
+  background: linear-gradient(to right, transparent var(--from, 0px), #fff var(--from, 0px), #fff var(--to, 50%), transparent var(--to, 50%)), rgba(255,255,255,.2) !important;
+}
+input[type=range].designer-color-slider::-webkit-slider-runnable-track { background: var(--bar, rgba(255,255,255,.2)) !important; }
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none !important; width: 23px !important; height: 15px !important; margin-top: -5.6667px !important;
+  border: 0 !important; border-radius: 7.5px !important; outline: none !important;
+  background: #fff !important; box-shadow: 0 .5px 2px rgba(0,0,0,.22) !important; transform: none !important;
+  transition: transform 180ms cubic-bezier(.2,.8,.2,1), background-color 180ms, box-shadow 180ms !important;
+}
+/* 按著的時候跟系統那顆一樣：鈕變大、變成透明玻璃，看得到底下的線 */
+input[type=range][data-held]::-webkit-slider-thumb {
+  transform: scale(1.42) !important; background: rgba(255,255,255,.13) !important;
+  box-shadow: inset 0 0 0 .5px rgba(255,255,255,.55), inset 0 1px 1.5px rgba(255,255,255,.35), 0 1.5px 5px rgba(0,0,0,.35) !important;
+}

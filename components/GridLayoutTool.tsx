@@ -21,6 +21,8 @@ import { PanelWarmup } from './PanelWarmup';
 import { boxOf, dropSheetMove, finishSheetMove, sheetMoveScale, sheetMoving, startSheetMove } from '../utils/sheetMove';
 import { uiBox, uiPx } from '../utils/crossUi';
 import { flashDashes, snapFlash } from '../utils/selectionFrame';
+import { onScreenRevive } from '../utils/screenRevive';
+import { grabPad } from './grabPad';
 import { warmFontLabels } from './layoutPanels';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
 import { snapHaptic, haptic } from '../utils/haptics';
@@ -3639,6 +3641,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           onPointerCancel={handleScalePointerUp}
           title="縮放"
         >
+          {grabPad(corner, frameRect.width * kNow, frameRect.height * kNow)}
           <div
             className="absolute rounded-full bg-white"
             style={{
@@ -3780,6 +3783,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
               ...shapeHandleStyle,
             }} onPointerDown={(e) => handleStretchPointerDown(e, side)}
             onPointerMove={handleStretchPointerMove} onPointerUp={handleStretchPointerUp} onPointerCancel={handleStretchPointerUp}>
+            {grabPad(side, frameRect.width * kNow, frameRect.height * kNow)}
             {/* 四邊擠壓的控制點：順著那一邊的細長小長條（四個角的圓點是縮放，一看就分得出來） */}
             <span className="rounded-full block bg-white" data-stretch-bar={side} style={{
               width: uiPx(horizontalHandle ? stretchBarLong(frameRect.width * kNow) : STRETCH_BAR.thick), height: uiPx(horizontalHandle ? STRETCH_BAR.thick : stretchBarLong(frameRect.height * kNow)),
@@ -4388,6 +4392,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   // 模糊圖形在手停下來之後才糊正確的那張；糊好重畫一次（擠壓中只是拉伸貼圖）
   useEffect(() => setBlurRebuildListener(() => vectorScene.flush()), [vectorScene]);
   // 畫布要用的字體剛下載好（見 primeCanvasFont）：整個場景重畫一次，換掉系統字體頂替的那一格
+  useEffect(() => onScreenRevive(({ lost }) => { vectorScene.flush(); if (lost) { classicSpriteEpoch++; setLutRevision(n => n + 1); } }), [vectorScene]);
   useEffect(() => { const f = () => vectorScene.flush(); window.addEventListener('abai-font-ready', f); return () => window.removeEventListener('abai-font-ready', f); }, [vectorScene]);
   const [motionTargetId, setMotionTargetId] = useState<string | null>(null);
   const [motionFlash, setMotionFlash] = useState<{ id: string; nonce: number } | null>(null);
@@ -13307,8 +13312,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     return()=>clearTimeout(timer);
   },[crossPanel,crossClosing]);
   const crossGlass=useCrosspageGlass(`${crossPanel}|${crossPageMode}|${igPreview}`);
+  /** 佈局編輯頁的比例、直式／橫式：先取消選中的那一格照片，再改整組佈局的形狀 */
+  const pickLayoutShape=(shape:Parameters<typeof patchLayoutShape>[0])=>{if(selectedIndex!==null)setSelectedIndex(null);patchLayoutShape(shape);};
   const nativeSheetReady=useCrosspageNativeSheet(!crossPickerOpen&&draftReady&&exportState==='idle'&&!igPreview&&!composeState&&!inlineEditId&&crossPanel!=='none'&&!crossPageMode,gridRootRef,
-    [crossPanel,activeTab,addSub,selectedRatio,isLandscape,crossClosing,crossHeight,activeTab==='motion'?[motionPlaying,motionHold,pageVideoItems.length,pageVideoDuration]:''].join('|'),!crossClosing,
+    [crossPanel,activeTab,layoutEditMode?selectedLayoutId+'/'+layoutRatio+'/'+layoutLandscape:'',addSub,selectedRatio,isLandscape,crossClosing,crossHeight,activeTab==='motion'?[motionPlaying,motionHold,pageVideoItems.length,pageVideoDuration]:''].join('|'),!crossClosing,
     (id,value)=>{
       if(id==='motion:play'){haptic('tick');setMotionPlaying(v=>!v);return;}
       if(id==='motion:replay'){haptic('tick');replayMotion();return;}
@@ -13317,6 +13324,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       else if(id.startsWith('material:'))setAddSub(id==='material:shape'?'shape':'symbol');
       else if(id.startsWith('ratio:'))changePageShape(id.slice(6));
       else if(id.startsWith('orientation:'))changePageShape(selectedRatio,id==='orientation:landscape');
+      else if(id.startsWith('layout-ratio:'))pickLayoutShape({ratio:id.slice(13)});
+      else if(id.startsWith('layout-orientation:'))pickLayoutShape({landscape:id==='layout-orientation:landscape'});
     },crossPickerOpen&&crossPanel!=='none');
   /* 每一頁的內容做成函式：平常只有打開的那一頁會畫；PanelWarmup 趁空檔把其他頁先建立一次（第一次點才不會慢） */
   const tabPanels: Record<string, () => React.ReactNode> = {};
@@ -14691,7 +14700,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                     onPointerMove={handleLayoutCornerMove}
                                     onPointerUp={handleLayoutCornerUp}
                                     onPointerCancel={handleLayoutCornerUp}
-                                  />
+                                  >{grabPad(key, lw * kRef.current, lh * kRef.current)}</div>
                                 );
                                 const layoutChrome = (
                                   /* 對齊線亮起來時，整組外框（選取框、四顆圓球、按鈕列）一起讓位
@@ -14704,16 +14713,14 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                   >
                                     {/* 框與四顆角球跟著佈局的動畫一起動（按鈕列不動），見 paintLayoutMotion */}
                                     <div data-layout-chrome-motion={layout.id} className="absolute inset-0 pointer-events-none" style={{ transformOrigin: '50% 50%' }}>
-                                    {/* 選取框跟一般圖片同款：細白線 + 陰影 */}
-                                    <div
-                                      data-frame-line
-                                      className="absolute inset-0 pointer-events-none z-[55] border-solid border-white/95"
-                                      style={{
-                                        borderWidth: 0,
-                                        outline: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(0.75)}) solid rgba(255,255,255,0.95)`,
-                                        boxShadow: `0 0 ${uiPx(4)} rgba(0,0,0,0.3)`,
-                                      }}
-                                    />
+                                    {/* 選取框跟照片用同一種畫法、同一組粗細（向量線、四邊對齊螢幕像素、內緣貼著佈局的邊）。
+                                        以前是 CSS outline 加陰影，畫法不同，看起來就跟照片的框不一樣 */}
+                                    <svg data-layout-selection-frame={layout.id} aria-hidden className="absolute inset-0 pointer-events-none z-[55]"
+                                      style={{ width: '100%', height: '100%', overflow: 'visible', filter: `drop-shadow(0 0 ${uiPx(2)} rgba(0,0,0,0.28))` }}>
+                                      <rect x="0" y="0" width="100%" height="100%" fill="none" stroke="rgba(255,255,255,.95)" data-frame-hug
+                                        style={{ strokeWidth: `calc(var(--layout-grid-stroke, 1px) * ${crispStroke(0.75)})` }}
+                                        ref={el => snapFrame(el)} data-frame-snap={axisAligned(layout.t?.rot) ? 'on' : 'off'} />
+                                    </svg>
                                     {corner('tl', 'top-0 left-0', 'cursor-nwse-resize')}
                                     {corner('tr', 'top-0 left-full', 'cursor-nesw-resize')}
                                     {corner('bl', 'top-full left-0', 'cursor-nesw-resize')}
@@ -14807,7 +14814,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                       transform: mvChrome
                                         ? `translateX(${mvChrome.dx}px)${liftedChrome ? ` scale(${mvChrome.s})` : ''}`
                                         : undefined,
-                                      willChange: mvChrome?.live ? 'transform' : CHROME_OWN_LAYER,
+                                      willChange: mvChrome?.live ? 'transform' : undefined,
                                       backfaceVisibility: mvChrome ? 'hidden' : undefined,
                                     }}
                                   >
@@ -14821,6 +14828,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                       data-layout-chrome-box=""
                                       className="absolute pointer-events-none"
                                       style={{
+                                        /* 圖層只跟佈局的框一樣大（跟照片同一招）。以前掛在外面整頁那一層：框剛好畫在那一層的邊外，
+                                           又跟著倍率變得很大、被系統切成好幾塊，從背景回來時會少掉一半或一閃一閃 */
+                                        willChange: CHROME_OWN_LAYER,
                                         left: `${lLeftTrue}px`,
                                         top: `${lTopTrue}px`,
                                         width: `${lwTrue}px`,
@@ -14859,10 +14869,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                                 return createPortal(
                                   <div className="absolute pointer-events-none" style={{
                                     left: `${pageIdx * previewW}px`, top: 0, width: `${previewW}px`, height: `${previewH}px`,
-                                    transformOrigin: 'center center', zIndex: 100000 + (layout.z ?? 0) * 2 + 1, willChange: CHROME_OWN_LAYER,
+                                    transformOrigin: 'center center', zIndex: 100000 + (layout.z ?? 0) * 2 + 1,
                                     transform: mvC ? `translateX(${mvC.dx}px)${mvC.s !== 1 ? ` scale(${mvC.s})` : ''}` : undefined,
                                   }}>
-                                    <div className="absolute pointer-events-none" style={{
+                                    <div className="absolute pointer-events-none" style={{ willChange: CHROME_OWN_LAYER,
                                       left: `${lLeftTrue}px`, top: `${lTopTrue}px`, width: `${lwTrue}px`, height: `${lhTrue}px`,
                                       ...((layout.t?.rot || 0) !== 0 ? { transform: `rotate(${layout.t!.rot}deg)`, transformOrigin: 'center center' } : null),
                                     }}>
@@ -15779,8 +15789,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 }
                 replayMotion();
               };
-              const chip = (on: boolean) => `px-3 h-8 shrink-0 rounded-[8px] border text-[11px] font-bold tracking-wider transition-all flex items-center gap-1.5 ${on ? 'bg-[#3a3a3c] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]' : 'border-white/10 text-white/60'}`;
-              const cell = (on: boolean) => `h-9 rounded-[8px] border text-[10px] font-bold tracking-wider transition-all ${on ? 'bg-[#3a3a3c] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]' : 'border-white/10 text-white/60'}`;
+              const chip = (on: boolean) => `px-3 h-8 shrink-0 rounded-[8px] border text-[11px] font-bold tracking-wider transition-all flex items-center gap-1.5 ${on ? 'text-white border-white' : 'border-white/10 text-white/60'}`;
+              const cell = (on: boolean) => `h-9 rounded-[8px] border text-[10px] font-bold tracking-wider transition-all ${on ? 'text-white border-white' : 'border-white/10 text-white/60'}`;
               return (
                 <div className="max-w-md mx-auto pb-5 animate-in fade-in duration-300">
                   <div ref={el => centerActiveChip(el, motionTargetId)} data-classic-motion-targets="1" className="relative flex gap-2 overflow-x-auto no-scrollbar [&::-webkit-scrollbar]:hidden pb-1">
@@ -16050,56 +16060,31 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                           改成跟上面同一種 grid（同樣的 gap），
                           所以兩顆的左右外緣剛好對齊上面那排比例鍵。
                           佈局比例始終獨立保存，不跟著整頁比例一起改。 */}
-                      <div className="space-y-1.5">
-                        {/* 這一排只放名稱。右邊本來會再寫一次目前的比例，
-                            但下面那五顆按鈕自己就會反白標示，寫兩次是重複的。 */}
-                        <div className="grid grid-cols-5 gap-1.5">
-                          {RATIOS.map((item) => (
-                            <button
-                              key={item.id}
-                              onClick={() => {
-                                if (selectedIndex !== null) setSelectedIndex(null);
-                                patchLayoutShape({ ratio: item.id });
-                              }}
-                              className={`p-1 py-3 rounded-xl border text-center transition-all flex items-center justify-center ${
-                                (layoutRatio || selectedRatio) === item.id
-                                  ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
-                                  : 'bg-white/[0.02] border-white/5 hover:border-white/15 text-white/70 hover:text-white'
-                              }`}
-                            >
-                              <div className="text-xs font-mono tracking-wider">
+                      {/* 跟「比例」那一頁同一種分段按鈕（App 裡是系統的分段控制項，見 useCrosspageNativeSheet）。
+                          兩排加中間的空隙總高 86，跟以前一樣 → 下面的滑桿一點都不移動 */}
+                      <div className="space-y-[14px]" data-layout-shape-controls="1">
+                        <div className="cross-ratio-segment cross-native-segment" data-cross-segment="layout-ratio">
+                          {RATIOS.map(item => (
+                            <button key={item.id} data-cross-segment-id={'layout-ratio:' + item.id} aria-pressed={(layoutRatio || selectedRatio) === item.id}
+                              onClick={() => pickLayoutShape({ ratio: item.id })}>
+                              <div>
                                 {item.id === '1:1'
                                   ? '1:1'
-                                    : (activeLayout?.ratio ? layoutLandscape : isLandscape)
+                                  : (activeLayout?.ratio ? layoutLandscape : isLandscape)
                                     ? `${item.id.split(':')[1]}:${item.id.split(':')[0]}`
                                     : item.name}
                               </div>
                             </button>
                           ))}
                         </div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            onClick={() => { if (selectedIndex !== null) setSelectedIndex(null); patchLayoutShape({ landscape: false }); }}
-                            className={`py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                              !(activeLayout?.ratio ? layoutLandscape : isLandscape)
-                                ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
-                                : 'bg-white/[0.02] border-white/5 hover:border-white/15 text-white/70 hover:text-white'
-                            }`}
-                          >
-                            <Smartphone size={14} className="rotate-0 shrink-0" />
-                            <span>直式</span>
-                          </button>
-                          <button
-                            onClick={() => { if (selectedIndex !== null) setSelectedIndex(null); patchLayoutShape({ landscape: true }); }}
-                            className={`py-2.5 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-2 ${
-                              (activeLayout?.ratio ? layoutLandscape : isLandscape)
-                                ? 'bg-white border-white text-black font-extrabold shadow-[0_4px_16px_rgba(255,255,255,0.15)]'
-                                : 'bg-white/[0.02] border-white/5 hover:border-white/15 text-white/70 hover:text-white'
-                            }`}
-                          >
-                            <Smartphone size={14} className="rotate-90 shrink-0" />
-                            <span>橫式</span>
-                          </button>
+                        <div className="cross-ratio-segment cross-native-segment" data-cross-segment="layout-orientation">
+                          {[false, true].map(wide => (
+                            <button key={String(wide)} data-cross-segment-id={`layout-orientation:${wide ? 'landscape' : 'portrait'}`}
+                              aria-pressed={(activeLayout?.ratio ? layoutLandscape : isLandscape) === wide}
+                              onClick={() => pickLayoutShape({ landscape: wide })}>
+                              <span>{wide ? '橫式' : '直式'}</span>
+                            </button>
+                          ))}
                         </div>
                       </div>
 

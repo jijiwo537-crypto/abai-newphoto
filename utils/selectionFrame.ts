@@ -97,6 +97,12 @@ export const refitFrames = (root: HTMLElement) => root.querySelectorAll<SVGRectE
 
 /** 四邊擠壓的細長小長條（螢幕點）。物件很小時跟著變短，不會跟角落的圓點擠在一起 */
 export const STRETCH_BAR = { long: 16, thick: 4 };
+/** 控制點手指按得到的範圍（螢幕點，看得到的大小不變）。照修圖軟體常見的做法：約 40 點、往物件外面多一點，裡面留給「拖動整個物件」。
+    裡面那一側最多吃掉物件的五分之一，物件再小中間都還拖得動；四邊的長度會讓開四個角，角與邊不互搶 */
+const inside = (most: number, edge: number) => Math.max(4, Math.min(most, edge * .2));
+export const cornerGrab = (w: number, h: number) => ({ out: 22, x: inside(16, w), y: inside(16, h) });
+/** edge＝這一邊的長度，across＝往物件裡面那個方向的長度 */
+export const sideGrab = (edge: number, across: number) => ({ out: 20, in: inside(14, across), long: Math.max(24, Math.min(72, edge * .6)) });
 export const stretchBarLong = (edge: number) => Math.max(6, Math.min(STRETCH_BAR.long, edge * .4));
 
 /** 動畫頁點選的虛線框：一邊有幾組「線 5＋空 4」（最後再補一段線）。實際長短由 SVG 的 pathLength 等比分配，永遠除得盡 */

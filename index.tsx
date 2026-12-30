@@ -1,10 +1,12 @@
 
 import './styles.css';
+import './utils/sliderFill';   // 要在 React 之前
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { CrashGuard } from './components/CrashGuard';
 import { installSliderTouch } from './utils/sliderTouch';
+import { installScreenRevive } from './utils/screenRevive';
 import { installTapOnly } from './utils/tapOnly';
 import { setupNativeShell } from './utils/native';
 import { installAlphaGuard } from './utils/alphaGuard';
@@ -23,6 +25,7 @@ if (!rootElement) {
 /* 滑桿撐大的那一圈觸控範圍：只認拖曳，點擊照樣傳給底下的按鈕。
    裝在 document 上、只裝一次，跟任何元件的生命週期無關。 */
 installSliderTouch();
+installScreenRevive();
 
 /* 按鈕只認「點一下」：按著不放很久才鬆手的那一次不算數。
    跟上面一樣裝在 document 上、只裝一次。 */

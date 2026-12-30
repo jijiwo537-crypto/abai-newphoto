@@ -921,6 +921,67 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       } finally { Element.prototype.setPointerCapture = real; Element.prototype.releasePointerCapture = realOff; await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
       return r.out();
     } },
+    { id: 'crossGrabSharp', limitSec: 150, name: '跨頁拼圖：四角圓點、四邊長條好不好按到（中間仍拖得動）；擠壓過的字邊緣跟直接畫的一樣清楚；佈局、動畫、貼圖、符號按鈕的邊框看得到、選中只有框變亮', run: async () => {
+      const r = report(); await start(2); const W = api().previewW, H = api().previewH;
+      /* 照片：每個控制點往外、往裡都按得到，中間不會被吃掉 */
+      /* 按到白點、長條本身也算：它們跟感應範圍在同一個控制點裡 */
+      const at = (x: number, y: number) => { const e = document.elementFromPoint(x, y); return e?.closest<HTMLElement>('[data-grab-pad]')?.dataset.grabPad ?? e?.parentElement?.querySelector<HTMLElement>(':scope > [data-grab-pad]')?.dataset.grabPad ?? ''; };
+      const probe = async (name: string, box: { x: number; y: number; width: number; height: number } | null, corners: boolean) => {
+        if (box) api().placeFloats([{ i: 0, ...box }]); await k.sleep(500); const id = api().floats().slice(-1)[0].id, el = () => one(`[data-floating-id="${id}"]`)!.getBoundingClientRect(); if (box) { const q = el(); await k.tapAt(q.left + q.width / 2, q.top + q.height / 2); await k.sleep(500); }
+        const pads = all('[data-grab-pad]').filter(e => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0), miss: string[] = [], sizes: string[] = [];
+        for (const e of pads) { const key = e.dataset.grabPad!, q = e.getBoundingClientRect(), p = e.parentElement!.getBoundingClientRect(), cx = p.left + p.width / 2, cy = p.top + p.height / 2; sizes.push(`${key} ${q.width.toFixed(0)}×${q.height.toFixed(0)}`);
+          const dx = /l/.test(key) ? -1 : /r/.test(key) ? 1 : 0, dy = /t/.test(key) ? -1 : /b/.test(key) ? 1 : 0; for (const d of [16, -3]) { const x = cx + dx * d, y = cy + dy * d; if (x > 1 && x < innerWidth - 1 && at(x, y) !== key) miss.push(`${key}${d > 0 ? '外' : '裡'}＝${at(x, y) || document.elementFromPoint(x, y)?.className?.toString().slice(0, 30)}`); } }
+        const want = corners ? 8 : 4, q = el(), free = at(q.left + q.width / 2, q.top + q.height / 2); r.say(pads.length === want && !miss.length && !free, `${name}：${pads.length} 個控制點，往外 16 點、往裡 3 點都按得到${miss.length ? `（沒按到 ${miss.join('、')}）` : ''}、正中間${free ? '被吃掉' : '仍是拖動'}（${sizes.slice(0, 5).join('、')}）`); };
+      await probe('照片', { x: W * .22, y: H * .25, width: W * .5, height: W * .4 }, true); await probe('小照片', { x: W * .4, y: H * .4, width: 56, height: 50 }, true);
+      api().deselect(); api().placeFloats([]); api().addText({ y: H * .45, height: 60 }); await k.sleep(900); await close(); await k.sleep(400); await probe('文字', null, false);
+      /* 字的邊緣：從點陣貼上去的，跟直接用向量畫的比「半透明的邊緣像素」有多少。糊掉會多出一倍以上 */
+      const { drawStableText } = await import('./stableText');
+      const soft = (sx: number, sy: number, stable: boolean) => { const c = document.createElement('canvas'); c.width = Math.ceil(90 * sx); c.height = Math.ceil(44 * sy); const g = c.getContext('2d', { willReadFrequently: true })!; g.setTransform(sx, 0, 0, sy, c.width / 2, c.height / 2); g.font = '800 30px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#111'; const used = !stable || drawStableText(g, 'fill', 'EFH', 0, 0); if (!stable) g.fillText('EFH', 0, 0);
+        const a = g.getImageData(0, 0, c.width, c.height).data; let edge = 0; for (let i = 3; i < a.length; i += 4) if (a[i] > 12 && a[i] < 243) edge++; c.width = c.height = 1; return { edge, used }; };
+      for (const [sx, sy] of [[3, 3], [3, 30], [3, 45], [30, 3], [12, 40]]) { const a = soft(sx, sy, true), b = soft(sx, sy, false), n = (a.edge + 200) / (b.edge + 200); r.say(n < 1.6, `字橫 ${sx} 倍、直 ${sy} 倍：邊緣的半透明像素是直接畫的 ${n.toFixed(2)} 倍（${a.edge}／${b.edge}${a.used ? '' : '，直接畫'}）`); }
+      api().deselect();
+      const rim = (e: Element) => { const m = getComputedStyle(e).borderTopColor.match(/[\d.]+/g)!.map(Number); return m[3] ?? 1; }, look = (name: string) => { const b = all<HTMLButtonElement>('.cross-tool-body button').filter(e => e.getBoundingClientRect().width > 30 && parseFloat(getComputedStyle(e).borderTopWidth) > 0), v = b.map(rim); r.say(b.length > 3 && Math.min(...v) > .2, `${name}：${b.length} 顆按鈕，邊框最淡 ${v.length ? Math.min(...v).toFixed(2) : '？'}（以前 0.10）`); return b; };
+      await open('layout'); await k.sleep(600); look('佈局'); await close(); await open('materials'); await k.sleep(600); look('貼圖'); all<HTMLButtonElement>('.cross-material-tabs button').find(b => /符號/.test(b.textContent ?? ''))?.click(); await k.sleep(900); look('符號'); await close();
+      await open('motion'); await k.sleep(900); const b = look('動畫'), on = b.filter(e => rim(e) === 1); r.say(on.length > 1 && on.every(e => getComputedStyle(e).backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(e).boxShadow.replace(/rgba\(0, 0, 0, 0\) 0px 0px 0px 0px,? ?/g, '').replace('none', '') === ''), `動畫：選中的 ${on.length} 顆只有外框變亮、沒有灰底`);
+      { const p = one('[data-classic-motion-replay] svg'), q = p?.querySelector('path') as SVGPathElement | null, m = q?.transform.baseVal.consolidate()?.matrix, z = q?.getBBox(); r.say(!!z && !!m && Math.hypot(z.x + z.width / 2 + m.e - 12, z.y + z.height / 2 + m.f - 12) < .1, `重播圖標在正中間（差 ${z && m ? (Math.hypot(z.x + z.width / 2 + m.e - 12, z.y + z.height / 2 + m.f - 12) * 15 / 24).toFixed(2) : '？'} 點）`); }
+      await close(); return r.out(); } },
+    { id: 'webKillCrosspage', limitSec: 120, name: '跨頁拼圖開著欄位時網頁被系統收掉：重新開始的那一刻，頁面的＋、欄位的✕、底下那排原生按鈕全部收掉，首頁自己要才出現', run: async () => {
+      const qa = await nativePlugin<any>('ABAIQA').catch(() => null); if (!qa?.killReport) return { ok: false, detail: '這版 App 沒有關閉網頁程序的測試指令' };
+      await start(2); await open('ratio'); await k.sleep(5000);   // 等自動存草稿
+      localStorage.setItem('abaiQA-r29', JSON.stringify({ t: Date.now(), loads: 0, cross: true }));
+      const r = await qa.killWeb(); if (r?.ok) await k.sleep(30000);   // 會在這裡被關掉，由重新載入後的開場接著驗收
+      localStorage.removeItem('abaiQA-r29'); return { ok: false, detail: `網頁程序沒有被關掉：${r?.why || '30 秒內沒有反應'}` };
+    } },
+    { id: 'crossRevive', limitSec: 120, name: '跨頁拼圖：從背景回來時畫面內容被系統清掉，佈局、照片要馬上補回來；佈局的選取框跟照片的框同一種畫法、四邊完整', run: async () => {
+      const r = report(); await start(3); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(900); await close();
+      const id = one('[data-layout-content-wrapper]')?.dataset.layoutId; if (!id) return { ok: false, detail: '✗ 加不進佈局' };
+      const files = (window as any).__abaiQAFiles(); await api().importMedia(files.slice(0, files.length - api().floats().length)); await k.sleep(1500); await api().fillTestLayout(id, files); await k.sleep(1500);
+      const shown = () => all<HTMLCanvasElement>('[data-layout-photo-clip] canvas').filter(c => c.width > 1 && c.style.display !== 'none' && c.style.visibility !== 'hidden');
+      const ink = () => shown().map(c => { const t = document.createElement('canvas'); t.width = t.height = 24; const g = t.getContext('2d', { willReadFrequently: true })!; g.drawImage(c, 0, 0, 24, 24); const d = g.getImageData(0, 0, 24, 24).data; let a = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 8) a++; t.width = t.height = 1; return a; }).reduce((a, b) => a + b, 0);
+      const before = ink(), { reviveScreen } = await import('./screenRevive');
+      {
+        for (const c of shown()) { const g = c.getContext('2d'); if (g) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.restore(); } }
+        const gone = ink(); reviveScreen(true); const t0 = performance.now(); while (ink() < before * .98 && performance.now() - t0 < 3000) await k.sleep(16);
+        r.say(before > 100 && gone === 0 && ink() >= before * .98, `佈局內容清掉後（${before}→${gone}）通知「從背景回來」${Math.round(performance.now() - t0)} 毫秒補回 ${ink()}`);
+      }
+      api().selectLayout?.(id); if (!one('[data-layout-selection-frame]')) { const q = one('[data-layout-content-wrapper]')!.getBoundingClientRect(); await k.tapAt(q.left + q.width * .2, q.bottom - 24); } await k.sleep(600);
+      { const f = one('[data-layout-selection-frame]'), line = f?.querySelector('rect'), box = one('[data-layout-content-wrapper]')!.getBoundingClientRect(), q = line?.getBoundingClientRect();
+        if (f && q) r.say(f.tagName.toLowerCase() === 'svg' && Math.abs(q.left - box.left) < 1.1 && Math.abs(q.right - box.right) < 1.1 && Math.abs(q.top - box.top) < 1.1 && Math.abs(q.bottom - box.bottom) < 1.1, `佈局選取框是一條完整的線，四邊都貼著佈局（差 ${[q.left - box.left, q.top - box.top, q.right - box.right, q.bottom - box.bottom].map(v => v.toFixed(1)).join('／')}）`);
+        else r.say(!!one('[data-cell-selection-frame]'), '選到的是格子（整組的框由單元測試檢查）'); }
+      return r.out(); } },
+    { id: 'sliderLook', limitSec: 90, name: '全部滑桿：同一種線和鈕、白線的尾端跟著鈕走、看得到的線跟外層同寬（沒有移動）；佈局編輯的比例、直橫式跟比例頁同一種', run: async () => {
+      const r = report(); await start(2); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(900); await close();
+      const look = (name: string) => { const list = all<HTMLInputElement>('input[type=range]').filter(e => e.getClientRects().length), bad: string[] = [];
+        for (const e of list) { const line = getComputedStyle(e, '::-webkit-slider-runnable-track').height, w = e.closest('.slider-wrap')?.getBoundingClientRect(), q = e.getBoundingClientRect(), thumb = getComputedStyle(e).getPropertyValue('--thumb-w').trim(), min = +(e.min || 0), max = +(e.max || 100), f = (+e.value - min) / (max - min), to = +(e.style.getPropertyValue('--to').match(/\* ([\d.]+)\)/)?.[1] ?? NaN), from = +(e.style.getPropertyValue('--from').match(/\* ([\d.]+)\)/)?.[1] ?? 0);
+          const inset = e.classList.contains('dense') ? 9 : e.classList.contains('beauty-range') ? -7 : 0; if (thumb !== '23px' || w && (Math.abs(q.left - w.left - inset) > .6 || Math.abs(w.right - q.right - inset) > .6) || Math.min(Math.abs(to - f), Math.abs(from - f)) > .002) bad.push(`${e.getAttribute('aria-label') || e.className.split(' ')[0]}（鈕 ${thumb}、線 ${line}、白線到 ${to}、數值 ${f.toFixed(3)}）`); }
+        if (list.length) r.say(!bad.length, `${name} ${list.length} 根${bad.length ? `：不對的 ${bad.slice(0, 4).join('、')}` : ''}`); return list; };
+      await open('motion'); await k.sleep(900); const m = look('動畫頁')[0]; if (m) { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!, old = m.value; set.call(m, String(+m.min + (+m.max - +m.min) * .8)); look('換了數值的動畫頁'); set.call(m, old); } await close();
+      await open('background'); await k.sleep(600); look('顏色頁'); await close();
+      const id = one('[data-layout-content-wrapper]')!.dataset.layoutId!; api().selectLayout?.(id); if (!one('[data-layout-chrome-box]')) { const q = one('[data-layout-content-wrapper]')!.getBoundingClientRect(); await k.tapAt(q.left + q.width * .2, q.bottom - 24); await k.sleep(500); }
+      one<HTMLButtonElement>('[title="佈局調整"]')?.click(); await k.sleep(1200); look('佈局編輯');
+      const seg = all('[data-layout-shape-controls] .cross-native-segment').map(e => e.getBoundingClientRect()); r.say(seg.length === 2 && seg.every(q => Math.abs(q.height - 36) < .6), `佈局編輯的比例、直橫式是比例頁那種分段按鈕（${seg.map(q => `${q.width.toFixed(0)}×${q.height.toFixed(0)}`).join('、')}）`);
+      const to = async (q: string, name: string) => { one<HTMLButtonElement>(`[data-cross-segment-id="${q}"]`)?.click(); await k.sleep(700); r.say(one(`[data-cross-segment-id="${q}"]`)?.getAttribute('aria-pressed') === 'true', `按「${name}」有換過去`); };
+      await to('layout-ratio:1:1', '1:1'); await to('layout-orientation:landscape', '橫式'); return r.out(); } },
     { id: 'crossParts', limitSec: 120, name: '跨頁拼圖：選中的東西（照片、文字、空佈局、放了照片的佈局）拆成下面、本身、上面三張，疊回去跟原本一模一樣；縮放途中重畫也一樣', run: async () => {
       const r = report(); await start(3); await open('layout'); all<HTMLButtonElement>('[data-layout-panel] button').filter(b => /^\d+張:/.test(b.title))[1]?.click(); await k.sleep(900); await close();
       const id = one('[data-layout-content-wrapper]')?.dataset.layoutId; if (!id) return { ok: false, detail: '✗ 加不進佈局' }; const W = api().previewW, H = api().previewH, host = api().stage().host, D = 2;
@@ -1266,10 +1327,13 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       for (const id of ['photo-edit', 'photo-style']) { const b = one<HTMLButtonElement>(`[data-cross-photo-tool="${id}"]`); if (!b) { r.say(false, `沒有 ${id}`); continue; } await ride(`${id} 開`, () => b.click()); await ride(`${id} 關`, shut); await k.sleep(300); same(id); }
       const edit = () => all<HTMLButtonElement>('[data-cross-context-pill] button').find(b => /編輯|調整|調節/.test(`${b.title}${b.getAttribute('aria-label') ?? ''}`)); await ride('白色按鈕的編輯 開', () => edit()?.click()); await ride('白色按鈕的編輯 關', shut); await k.sleep(300); same('白色按鈕的編輯');
       one<HTMLButtonElement>('[data-cross-photo-tool="photo-edit"]')?.click(); await k.sleep(900); one<HTMLButtonElement>('footer [data-edit-tab="tune"]')?.click(); await k.sleep(500);
-      const dim = all('footer [data-tool-label="off"]').map(flat), icon = all('footer [data-tool-glyph="off"]').map(e => Number(getComputedStyle(e).opacity)); r.say(dim.length > 2 && Math.min(...dim) > .75 && Math.min(...icon) > .9 && getComputedStyle(one('footer [data-tool-disc="off"]')!).backgroundColor === 'rgb(46, 46, 46)', `調節：沒選中的文字亮度 ${Math.min(...dim).toFixed(2)}、圖示 ${Math.min(...icon).toFixed(2)}`);
+      const dim = all('footer [data-tool-label="off"]').map(flat), icon = all('footer [data-tool-glyph="off"]').map(e => Number(getComputedStyle(e).opacity)); r.say(dim.length > 2 && Math.min(...dim) > .42 && Math.max(...dim) < .6 && Math.min(...icon) > .6 && Math.max(...icon) < .8 && getComputedStyle(one('footer [data-tool-disc="off"]')!).backgroundColor === 'rgb(31, 31, 32)', `調節：沒選中的文字亮度 ${Math.min(...dim).toFixed(2)}、圖示 ${Math.min(...icon).toFixed(2)}`);
       one<HTMLButtonElement>('footer [data-edit-tab="compose"]')?.click(); await k.sleep(1200); const top = one('.cross-compose-shell>div')?.getBoundingClientRect(), head = one('[aria-label="退出構圖並放棄變更"]'), hb = head?.closest('header')?.getBoundingClientRect(), hr = head?.getBoundingClientRect();
       r.say(!!top && !!hb && Math.abs(top.top - hb.bottom) < 1 && !!hr && !!document.elementFromPoint(hr.left + hr.width / 2, hr.top + hr.height / 2)?.closest('[aria-label="退出構圖並放棄變更"]'), `構圖緊貼標題列（差 ${top && hb ? (top.top - hb.bottom).toFixed(1) : '？'} 點）、返回鍵沒有被蓋住`);
-      const chips = all('[data-compose-chip="off"]').map(flat); r.say(chips.length > 3 && Math.min(...chips) > .85, `構圖的比例按鈕：文字亮度 ${Math.min(...chips).toFixed(2)}`);
+      const chips = all('[data-compose-chip="off"]').map(flat); r.say(chips.length > 3 && Math.min(...chips) > .6 && Math.max(...chips) < .8, `構圖的比例按鈕：沒選中的文字亮度 ${Math.min(...chips).toFixed(2)}`);
+      { const on = getComputedStyle(one('[data-compose-chip="on"]')!), tabs = all('.cross-compose-shell [data-tool-tab="off"]').map(flat), shell = getComputedStyle(one('.cross-compose-shell>div')!), foot = getComputedStyle(one('.cross-expanded')!, '::after');
+        r.say(on.backgroundColor === 'rgb(22, 22, 22)' && on.borderTopColor === 'rgb(255, 255, 255)', `選中的比例只有外框變亮（底 ${on.backgroundColor}、框 ${on.borderTopColor}）`); r.say(tabs.length >= 3 && tabs.every(v => Math.abs(v - .2) < .01), `最底下那四顆照原本的亮度（${tabs.map(v => v.toFixed(2)).join('、')}）`);
+        r.say(shell.backgroundColor === 'rgb(0, 0, 0)' && shell.backgroundImage === 'none' && foot.backgroundColor === 'rgb(0, 0, 0)' && foot.content !== 'none', `構圖上下同一個底色（上 ${shell.backgroundColor}、下 ${foot.backgroundColor}）`); }
       const q0 = await nativePlugin<any>('ABAIQA').catch(() => null), photo = async (key: string) => { try { for (const k2 of [key, key + '-b']) await q0?.screenGrab?.({ key: k2, x: 0, y: 0, w: innerWidth, h: innerHeight, hd: true, real: true }); await q0?.screenDiff?.({ a: key, b: key + '-b', name: key }); } catch { /* 只是留圖 */ } }; await photo('look-compose');
       one<HTMLButtonElement>('footer [data-edit-tab="filter"]')?.click(); await k.sleep(700); shut(); await k.sleep(900); api().deselect(); await k.sleep(400);
       for (const id of ['media', 'layout', 'text', 'materials', 'background', 'ratio', 'motion']) { const b = one<HTMLButtonElement>(`[data-cross-ui="${id}"]`); if (!b) { r.note(`沒有 ${id}`); continue; } await ride(`${id} 開`, () => b.click()); (document.activeElement as HTMLElement | null)?.blur?.(); await ride(`${id} 關`, shut); await k.sleep(300); api().deselect(); await k.sleep(300); }

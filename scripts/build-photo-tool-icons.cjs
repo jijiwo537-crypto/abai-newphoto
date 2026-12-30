@@ -5,7 +5,7 @@ const icons = Object.fromEntries(Object.entries(require('../utils/photoToolIcons
 Object.assign(icons, {
   'CrosspageMotion-play': { size: 15, line: 0, fill: true, body: '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>' },
   'CrosspageMotion-pause': { size: 15, line: 0, fill: true, body: '<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>' },
-  'CrosspageMotion-replay': { size: 15, line: 1.7, body: '<path d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14"/>' },
+  'CrosspageMotion-replay': { size: 15, line: 1.7, body: '<path transform="translate(.36 1.3)" d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14"/>' },
 });
 const root = path.join(__dirname, '../ios/App/App/Assets.xcassets');
 (async () => {

@@ -57,19 +57,30 @@ class MainViewController: CAPBridgeViewController {
            用來讀實機量測（[abai-perf]）。正式版（Release）不會開 */
         bridge?.webView?.isInspectable = true
         #endif
+        let raw = RawDecodePlugin(), preview = NativePreviewPlugin(), collage = NativeCollageLayerPlugin(), camera = NativeCameraPlugin()
+        let swap = SwapThumbPlugin(), stage = CrossStagePlugin(), zoom = ToolZoomPlugin(), glass = NativeGlassPlugin()
+        /* 每一個會在網頁上面或下面放原生畫面的外掛，照它自己平常離開的那條路收乾淨 */
+        dropLayers = {
+            func run(_ f: (CAPPluginCall) -> Void, _ o: [String: Any] = [:]) {
+                if let c = CAPPluginCall(callbackId: "abai-restart", methodName: "restart", options: o, success: { _, _ in }, error: { _ in }) { f(c) }
+            }
+            glass.webRestarted()
+            run(stage.watch, ["on": false]); run(swap.watch, ["on": false]); run(zoom.off)
+            run(raw.closeEditor); run(camera.stop); run(collage.hide); run(preview.hide)
+        }
         bridge?.registerPluginInstance(HeicExportPlugin())
-        bridge?.registerPluginInstance(RawDecodePlugin())
+        bridge?.registerPluginInstance(raw)
         bridge?.registerPluginInstance(MemoryPressurePlugin())
         bridge?.registerPluginInstance(NativeImagePlugin())
         bridge?.registerPluginInstance(NativePhotosPlugin())
-        bridge?.registerPluginInstance(NativePreviewPlugin())
-        bridge?.registerPluginInstance(NativeCollageLayerPlugin())
-        bridge?.registerPluginInstance(NativeCameraPlugin())
+        bridge?.registerPluginInstance(preview)
+        bridge?.registerPluginInstance(collage)
+        bridge?.registerPluginInstance(camera)
         bridge?.registerPluginInstance(HapticsPlugin())
-        bridge?.registerPluginInstance(SwapThumbPlugin())
-        bridge?.registerPluginInstance(CrossStagePlugin())
-        bridge?.registerPluginInstance(ToolZoomPlugin())
-        bridge?.registerPluginInstance(NativeGlassPlugin())
+        bridge?.registerPluginInstance(swap)
+        bridge?.registerPluginInstance(stage)
+        bridge?.registerPluginInstance(zoom)
+        bridge?.registerPluginInstance(glass)
         bridge?.registerPluginInstance(VideoWriterPlugin())
         bridge?.registerPluginInstance(PhotoLibraryPlugin())
         /* 自動測試外掛只在 Debug（模擬器 CI、「更新到手機」裝到自己手機的版本）裡；
@@ -78,6 +89,23 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(QAPlugin())
         #endif
         bridge?.registerPluginInstance(StabilityPlugin())
+        restartWatch = bridge?.webView?.observe(\.isLoading, options: [.new]) { [weak self] web, _ in
+            guard let self, web.isLoading else { return }
+            if self.pageStarted { self.webRestarted() } else { self.pageStarted = true }
+        }
+    }
+
+    /* 網頁重新開始時，上一頁的原生按鈕還在（使用者：放到背景很久再回來，開頭 logo 還在，底下那排按鈕卻已經出現）。
+       iOS 在背景把網頁程序收掉之後，Capacitor 只會重新載入網頁；原生這一側的按鈕、玻璃、預覽是 App 自己的畫面，沒有人收。
+       「網頁開始載入」這件事不管是被系統收掉還是自己重新整理都會發生，所以一律在這一刻收乾淨，等新的網頁自己要才出現。 */
+    private var restartWatch: NSKeyValueObservation?, pageStarted = false
+    private var dropLayers: (() -> Void)?
+    private(set) static var restarts = 0
+    private func webRestarted() {
+        Self.restarts += 1
+        // 舊網頁開的系統相簿、選色視窗：結果已經沒有人收，一起關掉
+        if let open = bridge?.viewController?.presentedViewController { open.dismiss(animated: false) }
+        dropLayers?()
     }
 }
 
