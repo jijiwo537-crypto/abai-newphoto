@@ -7,24 +7,25 @@ const DOT_STEPS = [1, 2, 3];
 
 /** texts 給好幾句的話：點點跑完兩輪（2.4 秒）換下一句，輪流顯示 */
 /** hold：最後一句出現之後就停在那一句，不再從頭輪 */
-export function LoadingText({ text, texts, hold }: { text: string; texts?: string[]; hold?: boolean }) {
+/** clear：字體指定成跟點陣同一個、更亮、不加影子（仿色：後面的照片已經壓暗了） */
+export function LoadingText({ text, texts, hold, clear }: { text: string; texts?: string[]; hold?: boolean; clear?: boolean }) {
   const [i, setI] = useState(0);
   useEffect(() => { const id = setInterval(() => setI(v => v + 1), 400); return () => clearInterval(id); }, []);
   const list = texts && texts.length ? texts : [text];
   const step = Math.floor(i / (DOT_STEPS.length * 2));
   const cur = list[hold ? Math.min(step, list.length - 1) : step % list.length];
   return (
-    <p className="text-[11px] tracking-[0.1em] text-white/60 whitespace-nowrap" style={{ textShadow: '0 1px 3px rgba(0,0,0,.7)' }} data-loading-text>
+    <p className={`text-[11px] tracking-[0.1em] whitespace-nowrap ${clear ? 'font-sans text-white/95' : 'text-white/60'}`} style={clear ? undefined : { textShadow: '0 1px 3px rgba(0,0,0,.7)' }} data-loading-text>
       <span className="invisible">...</span>{cur}<span className="inline-block w-[1.2em] text-left">{'.'.repeat(DOT_STEPS[i % DOT_STEPS.length])}</span>
     </p>
   );
 }
 
-export function BusySpinner({ text, texts, hold }: { text: string; texts?: string[]; hold?: boolean }) {
+export function BusySpinner({ text, texts, hold, clear }: { text: string; texts?: string[]; hold?: boolean; clear?: boolean }) {
   return (
-    <div className="flex flex-col items-center gap-3" style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,.45))' }}>
+    <div className="flex flex-col items-center gap-3" style={clear ? undefined : { filter: 'drop-shadow(0 1px 2px rgba(0,0,0,.45))' }}>
       <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-      <LoadingText text={text} texts={texts} hold={hold} />
+      <LoadingText text={text} texts={texts} hold={hold} clear={clear} />
     </div>
   );
 }

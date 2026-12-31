@@ -22,6 +22,14 @@ final class ABAIGlassStrip: UIView {
     private(set) var probe: [String] = []
     /// 玻璃比原本那一排窄時放在正中間（點陣文字）；不然靠左（仿色）
     var centered = false
+    /// 先在背後備好、還不要露出來（頁面還在進場、上面蓋著東西）
+    var held = false
+    private var fits = false
+    /// 露出來：淡入，不要突然冒出來
+    func reveal() {
+        held = false; guard fits, alpha < 1 else { return }
+        UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) { self.alpha = 1 }
+    }
 
     init(items: [Item], selected: String, frame: CGRect, fontSize: CGFloat, host: UIViewController) {
         self.items = items; self.fontSize = fontSize
@@ -43,7 +51,7 @@ final class ABAIGlassStrip: UIView {
         guard window != nil, bounds.width > 20, bounds.height > 12, fitted != bounds.size else { return }
         fitted = bounds.size; fit(); let ok = platter.width > 1
         /* 系統的分頁列有些細節下一輪才排好：再對一次，對好才露出來 */
-        DispatchQueue.main.async { [weak self] in guard let self, self.window != nil else { return }; self.fit(); let good = ok && self.platter.width > 1; self.alpha = good ? 1 : 0; if !self.told { self.told = true; self.onFit?(good) } }
+        DispatchQueue.main.async { [weak self] in guard let self, self.window != nil else { return }; self.fit(); let good = ok && self.platter.width > 1; self.fits = good; if !good { self.alpha = 0 } else if !self.held { self.reveal() }; if !self.told { self.told = true; self.onFit?(good) } }
     }
 
     private func fit() {
@@ -93,7 +101,7 @@ final class ABAIGlassStrip: UIView {
         let p = scaler.convert(platter, to: self); var rows: [String] = []
         func walk(_ v: UIView, _ d: Int) { guard d < 7, rows.count < 60 else { return }; let r = v.convert(v.bounds, to: tabs.tabBar); rows.append("\(String(repeating: ".", count: d))\(type(of: v)) \(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))x\(Int(r.height))\((v as? UILabel).map { "「\($0.text ?? "")」" } ?? "")"); v.subviews.forEach { walk($0, d + 1) } }
         walk(tabs.tabBar, 0)
-        return ["selected": selected, "scale": Double(scale), "alpha": Double(alpha), "dx": Double(p.minX - target.minX), "dy": Double(p.minY - target.minY), "dw": Double(p.width - target.width), "dh": Double(p.height - target.height), "gw": Double(p.width), "gh": Double(p.height), "probe": probe, "system": "\(type(of: tabs.tabBar))", "tree": rows]
+        return ["selected": selected, "scale": Double(scale), "alpha": Double(alpha), "shownAlpha": Double(layer.presentation()?.opacity ?? layer.opacity), "dx": Double(p.minX - target.minX), "dy": Double(p.minY - target.minY), "dw": Double(p.width - target.width), "dh": Double(p.height - target.height), "gw": Double(p.width), "gh": Double(p.height), "probe": probe, "system": "\(type(of: tabs.tabBar))", "tree": rows]
     }
 
     private final class Tabs: UITabBarController, UITabBarControllerDelegate {

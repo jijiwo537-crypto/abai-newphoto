@@ -211,6 +211,7 @@ export const NativeGallery: React.FC<{
 
   const headerRef = useRef<HTMLDivElement>(null);
   const [headerH, setHeaderH] = useState(56);
+  const centreLift = `calc(${headerH}px + 6vh)`;
   const exportingRef = useRef(false);
 
   const title = filter === 'videos' ? '選擇影片' : filter === 'images' ? '選擇照片' : '選擇照片或影片';
@@ -291,6 +292,12 @@ export const NativeGallery: React.FC<{
     })();
     return () => { alive = false; };
   }, [api, accessAttempt]);
+  /* 權限問不到（系統一時沒回應）：畫面上什麼都不說，自己每隔一秒多再問一次 */
+  useEffect(() => {
+    if (status !== 'error') return;
+    const timer = window.setTimeout(() => setAccessAttempt(n => n + 1), 1200);
+    return () => clearTimeout(timer);
+  }, [status, accessAttempt]);
 
   /* 哪些是去背圖：照順序一小批一小批查，查好一批就出現一批。以前一頁 150 張全部查完才一次出現，去背檔多的相簿會空白很久 */
   const alphaQueue = useRef<string[]>([]), alphaBusy = useRef(false), alphaKnown = useRef(new Set<string>());
@@ -576,8 +583,9 @@ export const NativeGallery: React.FC<{
               ))}
             </div>
           )}
-          {status === 'limited' && (
-            <div className="px-4 pb-2.5 flex items-center gap-3 text-[12.5px] text-white/65">
+          {/* 一張都沒有時不放這排：畫面中間已經有同樣的按鈕（還沒數完之前先佔位、不顯示，才不會閃一下） */}
+          {status === 'limited' && total !== 0 && (
+            <div style={{ visibility: total < 0 ? 'hidden' : undefined }} className="px-4 pb-2.5 flex items-center gap-3 text-[12.5px] text-white/65">
               <span className="flex-1 leading-snug">你只開放了部分照片給 ABAI。</span>
               <button type="button" className="shrink-0 h-7 px-3 rounded-full bg-white/15 text-white text-[12.5px] font-semibold active:opacity-60"
                 onClick={() => { haptic('tick'); void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access'))); }}>選更多照片</button>
@@ -620,47 +628,32 @@ export const NativeGallery: React.FC<{
 
         {/* 照片方格 */}
         <div ref={scrollRef} className="flex-1 min-h-0 abg-scroll">
-          {status === 'error' && <div className="p-6 text-center" role="alert">
-            無法確認相簿權限。<button className="p-3 underline" onClick={() => {
-              setStatus('checking'); setAccessAttempt(n => n + 1);
-            }}>重試</button>
-          </div>}
           {status === 'checking' && <div className="h-full flex items-center justify-center"><Spinner /></div>}
 
-          {(status === 'denied' || status === 'restricted') && (
-            <div className="h-full flex flex-col items-center justify-center px-10 text-center">
-              <svg width="56" height="56" viewBox="0 0 56 56" className="opacity-80 mb-5">
-                <rect x="7" y="11" width="42" height="34" rx="6" fill="none" stroke="#fff" strokeWidth="2.4" />
-                <circle cx="20" cy="24" r="4" fill="none" stroke="#fff" strokeWidth="2.4" />
-                <path d="M9 41 21 31l8 7 7-6 11 9" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round" />
-              </svg>
-              <div className="text-[18px] font-bold mb-2">ABAI 還不能看到你的相簿</div>
-              <div className="text-[14px] text-white/55 leading-relaxed mb-7">
-                {status === 'restricted' ? '這支手機的限制設定不允許讀取照片。' : '到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡直接挑照片。'}
+          {/* 畫面中間的字和按鈕：以整個螢幕（不是標題列以下）為準，放在正中間再高一點點，看起來才是中間 */}
+          {status === 'denied' && (
+            <div data-gallery-center className="h-full flex flex-col items-center justify-center px-10 text-center" style={{ paddingBottom: centreLift }}>
+              <div className="text-[18px] font-bold mb-2.5">目前沒辦法讀取相簿</div>
+              <div className="text-[14px] text-white/55 leading-relaxed mb-7" style={{ textWrap: 'balance' } as React.CSSProperties}>
+                到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡直接挑照片。
               </div>
-              {status === 'denied' && (
-                <button type="button" className="h-12 px-8 rounded-full bg-white text-black text-[15px] font-black active:scale-95 transition-transform mb-3"
-                  onClick={() => { haptic('tick'); void api.openSettings(); }}>打開設定</button>
-              )}
-              <button type="button" className="h-11 px-6 rounded-full text-[14px] text-white/80 active:opacity-50"
-                onClick={() => { haptic('tick'); close(null); }}>改用系統的照片選擇器</button>
+              <button type="button" className="h-12 px-8 rounded-full bg-white text-black text-[15px] font-black active:scale-95 transition-transform"
+                onClick={() => { haptic('tick'); void api.openSettings(); }}>打開設定</button>
             </div>
           )}
 
           {ok && loadFailed && (
-            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" role="alert">
+            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" role="alert" style={{ paddingBottom: centreLift }}>
               <span>無法讀取相簿。</span>
               <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
                 onClick={() => { haptic('tick'); reload(); }}>重試</button>
             </div>
           )}
-          {ok && total === 0 && !loadFailed && (
-            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3">
+          {status === 'limited' && total === 0 && !loadFailed && (
+            <div data-gallery-center className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" style={{ paddingBottom: centreLift }}>
               <span>{filter === 'videos' ? '這裡沒有影片' : '這裡沒有照片'}</span>
-              {status === 'limited' && (
-                <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
-                  onClick={() => void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access')))}>選更多照片</button>
-              )}
+              <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
+                onClick={() => void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access')))}>選更多照片</button>
             </div>
           )}
 

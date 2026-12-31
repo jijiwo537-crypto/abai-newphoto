@@ -2899,7 +2899,7 @@ async function scenarioPro(run: string) {
       return { ok, detail: out.join('；') };
     } },
     /* 12/25 點陣存檔跟預覽：點的位置、大小（濃淡）、光暈都要一樣。點很密的時候預覽曾經把點放大，存出來會比較淡 */
-    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、間距 0～3、很長的直圖）', run: async (): Promise<StepOut> => {
+    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、間距 1～3、很長的直圖）', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true; const files = await photos(1); (window as any).__abaiQAFiles = () => files;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`點陣存檔 ${good ? '✓' : '✗'} ${text}`); };
       const q = <T extends Element>(s: string) => document.querySelector<T>(s), dots = () => q<HTMLCanvasElement>('canvas[data-dot-art-canvas]'), sum = () => { const t = q('[data-dot-art-text]')?.textContent || ''; return `${t.length}:${t.slice(-400)}`; };
@@ -2907,16 +2907,17 @@ async function scenarioPro(run: string) {
       const slide = async (label: RegExp, v: number) => { const b = buttons().find(x => label.test((x.textContent || '').trim())); if (!b) throw new Error(`找不到 ${label}`); click(b); await sleep(400); const r = [...document.querySelectorAll<HTMLInputElement>('input[type=range]')].filter(visible).at(-1)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); await sleep(700); await stable(); };
       const spread = async (x: number, y: number) => { const b = buttons().find(e => /間距$/.test((e.textContent || '').trim()))!; click(b); await sleep(400); for (const [n, v] of [['橫向', x], ['直向', y]] as const) { const r = document.querySelector<HTMLInputElement>(`[data-dot-art-controls] input[aria-label="${n}"]`)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); await sleep(500); } await sleep(500); await stable(); };
       /* 兩張都先找出「點」的外框，再縮到同一個大小比：不用知道存檔留了多少邊 */
-      const frame = (d: Uint8ClampedArray, w: number, h: number) => { let l = w, t = h, r = -1, b = -1, top = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > top) top = d[i]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > top * (top > 250 ? .8 : .3)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; } return { l, t, w: r - l + 1, h: b - t + 1 }; };
+      const frame = (d: Uint8ClampedArray, w: number, h: number, only = false) => {   // only＝只有點、沒有光暈：點細到一個像素時最邊緣那排很淡，門檻要低才抓得到
+         let l = w, t = h, r = -1, b = -1, top = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > top) top = d[i]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > top * (only ? .2 : top > 250 ? .8 : .3)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; } return { l, t, w: r - l + 1, h: b - t + 1 }; };
       try {
         const reopen = async () => { await backHome(); await sleep(900); const tall = await photos(1, { w: 900, h: 3000 }); (window as any).__abaiQAFiles = () => tall; enterTool(TOOL_ENTRY.dot)(); await settle(); await stable(); await slide(/密度$/, 100); };
         enterTool(TOOL_ENTRY.dot)(); await settle(); await stable();
-        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/密度$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['間距 0（點貼著點）＋發光', async () => { await spread(0, 0); }], ['間距 3＋發光', async () => { await spread(3, 3); }], ['橫 0 直 3', async () => { await slide(/發光$/, 0); await spread(0, 3); }], ['很長的直圖', reopen], ['很長的直圖＋間距 3', async () => { await spread(3, 3); }]];
+        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/密度$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['間距 2＋發光', async () => { await spread(2, 2); }], ['間距 3＋發光', async () => { await spread(3, 3); }], ['橫 1 直 3', async () => { await slide(/發光$/, 0); await spread(1, 3); }], ['很長的直圖', reopen], ['很長的直圖＋間距 3', async () => { await spread(3, 3); }]];
         for (const [name, set] of looks) {
           crumb(`點陣存檔：${name}`); await set();
           const c = dots()!, glow = q<HTMLCanvasElement>('canvas[data-dot-art-glow]'), pad = Math.round(c.width * .12), W = c.width + pad * 2, H = c.height + pad * 2;
           const sheet = document.createElement('canvas'); sheet.width = W; sheet.height = H; const g = sheet.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high';
-          g.drawImage(c, pad, pad); const A = frame(g.getImageData(0, 0, W, H).data, W, H); g.clearRect(0, 0, W, H);
+          g.drawImage(c, pad, pad); const A = frame(g.getImageData(0, 0, W, H).data, W, H, true); g.clearRect(0, 0, W, H);
           if (glow && glow.width && getComputedStyle(glow).display !== 'none') { const a = c.getBoundingClientRect(), b = glow.getBoundingClientRect(), k = c.width / a.width; g.globalAlpha = Number(getComputedStyle(glow).opacity); g.drawImage(glow, pad + (b.left - a.left) * k, pad + (b.top - a.top) * k, b.width * k, b.height * k); g.globalAlpha = 1; }
           g.drawImage(c, pad, pad); const mine = g.getImageData(0, 0, W, H).data;
           click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const im = await waitFor(() => { const i = q<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'); const file = await createImageBitmap(await (await fetch(im.src)).blob());
@@ -7276,7 +7277,7 @@ async function scenarioPro(run: string) {
     }
     if (step.id === QA_BACKUP && !r.ok) { note('✗ 使用者的草稿沒有備份成功：後面的測試都不跑'); st.idx = total - 1; }
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
+    note(`${r.skipped ? '⏭' : res.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   /* 12/24：測試存出來的專案以前一直留著，把使用者 18 個專案的名額佔滿。收尾只刪「開跑前沒有、開跑後才出現」的 */

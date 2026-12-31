@@ -318,7 +318,7 @@
 | 這張沒有套到濾鏡，原本的照片已經存好 | The filter was not applied to this photo. The original has been saved. |
 | 沒有存進手機相簿，照片在相機的相簿裡 | Not saved to Photos. The picture is in the camera album. |
 | 沒有存進手機相簿。請到設定允許 ABAI 加入照片 | Not saved to Photos. Allow ABAI to add photos in Settings. |
-| 未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。 | Camera access is off. Allow ABAI to use the camera in iPhone Settings. |
+| 未開啟相機權限 | Camera access is off |
 | 其他 App 正在使用相機 | Another app is using the camera |
 | 手機太燙，相機先休息一下，涼下來會自動恢復 | iPhone is too hot. The camera is paused and will resume when it cools down. |
 | 相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。 | The camera is unavailable. Stop mirroring or close other apps that use the camera, then try again. |
@@ -422,7 +422,7 @@
 | 無法在畫布中解析此圖片，這可能是記憶體不足或格式損毀。 | Cannot render this image. Memory may be low or the file may be damaged. |
 | 無法解析此圖片格式，抱歉！核心模組不支援該特殊編碼或檔案已損毀。 | Cannot decode this image. Its encoding is unsupported or the file is damaged. |
 | 沒有可用的來源 | No source available |
-| 這段影片讀不進來，換一個格式試試（MP4 最穩） | Cannot load this video. Try an MP4 file. |
+| 影片讀取失敗 | Couldn't load the video |
 | 導出的圖轉不出來 | Could not create the exported image |
 | 動態影片做不出來 | Could not create the animation video |
 | 動畫這一格畫不出來 | Could not render an animation frame |
@@ -794,7 +794,7 @@
 | 你只開放了部分照片給 ABAI。 | ABAI can only access some of your photos. |
 | 選更多照片 | Select more photos |
 | 最多可選 {0} 張 | Select up to {0} |
-| ABAI 還不能看到你的相簿 | ABAI can't access your photos yet |
+| 目前沒辦法讀取相簿 | Can't access your photos right now |
 | 這支手機的限制設定不允許讀取照片。 | Restrictions on this iPhone don't allow photo access. |
 | 到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡直接挑照片。 | Go to Settings → ABAI → Photos and choose Full Access or Limited Access to pick photos here. |
 | 打開設定 | Open Settings |
@@ -977,9 +977,9 @@
 | 主體 | Subject |
 | 人物 | People |
 | 照片還沒準備好 | Photo isn't ready yet |
-| 這張照片裡沒有找到人物 | No people found in this photo |
+| 偵測不到人物 | No people detected |
 | 自動選取主體需要 iOS 17 以上 | Automatic subject selection requires iOS 17 or later |
-| 這張照片裡沒有找到明顯的主體 | No clear subject found in this photo |
+| 偵測不到主體 | No subject detected |
 | 正在選取主體 | Selecting subject |
 | 正在選取人物 | Selecting people |
 | 一次最多可以匯入 9 個濾鏡檔 | You can import up to 9 filter files at a time |
@@ -1115,8 +1115,8 @@
 | {0} 頁 | Pages: {0} |
 | 無法在這台裝置儲存預覽 | Preview couldn’t be saved on this device |
 | 無法讀取這張預覽照片 | Couldn’t open this preview photo |
-| 有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟： | {0} could not be processed and were skipped. The other {1} opened normally: |
-| 有 {0} 張無法處理，已略過，其餘 {1} 張照常加入： | {0} could not be processed and were skipped. The other {1} were added normally: |
+| 有{0}張無法處理，已略過<br>其餘{1}張照常開啟： | {0} skipped (couldn't be processed)<br>The other {1} were opened: |
+| 有{0}張無法處理，已略過<br>其餘{1}張照常加入： | {0} skipped (couldn't be processed)<br>The other {1} were added: |
 | …等 {0} 張 | …{0} in total |
 | 無法讀取相簿。 | Couldn't load the album. |
 | 影片準備中 | Preparing video |
@@ -1162,3 +1162,6 @@
 | 替換 | Replace |
 | 去背 | Cut Out |
 | 這台裝置不支援自動去背 | Automatic background removal isn't supported on this device |
+| 開啟設定 | Open Settings |
+| 未開啟相簿權限 | Photos access is off |
+| 未開啟定位權限 | Location access is off |

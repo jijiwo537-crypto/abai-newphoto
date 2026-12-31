@@ -8,6 +8,7 @@ import { nativeCamera, lutFileName, RAW_PROTECT_EV, stampDateOnto, rawDevelopPre
 import { camRoll, changeRoll, fillThumbs, forgetShot, loadCamRoll, onRoll, rollVersion } from '../utils/cameraRoll';
 import { onShotNews, resumeShots, shotLine, takeShot, type ShotPlan } from '../utils/cameraShots';
 import { photoLibrary } from '../utils/nativeGallery';
+import { systemAlert, closeSystemAlert } from '../utils/nativeGlass';
 import { lutMaxAmount, lutDefaultAmount } from '../utils/photoFx';
 import { batchCap } from '../utils/batchLimit';
 import { haptic, dialHaptic } from '../utils/haptics';
@@ -247,17 +248,19 @@ const SmallFrameOverlay = React.memo(React.forwardRef<SmallFrameApi, { baseMm: n
   );
 }));
 
+/** 這一次開 App 已經問過的權限 */
+const askedSettings = new Set<string>();
 export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutList, onImportNew }) => {
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   /** 上方的提示。stay＝狀況還在就一直顯示（沒有權限、相機被別的 App 用走）；settings＝附一顆「打開設定」 */
-  const [notice, setNotice] = useState<{ text: string; stay?: boolean; settings?: boolean } | null>(null);
-  const setCaptureNotice = useCallback((text: string, o: { stay?: boolean; settings?: boolean } = {}) => setNotice(text ? { text, ...o } : null), []);
-  qaExpose({ cameraNotice: setCaptureNotice });
-  useEffect(() => {
-    if (!notice || notice.stay) return;
-    const timer = window.setTimeout(() => setNotice(null), notice.settings ? 8000 : 3500);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
+  /* 相機裡不顯示任何文字提示（使用者 12/31）。只有要去「設定」開權限時跳系統提示框；
+     相機權限每次進來都問（沒有它整頁不能用），相簿、定位這一次開 App 只問一次 */
+  const askSettings = useCallback(async (message: string, once = false) => {
+    if (once) { if (askedSettings.has(message)) return; askedSettings.add(message); }
+    if (await systemAlert({ message, buttons: [{ id: 'cancel', title: '取消' }, { id: 'open', title: '開啟設定' }] }) === 'open') void photoLibrary().then(p => p?.openSettings()).catch(() => {});
+  }, []);
+  useEffect(() => () => { void closeSystemAlert(); }, []);
+  qaExpose({ cameraState: (d: any) => cameraStateRef.current(d), cameraAsk: askSettings });
   /* 相機相簿：唯一的一份在 utils/cameraRoll，這裡只照著顯示（排隊沖好的照片會自己加進來） */
   loadCamRoll();
   const rollNow = useSyncExternalStore(onRoll, rollVersion);
@@ -719,9 +722,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
              } catch (e) {
                 if (mounted) {
                   const denied = (e as DOMException)?.name === 'NotAllowedError';
-                  setCaptureNotice(denied
-                    ? '未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。'
-                    : '相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。');
+                  if (denied) void askSettings('未開啟相機權限');
                 }
              }
         }
@@ -1032,7 +1033,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const capturePhoto = useCallback(async () => {
     /* 原生相機：全解析度拍照。照片檔一落地快門就能再按，沖洗、濾鏡、存相簿在背後一張一張做（見 utils/shotLine） */
     if (proModeRef.current) {
-      if (shotLine.state().full) { setCaptureNotice('照片處理中，請稍等一下再拍'); return; }
+      if (shotLine.state().full) return;
       const o = proOptsRef.current;
       /* 橫拿：照片是橫的，比例反過來（寬÷高） */
       const turns = uiTurnsRef.current;
@@ -1047,13 +1048,9 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         label: o.lutIdx > 0 && lutList[o.lutIdx]?.url ? lutList[o.lutIdx].name : undefined,
       };
       const shot = takeShot({ flash: o.flash ? 'on' : 'off', raw: o.raw, turns, plan });   // 先叫鏡頭拍，畫面上的東西後面再動（先動的話快門會晚一格）
-      setNotice(n => (n?.stay || n?.settings ? n : null));   // 要使用者去設定的提示留著，連拍不會把它洗掉
+
       try { await shot; }
-      catch (e: any) {
-        if (e?.code === 'camera_not_ready') setCaptureNotice('相機準備中，請稍等一下再拍');
-        else if (e?.code === 'disk_full') setCaptureNotice('這台裝置的儲存空間不足');
-        else setCaptureNotice('未能拍攝，請再拍一次');
-      }
+      catch { /* 沒拍成：快門恢復就能再按，畫面上不顯示字 */ }
       return;
     }
     const video = videoEl;
@@ -1064,7 +1061,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     }
     capturingRef.current = true;
     setIsCapturing(true);
-    setCaptureNotice('');
 
     try {
       /* 補光只走持續的 torch 約束；ImageCapture.takePhoto 在行動 WebView 上會暫停
@@ -1092,7 +1088,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       }
       // 選的處理流程不能用時，絕不偷偷存下沒處理過的原始畫面：濾鏡和特效會整個不見
       if (captureSource === video) {
-        setCaptureNotice('相機影像尚未就緒，請再拍一次');
         return;
       }
 
@@ -1172,7 +1167,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       });
     } catch {
       /* 相機或編碼器失敗時不要把 rejection 丟到全域；不新增黑圖，直接恢復快門。 */
-      setCaptureNotice('未能儲存照片，請再拍一次');
     } finally {
       /* 任一步驟失敗或逾時都會走到這裡：熄燈、解鎖快門與整個介面。 */
       setTorch(false);
@@ -1187,7 +1181,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         requestAnimationFrame(() => capturePhotoRef.current());
       }
     }
-  }, [aspectRatio, canvasHasFrame, flashOn, hasTorch, lutList, setCaptureNotice, setTorch, settings.exposure, videoTrack, videoEl, waitForCameraFrame]);
+  }, [aspectRatio, canvasHasFrame, flashOn, hasTorch, lutList, setTorch, settings.exposure, videoTrack, videoEl, waitForCameraFrame]);
   capturePhotoRef.current = capturePhoto;
 
   /** 現在按快門會不會立刻拍（原生回報）；不會的時候快門鍵變淡 */
@@ -1197,23 +1191,14 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const restartedAtRef = useRef(-1e9);
   const cameraStateRef = useRef<(d: any) => void>(() => {});
   cameraStateRef.current = d => {
-    if (d?.state === 'running') { setNotice(n => (n?.stay ? null : n)); return; }
-    if (d?.state === 'interrupted') {
-      if (d.reason === 'in-use') setCaptureNotice('其他 App 正在使用相機', { stay: true });
-      if (d.reason === 'hot') setCaptureNotice('手機太燙，相機先休息一下，涼下來會自動恢復', { stay: true });
-      return;
-    }
     if (d?.state !== 'stopped') return;
     if (performance.now() - restartedAtRef.current > 10_000) { restartedAtRef.current = performance.now(); setCamRestart(n => n + 1); }
-    else setCaptureNotice('相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。', { stay: true });
+
   };
   /* 後製排隊時發生的事 */
   useEffect(() => onShotNews(n => {
-    if (n === 'plain') setCaptureNotice('這張沒有套到濾鏡，原本的照片已經存好');
-    else if (n === 'full') setCaptureNotice('手機空間不足，照片先留著，有空間會接著處理');
-    else if (n === 'album-denied') setCaptureNotice('沒有存進手機相簿。請到設定允許 ABAI 加入照片', { settings: true });
-    else setCaptureNotice('沒有存進手機相簿，照片在相機的相簿裡');
-  }), [setCaptureNotice]);
+    if (n === 'album-denied') void askSettings('未開啟相簿權限', true);
+  }), [askSettings]);
 
   /* 專業模式開著時：原生相機畫在網頁底下，觀景窗那一塊挖成透明；實體按鈕（音量鍵、相機控制）當快門 */
   useEffect(() => {
@@ -1263,11 +1248,11 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
         if (!alive || /superseded/.test(String(e?.message ?? e))) return;
         const denied = e?.code === 'camera_permission' || /沒有相機權限/.test(String(e?.message ?? e));
         if (denied) {
-          setCaptureNotice('未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。', { stay: true, settings: true });
+          void askSettings('未開啟相機權限');
           return;
         }
         await cam.stop().catch(() => {});
-        if (alive) { setProPreferred(false); setCaptureNotice('原生相機未能啟動，正在嘗試一般相機'); }
+        if (alive) { setProPreferred(false); }
         return;
       }
       if (!alive) return;
@@ -1281,7 +1266,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
     })();
     return () => {
       alive = false; ro?.disconnect(); subs.forEach(x => x.remove()); restore?.(); setUiTurns(0);
-      setShutterReady(true); setAeafLock(false); setNotice(n => (n?.stay ? null : n));
+      setShutterReady(true); setAeafLock(false);
       void nativeCamera().then(c => c?.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1624,7 +1609,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   useEffect(() => {
     if (!proMode) return;
     void nativeCamera().then(c => c?.setLocation({ on: locationOn })).then(r => {
-      if (locationOn && r?.denied) setCaptureNotice('請到「設定」開啟 Abai 的定位權限');
+      if (locationOn && r?.denied) void askSettings('未開啟定位權限', true);
     }).catch(() => {});
   }, [proMode, locationOn, facingMode]);
 
@@ -1686,16 +1671,6 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
 
   return (
     <div data-camera-root style={{ ['--cam-rot' as any]: `${uiAngle}deg` }} className={`safe-top flex flex-col h-screen max-h-screen justify-end pb-6 overflow-hidden select-none bg-black font-sans text-white ${enterFade ? 'animate-in fade-in duration-300' : ''}`}>
-      {notice && (
-        <div role="status" className="fixed top-20 left-1/2 -translate-x-1/2 z-[300] w-max max-w-[calc(100vw-2rem)] rounded-2xl bg-black/85 px-4 py-2 text-center text-xs pointer-events-none">
-          {notice.text}
-          {notice.settings && isNative() && (
-            <button className="block mx-auto mt-1.5 mb-0.5 rounded-full bg-white/15 px-3 py-1 font-semibold pointer-events-auto active:scale-95 transition-transform"
-              onClick={() => { triggerHaptic(); void photoLibrary().then(p => p?.openSettings()).catch(() => {}); }}>打開設定</button>
-          )}
-        </div>
-      )}
-      
       {isImportingLocal && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-300">
           {localImportPreviewUrl && (

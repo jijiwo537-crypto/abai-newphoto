@@ -26,7 +26,7 @@ import { BusySpinner } from './BusySpinner';
 import { ExportActionLift } from './ExportActionLift';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
-import { openGlassMenu, nativeDialog } from '../utils/nativeGlass';
+import { openGlassMenu, nativeDialog, tell } from '../utils/nativeGlass';
 import { useNativeOver } from '../utils/nativeOver';
 import { flushSync } from 'react-dom';
 import { nativeFinish } from '../utils/nativeFinish';
@@ -178,7 +178,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const onRefFiles = async (files: File[]) => {
     if (!files.length) return;
     setRefAdding(true);
-    try { const added = await addMatchRefs(files); if (added[0]) setReferenceSrc(added[0].url); }
+    try { const added = await addMatchRefs(files); const u = added[0]?.url; if (u && u !== referenceSrc) { setBusy(true); setReferenceSrc(u); } }   // 轉圈接著轉，不要收掉再重新出現
     finally { setRefAdding(false); }
   };
   /* 刪參考圖：按下「刪除」的那一格就從畫面上拿掉（先在這裡藏起來，資料庫那邊背景再刪），不等任何非同步的步驟 */
@@ -277,8 +277,6 @@ export const ColorMatchStudio: React.FC<Props> = ({
   /** AI 模式：亮度也跟著換 */
   const keepL = isAi(picked) ? 0 : 1;
   /** SA-LUT：第二顆 LUT 與情境圖（逐點混合） */
-  const [aiError, setAiError] = useState('');
-  qaExpose({ matchAiError: setAiError });
   /* 兩種做法各記各的強度，直接從「現在選哪個」查出來：切換的那一格，做法和強度一定是同一組。
      以前是先換做法、下一格才補上那個做法的強度，快速來回切時滑桿和照片會一直跳 */
   const [strengths, setStrengths] = useState<Record<string, number>>({});
@@ -329,7 +327,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const [exportFormat, setExportFormat] = useState<'jpg' | 'png' | 'heic'>('png');
   const [formatOpen, setFormatOpen] = useState(false);
   const formatMenuRef = useRef<HTMLDivElement>(null);
-  const [saveError, setSaveError] = useState('');
+  const saveFailed = () => { void tell('儲存失敗，請再試一次'); };
+  qaExpose({ matchSaveFailed: saveFailed });
   useEffect(() => {
     if (!formatOpen) return;
     const outside = (e: PointerEvent) => {
@@ -501,12 +500,14 @@ export const ColorMatchStudio: React.FC<Props> = ({
     }).catch(() => {});
     return () => { active = false; };
   }, [imageSrc, embedded]);
-  useEffect(() => {
-    if (!referenceSrc) { setRefImg(null); return; }
+  useLayoutEffect(() => {
+    /* 沒有參考圖了（退回、刪掉）：顏色表也馬上拿掉。只清圖片不夠 —— 重做後圖片還沒解碼完又按返回時，圖片本來就是空的，仿色會留在照片上 */
+    if (!referenceSrc) { setRefImg(null); setLuts(null); setBusy(false); return; }
     /* 算過的參考圖：不等圖片解碼，這一下就換上它的顏色（解碼完的那一次會直接命中快取，不會再算） */
     const hit = lutCacheRef.current.src === srcImg ? lutCacheRef.current.map.get(new URL(referenceSrc, location.href).href) : undefined;
-    if (hit) { setLuts(hit); setBusy(false); }
-    let active=true;loadImage(referenceSrc).then(image=>{if(active)setRefImg(image);else image.removeAttribute('src');}).catch(() => {});
+    /* 沒算過：從這一格就開始轉圈。以前等圖片解碼完才轉，中間有幾格會先閃回沒在算的照片 */
+    if (hit) { setLuts(hit); setBusy(false); } else setBusy(true);
+    let active=true;loadImage(referenceSrc).then(image=>{if(active)setRefImg(image);else image.removeAttribute('src');}).catch(() => { if (active) setBusy(false); });
     return()=>{active=false;};
   }, [referenceSrc]);
 
@@ -613,7 +614,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     const key = picked;
     aiFor.current = luts;
     let cancelled = false, done = false, stopWait = () => {};
-    setBusy(true); setAiBusy(true); setAiError('');
+    setBusy(true); setAiBusy(true);
     const map = skinRef.current?.img === srcImg ? skinRef.current.map : null;
     const skin = map && map.faces ? (u: number, v: number) => sampleMaskAt(map.skin, map.w, map.h, u, v) : undefined;
     /* 停一下才開始：連續點好幾張參考圖時，中間經過的那幾張不會各開一次 AI（用網頁算的話，每開一次就佔幾百 MB）。
@@ -965,7 +966,6 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const handleSave = () => {
     if (!srcImg || saving || (!luts && refImg)) return;
     setFormatOpen(false);
-    setSaveError('');
     const savingStarted = performance.now();
     const finishSaving = () => window.setTimeout(
       () => setSaving(false),
@@ -983,7 +983,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
       const { w, h } = safeSize(srcImg.naturalWidth || srcImg.width, srcImg.naturalHeight || srcImg.height);
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       const g = c.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(srcImg, 0, 0, w, h);
-      saveCanvas(c).catch(() => setSaveError('儲存失敗，請再試一次')).finally(() => { c.width = c.height = 0; finishSaving(); });
+      saveCanvas(c).catch(() => saveFailed()).finally(() => { c.width = c.height = 0; finishSaving(); });
       return;
     }
     // 手機上成品面積有上限（見 utils/exportLimits），48MP 照片才不會閃退
@@ -996,7 +996,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
     );
     if (gpu) {
       saveCanvas(gpu)
-        .catch(() => setSaveError('儲存失敗，請再試一次'))
+        .catch(() => saveFailed())
         /* 存完就把全解析度那張放掉（3265×2449 約 30MB，回主頁後還被佔著） */
         .finally(() => { gpu.width = gpu.height = 0; finishSaving(); });
       return;
@@ -1016,7 +1016,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
         x.putImageData(d, 0, 0);
         await saveCanvas(c);
         c.width = c.height = 0;
-      } catch { setSaveError('儲存失敗，請再試一次'); }
+      } catch { saveFailed(); }
       finally { finishSaving(); }
     }, 30);
   };
@@ -1193,8 +1193,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
             {/* 快速：一句「仿色中…」。專業：從頭到尾都是專業那幾句（前面先算標準表的那一小段也是），
                 四句依序各出現一次，最後一句停著（不會再繞回第一句） */}
             {aiBusy || isAi(picked)
-              ? <BusySpinner text="AI仿色中" texts={['AI仿色中', '分析光影與色調', '重建色彩層次', '微調最終色彩']} hold />
-              : <BusySpinner text="仿色中" />}
+              ? <BusySpinner text="AI仿色中" texts={['AI仿色中', '分析光影與色調', '重建色彩層次', '微調最終色彩']} hold clear />
+              : <BusySpinner text="仿色中" clear />}
           </div>
         )}
         {/* 仿色做法：懸空在預覽下緣、靠左（跟點陣的線稿／陰影同一款，不加外框），滑桿那一列就整列給強度 */}
@@ -1291,8 +1291,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
         <input ref={refInputRef} type="file" accept="image/*" multiple className="hidden"
           onChange={e => { const f = [...(e.target.files || [])]; e.target.value = ''; fixPageScroll(); onRefFiles(f); }} />
       </section>
-      {aiError && <div role="alert" className="absolute top-16 left-4 right-4 z-[82] rounded-xl bg-black/90 p-3 text-sm" onClick={() => setAiError('')}>{aiError}</div>}
-      {saveError && <div role="alert" className="absolute top-16 left-4 right-4 z-[82] rounded-xl bg-black/90 p-3 text-sm">{saveError}</div>}
+
+
 
       {/* 導出畫面蓋在上面就好，不要換一棵樹 ——
           GPU 的畫布是程式自己掛進 stage 的，換樹時 React 會把那個節點拿去重用，

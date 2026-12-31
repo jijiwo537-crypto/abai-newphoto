@@ -752,6 +752,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "closeMenu", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "systemAlert", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeSystemAlert", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sliderKnob", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheetFast", returnType: CAPPluginReturnPromise),
@@ -1578,6 +1580,49 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     @objc func closeDialog(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.dialogView?.dismiss(nil); self.dialogView = nil; call.resolve() }
+    }
+    /* 系統提示框（iOS 26 起是玻璃的那一種）：跟 alert() 長得一樣，但按鈕的字自己決定、不會把網頁停住。
+       一定會回答：按了哪一顆回那顆的 id，被程式收掉回空字串 */
+    private weak var alertView: UIAlertController?
+    private var alertAnswer: ((String) -> Void)?
+    @objc func systemAlert(_ call: CAPPluginCall) {
+        let title = call.getString("title"), message = call.getString("message")
+        let buttons = (call.getArray("buttons") ?? []).compactMap { $0 as? [String: Any] }
+        DispatchQueue.main.async {
+            self.dropAlert("")
+            let a = UIAlertController(title: title, message: message, preferredStyle: .alert)
+            self.alertAnswer = { call.resolve(["id": $0]) }
+            for b in buttons {
+                let id = b["id"] as? String ?? ""
+                a.addAction(UIAlertAction(title: b["title"] as? String ?? "", style: .default) { [weak self] _ in
+                    let f = self?.alertAnswer; self?.alertAnswer = nil; f?(id)
+                })
+            }
+            self.alertView = a
+            self.showAlert(a, tries: 8)
+        }
+    }
+    /// 上一個系統畫面（相簿、分享）還在收的時候跳不出來：等它收完再跳
+    private func showAlert(_ a: UIAlertController, tries: Int) {
+        guard alertAnswer != nil, alertView === a || alertView == nil else { return }
+        guard var top = bridge?.viewController else { dropAlert(""); return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        if top.presentedViewController != nil || top.view.window == nil {
+            guard tries > 0 else { dropAlert(""); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.showAlert(a, tries: tries - 1) }
+            return
+        }
+        top.present(a, animated: true)
+    }
+    private func dropAlert(_ id: String) {
+        let f = alertAnswer; alertAnswer = nil
+        if let a = alertView, a.presentingViewController != nil { a.dismiss(animated: true) }
+        alertView = nil; f?(id)
+    }
+    /// pick：當成按了那一顆（自動測試用，網頁點不到系統的按鈕）
+    @objc func closeSystemAlert(_ call: CAPPluginCall) {
+        let id = call.getString("pick") ?? ""
+        DispatchQueue.main.async { self.dropAlert(id); call.resolve() }
     }
     // Crosspage-only UIKit segmented controls. No child hosting controller,
     // no changes to WKWebView opacity, parent background, or view hierarchy.

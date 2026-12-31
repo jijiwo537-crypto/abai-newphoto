@@ -313,7 +313,7 @@ AE/AF 鎖定	AE/AF lock	AE/AFロック	AE/AF 잠금	AE/AF 鎖定
 這張沒有套到濾鏡，原本的照片已經存好	The filter was not applied to this photo. The original has been saved.	この写真にはフィルターを適用できませんでした。元の写真は保存済みです。	이 사진에는 필터가 적용되지 않았습니다. 원본은 저장되었습니다.	這張照片沒有套上濾鏡，原始照片已儲存
 沒有存進手機相簿，照片在相機的相簿裡	Not saved to Photos. The picture is in the camera album.	写真アプリに保存できませんでした。写真はカメラのアルバムにあります。	사진 앱에 저장하지 못했습니다. 사진은 카메라 앨범에 있습니다.	沒有存到「照片」，照片在相機的相簿裡
 沒有存進手機相簿。請到設定允許 ABAI 加入照片	Not saved to Photos. Allow ABAI to add photos in Settings.	写真アプリに保存できませんでした。「設定」でABAIの写真追加を許可してください。	사진 앱에 저장하지 못했습니다. 설정에서 ABAI의 사진 추가를 허용해 주세요.	沒有存到「照片」，請在設定允許 ABAI 加入照片
-未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。	Camera access is off. Allow ABAI to use the camera in iPhone Settings.	カメラへのアクセスがオフです。iPhoneの「設定」でABAIのカメラを許可してください。	카메라 권한이 꺼져 있습니다. iPhone 설정에서 ABAI의 카메라 사용을 허용해 주세요.	相機權限未開啟，請在 iPhone 設定允許 ABAI 使用相機
+未開啟相機權限	Camera access is off	カメラへのアクセスがオフです	카메라 권한이 꺼져 있습니다	未開啟相機權限
 其他 App 正在使用相機	Another app is using the camera	ほかのアプリがカメラを使用中です	다른 앱이 카메라를 사용 중입니다	其他 App 正在使用相機
 手機太燙，相機先休息一下，涼下來會自動恢復	iPhone is too hot. The camera is paused and will resume when it cools down.	iPhoneが熱くなっています。カメラを一時停止し、冷めたら自動で再開します。	iPhone이 너무 뜨겁습니다. 카메라를 잠시 멈추고, 식으면 자동으로 다시 시작합니다.	iPhone 過熱，相機暫停，降溫後自動恢復
 相機暫時無法使用。請結束鏡像或關閉其他使用相機的 App 後再試。	The camera is unavailable. Stop mirroring or close other apps that use the camera, then try again.	カメラを使用できません。ミラーリングを終了するか、カメラを使うほかのアプリを閉じてから、もう一度お試しください。	카메라를 사용할 수 없습니다. 미러링을 끝내거나 카메라를 사용하는 다른 앱을 닫은 뒤 다시 시도해 주세요.	相機無法使用，請結束鏡像或關閉其他使用相機的 App 再試
@@ -417,7 +417,7 @@ IG 預覽	Instagram preview	IGプレビュー	Instagram 미리보기	Instagram �
 無法在畫布中解析此圖片，這可能是記憶體不足或格式損毀。	Cannot render this image. Memory may be low or the file may be damaged.	画像を描画できません。メモリ不足、またはファイルが破損している可能性があります。	이미지를 표시할 수 없습니다. 메모리가 부족하거나 파일이 손상되었을 수 있습니다.	無法在畫布中解析此圖片，這可能是記憶體不足或格式損毀。
 無法解析此圖片格式，抱歉！核心模組不支援該特殊編碼或檔案已損毀。	Cannot decode this image. Its encoding is unsupported or the file is damaged.	画像を読み込めません。未対応の形式、または破損したファイルです。	이미지를 디코딩할 수 없습니다. 지원하지 않는 인코딩이거나 파일이 손상되었습니다.	無法解析此圖片格式，抱歉！核心模組不支援該特殊編碼或檔案已損毀。
 沒有可用的來源	No source available	利用できる素材がありません	사용 가능한 소스가 없습니다	沒有可用的來源
-這段影片讀不進來，換一個格式試試（MP4 最穩）	Cannot load this video. Try an MP4 file.	動画を読み込めません。MP4形式をお試しください。	동영상을 불러올 수 없습니다. MP4 파일을 사용해 보세요.	這段影片讀不進來，換一個格式試試（MP4 最穩）
+影片讀取失敗	Couldn't load the video	ビデオを読み込めませんでした	동영상을 불러오지 못했습니다	影片讀取失敗
 導出的圖轉不出來	Could not create the exported image	書き出し画像を作成できませんでした	내보낼 이미지를 만들지 못했습니다	導出的圖轉不出來
 動態影片做不出來	Could not create the animation video	アニメーション動画を作成できませんでした	애니메이션 동영상을 만들지 못했습니다	動態影片做不出來
 動畫這一格畫不出來	Could not render an animation frame	アニメーションのフレームを描画できませんでした	애니메이션 프레임을 렌더링하지 못했습니다	動畫這一格畫不出來
@@ -789,7 +789,7 @@ AI仿色中	AI matching	AIで色合わせ中	AI 색 맞추는 중	AI 仿色中
 你只開放了部分照片給 ABAI。	ABAI can only access some of your photos.	ABAIは一部の写真にのみアクセスできます。	ABAI는 일부 사진에만 접근할 수 있어요.	ABAI 只能取用部分照片。
 選更多照片	Select more photos	写真をさらに選択	사진 더 선택	選更多照片
 最多可選 {0} 張	Select up to {0}	最大{0}枚まで選択可	최대 {0}장 선택 가능	最多可選 {0} 張
-ABAI 還不能看到你的相簿	ABAI can't access your photos yet	ABAIはまだ写真にアクセスできません	ABAI가 아직 사진에 접근할 수 없어요	ABAI 還不能取用你的照片
+目前沒辦法讀取相簿	Can't access your photos right now	現在アルバムを読み込めません	지금은 앨범을 읽을 수 없습니다	目前沒辦法讀取相簿
 這支手機的限制設定不允許讀取照片。	Restrictions on this iPhone don't allow photo access.	このiPhoneの制限設定により、写真へのアクセスが許可されていません。	이 iPhone의 제한 설정으로 사진 접근이 허용되지 않아요.	這支 iPhone 的限制設定不允許取用照片。
 到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡直接挑照片。	Go to Settings → ABAI → Photos and choose Full Access or Limited Access to pick photos here.	「設定」→「ABAI」→「写真」で「フルアクセス」または「制限付きアクセス」を選ぶと、ここで写真を選べます。	설정 → ABAI → 사진에서 '전체 접근' 또는 '제한된 접근'을 선택하면 여기서 사진을 고를 수 있어요.	到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡挑照片。
 打開設定	Open Settings	設定を開く	설정 열기	打開設定
@@ -972,9 +972,9 @@ ABAI 問題反饋	ABAI Feedback	ABAI フィードバック	ABAI 피드백	ABAI �
 主體	Subject	被写体	피사체	主體
 人物	People	人物	인물	人物
 照片還沒準備好	Photo isn't ready yet	写真の準備ができていません	사진이 아직 준비되지 않았습니다	照片還沒準備好
-這張照片裡沒有找到人物	No people found in this photo	この写真に人物が見つかりません	이 사진에서 인물을 찾지 못했습니다	照片裡沒有找到人物
+偵測不到人物	No people detected	人物を検出できません	인물을 감지할 수 없습니다	偵測不到人物
 自動選取主體需要 iOS 17 以上	Automatic subject selection requires iOS 17 or later	被写体の自動選択にはiOS 17以降が必要です	피사체 자동 선택은 iOS 17 이상이 필요합니다	自動選取主體需要 iOS 17 以上
-這張照片裡沒有找到明顯的主體	No clear subject found in this photo	この写真にはっきりした被写体が見つかりません	이 사진에서 뚜렷한 피사체를 찾지 못했습니다	照片裡沒有明顯的主體
+偵測不到主體	No subject detected	被写体を検出できません	피사체를 감지할 수 없습니다	偵測不到主體
 正在選取主體	Selecting subject	被写体を選択中	피사체 선택 중	正在選取主體
 正在選取人物	Selecting people	人物を選択中	인물 선택 중	正在選取人物
 一次最多可以匯入 9 個濾鏡檔	You can import up to 9 filter files at a time	一度に読み込めるフィルターファイルは9個までです	필터 파일은 한 번에 최대 9개까지 가져올 수 있습니다	一次最多匯入 9 個濾鏡檔
@@ -1110,8 +1110,8 @@ NT$0	Free	無料	무료	免費
 {0} 頁	Pages: {0}	{0} ページ	{0}페이지	{0} 頁
 無法在這台裝置儲存預覽	Preview couldn’t be saved on this device	この端末にプレビューを保存できません	이 기기에 미리보기를 저장할 수 없습니다	無法在這台裝置儲存預覽
 無法讀取這張預覽照片	Couldn’t open this preview photo	プレビュー写真を読み込めません	미리보기 사진을 읽을 수 없습니다	無法讀取這張預覽照片
-有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：	{0} could not be processed and were skipped. The other {1} opened normally:	{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：	{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:	有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：
-有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：	{0} could not be processed and were skipped. The other {1} were added normally:	{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：	{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:	有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：
+有{0}張無法處理，已略過\n其餘{1}張照常開啟：	{0} skipped (couldn't be processed)\nThe other {1} were opened:	{0}枚は処理できずスキップしました\n残りの{1}枚は開きました：	{0}장은 처리할 수 없어 건너뛰었습니다\n나머지 {1}장은 열었습니다:	有{0}張無法處理已略過，其餘{1}張照常開啟
+有{0}張無法處理，已略過\n其餘{1}張照常加入：	{0} skipped (couldn't be processed)\nThe other {1} were added:	{0}枚は処理できずスキップしました\n残りの{1}枚は追加しました：	{0}장은 처리할 수 없어 건너뛰었습니다\n나머지 {1}장은 추가했습니다:	有{0}張無法處理已略過，其餘{1}張照常加入
 …等 {0} 張	…{0} in total	…など計 {0} 枚	…등 총 {0}장	…等共 {0} 張
 無法讀取相簿。	Couldn't load the album.	アルバムを読み込めません。	앨범을 불러올 수 없습니다.	無法讀取相簿。
 影片準備中	Preparing video	動画を準備中	동영상 준비 중	影片準備中
@@ -1157,3 +1157,6 @@ NT$0	Free	無料	무료	免費
 替換	Replace	置き換え	교체	替換
 去背	Cut Out	切り抜き	배경 제거	去背
 這台裝置不支援自動去背	Automatic background removal isn't supported on this device	この端末では自動切り抜きを利用できません	이 기기에서는 자동 배경 제거를 지원하지 않습니다	這台裝置無法使用自動去背
+開啟設定	Open Settings	設定を開く	설정 열기	開啟設定
+未開啟相簿權限	Photos access is off	写真へのアクセスがオフです	사진 권한이 꺼져 있습니다	未開啟相簿權限
+未開啟定位權限	Location access is off	位置情報がオフです	위치 권한이 꺼져 있습니다	未開啟定位權限

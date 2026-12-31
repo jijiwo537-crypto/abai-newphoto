@@ -1883,11 +1883,11 @@
     "ko": "사진 앱에 저장하지 못했습니다. 설정에서 ABAI의 사진 추가를 허용해 주세요.",
     "en": "Not saved to Photos. Allow ABAI to add photos in Settings."
   },
-  "未開啟相機權限。請到 iPhone 設定允許 ABAI 使用相機。": {
-    "zh-Hans": "未开启相机权限。请到 iPhone 设置允许 ABAI 使用相机。",
-    "ja": "カメラへのアクセスがオフです。iPhoneの「設定」でABAIのカメラを許可してください。",
-    "ko": "카메라 권한이 꺼져 있습니다. iPhone 설정에서 ABAI의 카메라 사용을 허용해 주세요.",
-    "en": "Camera access is off. Allow ABAI to use the camera in iPhone Settings."
+  "未開啟相機權限": {
+    "zh-Hans": "未开启相机权限",
+    "ja": "カメラへのアクセスがオフです",
+    "ko": "카메라 권한이 꺼져 있습니다",
+    "en": "Camera access is off"
   },
   "其他 App 正在使用相機": {
     "zh-Hans": "其他 App 正在使用相机",
@@ -2507,11 +2507,11 @@
     "ko": "사용 가능한 소스가 없습니다",
     "en": "No source available"
   },
-  "這段影片讀不進來，換一個格式試試（MP4 最穩）": {
-    "zh-Hans": "这段视频读不进来，换一个格式试试（MP4 最稳）",
-    "ja": "動画を読み込めません。MP4形式をお試しください。",
-    "ko": "동영상을 불러올 수 없습니다. MP4 파일을 사용해 보세요.",
-    "en": "Cannot load this video. Try an MP4 file."
+  "影片讀取失敗": {
+    "zh-Hans": "视频读取失败",
+    "ja": "ビデオを読み込めませんでした",
+    "ko": "동영상을 불러오지 못했습니다",
+    "en": "Couldn't load the video"
   },
   "導出的圖轉不出來": {
     "zh-Hans": "导出的图转不出来",
@@ -4739,11 +4739,11 @@
     "ko": "최대 {0}장 선택 가능",
     "en": "Select up to {0}"
   },
-  "ABAI 還不能看到你的相簿": {
-    "zh-Hans": "ABAI 还不能看到你的相簿",
-    "ja": "ABAIはまだ写真にアクセスできません",
-    "ko": "ABAI가 아직 사진에 접근할 수 없어요",
-    "en": "ABAI can't access your photos yet"
+  "目前沒辦法讀取相簿": {
+    "zh-Hans": "目前没办法读取相簿",
+    "ja": "現在アルバムを読み込めません",
+    "ko": "지금은 앨범을 읽을 수 없습니다",
+    "en": "Can't access your photos right now"
   },
   "這支手機的限制設定不允許讀取照片。": {
     "zh-Hans": "这支手机的限制设置不允许读取照片。",
@@ -5837,11 +5837,11 @@
     "ko": "사진이 아직 준비되지 않았습니다",
     "en": "Photo isn't ready yet"
   },
-  "這張照片裡沒有找到人物": {
-    "zh-Hans": "这张照片里没有找到人物",
-    "ja": "この写真に人物が見つかりません",
-    "ko": "이 사진에서 인물을 찾지 못했습니다",
-    "en": "No people found in this photo"
+  "偵測不到人物": {
+    "zh-Hans": "侦测不到人物",
+    "ja": "人物を検出できません",
+    "ko": "인물을 감지할 수 없습니다",
+    "en": "No people detected"
   },
   "自動選取主體需要 iOS 17 以上": {
     "zh-Hans": "自动选取主体需要 iOS 17 以上",
@@ -5849,11 +5849,11 @@
     "ko": "피사체 자동 선택은 iOS 17 이상이 필요합니다",
     "en": "Automatic subject selection requires iOS 17 or later"
   },
-  "這張照片裡沒有找到明顯的主體": {
-    "zh-Hans": "这张照片里没有找到明显的主体",
-    "ja": "この写真にはっきりした被写体が見つかりません",
-    "ko": "이 사진에서 뚜렷한 피사체를 찾지 못했습니다",
-    "en": "No clear subject found in this photo"
+  "偵測不到主體": {
+    "zh-Hans": "侦测不到主体",
+    "ja": "被写体を検出できません",
+    "ko": "피사체를 감지할 수 없습니다",
+    "en": "No subject detected"
   },
   "正在選取主體": {
     "zh-Hans": "正在选取主体",
@@ -6665,17 +6665,17 @@
     "ko": "미리보기 사진을 읽을 수 없습니다",
     "en": "Couldn’t open this preview photo"
   },
-  "有 {0} 張無法處理，已略過，其餘 {1} 張照常開啟：": {
-    "zh-Hans": "有 {0} 张无法处理，已略过，其余 {1} 张照常打开：",
-    "ja": "{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり開きます：",
-    "ko": "{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 엽니다:",
-    "en": "{0} could not be processed and were skipped. The other {1} opened normally:"
+  "有{0}張無法處理，已略過\n其餘{1}張照常開啟：": {
+    "zh-Hans": "有{0}张无法处理，已略过\n其余{1}张照常打开：",
+    "ja": "{0}枚は処理できずスキップしました\n残りの{1}枚は開きました：",
+    "ko": "{0}장은 처리할 수 없어 건너뛰었습니다\n나머지 {1}장은 열었습니다:",
+    "en": "{0} skipped (couldn't be processed)\nThe other {1} were opened:"
   },
-  "有 {0} 張無法處理，已略過，其餘 {1} 張照常加入：": {
-    "zh-Hans": "有 {0} 张无法处理，已略过，其余 {1} 张照常加入：",
-    "ja": "{0} 枚を処理できなかったためスキップしました。残りの {1} 枚は通常どおり追加します：",
-    "ko": "{0}장을 처리할 수 없어 건너뛰었습니다. 나머지 {1}장은 그대로 추가합니다:",
-    "en": "{0} could not be processed and were skipped. The other {1} were added normally:"
+  "有{0}張無法處理，已略過\n其餘{1}張照常加入：": {
+    "zh-Hans": "有{0}张无法处理，已略过\n其余{1}张照常加入：",
+    "ja": "{0}枚は処理できずスキップしました\n残りの{1}枚は追加しました：",
+    "ko": "{0}장은 처리할 수 없어 건너뛰었습니다\n나머지 {1}장은 추가했습니다:",
+    "en": "{0} skipped (couldn't be processed)\nThe other {1} were added:"
   },
   "…等 {0} 張": {
     "zh-Hans": "…等 {0} 张",
@@ -6946,5 +6946,23 @@
     "ja": "この端末では自動切り抜きを利用できません",
     "ko": "이 기기에서는 자동 배경 제거를 지원하지 않습니다",
     "en": "Automatic background removal isn't supported on this device"
+  },
+  "開啟設定": {
+    "zh-Hans": "开启设置",
+    "ja": "設定を開く",
+    "ko": "설정 열기",
+    "en": "Open Settings"
+  },
+  "未開啟相簿權限": {
+    "zh-Hans": "未开启相簿权限",
+    "ja": "写真へのアクセスがオフです",
+    "ko": "사진 권한이 꺼져 있습니다",
+    "en": "Photos access is off"
+  },
+  "未開啟定位權限": {
+    "zh-Hans": "未开启定位权限",
+    "ja": "位置情報がオフです",
+    "ko": "위치 권한이 꺼져 있습니다",
+    "en": "Location access is off"
   }
 }

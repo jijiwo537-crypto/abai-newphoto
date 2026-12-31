@@ -136,7 +136,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   if(subjectJob.current?.image===im)return subjectJob.current.run;
   const run=(async()=>{try{
    const mask=await selectNatively(im.naturalWidth,im.naturalHeight,(g,w,h)=>g.drawImage(im,0,0,w,h),'subject');
-   if(!mask)return '這張照片裡沒有找到明顯的主體';
+   if(!mask)return '偵測不到主體';
    if(image.current===im)setArtSubject(im,mask);mask.close();return '';
   }catch(e){return selectFailText(e);}})();
   subjectJob.current={image:im,run};

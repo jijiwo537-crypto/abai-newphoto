@@ -25,6 +25,8 @@ interface NativeGlassApi {
   closeMenu?(options?: { projectOnly: true }): Promise<void>;
   dialog?(o: NativeDialogOpts): Promise<{ id: string }>;
   closeDialog?(): Promise<void>;
+  systemAlert?(o: SystemAlertOpts): Promise<{ id: string }>;
+  closeSystemAlert?(o: { pick?: string }): Promise<void>;
   offset?(o: { group: string; x: number; y: number }): Promise<void>;
   sliderKnob?(o: { phase: 'warm' | 'down' | 'move' | 'up' | 'hide'; x?: number; y?: number; /** 白點多寬（點） */ w?: number }): Promise<{ shown?: boolean } | void>;
   sheet?(o: NativeSheetPage): Promise<void>;
@@ -260,6 +262,21 @@ export async function closeNativeDialog(): Promise<void> {
   if (!isNative()) return;
   try { await (await nativeGlass())?.closeDialog?.(); } catch { /* 沒開著 */ }
 }
+
+/** 系統提示框（跟 alert() 同一個樣子的玻璃框，按鈕的字自己決定、不會把畫面停住）。回傳按了哪一顆的 id；被收掉回傳 ''。
+ *  沒有原生（電腦瀏覽器開發時）退回 alert／confirm */
+export type SystemAlertOpts = { title?: string; message?: string; buttons: { id: string; title: string }[] };
+export async function systemAlert(o: SystemAlertOpts): Promise<string> {
+  try { const p = isNative() ? await nativeGlass() : null; if (p?.systemAlert) return (await p.systemAlert(o)).id ?? ''; } catch { /* 往下退回 */ }
+  const text = [o.title, o.message].filter(Boolean).join('\n'), last = o.buttons[o.buttons.length - 1]?.id ?? '';
+  if (o.buttons.length < 2) { alert(text); return last; }
+  return confirm(text) ? last : o.buttons[0].id;
+}
+export async function closeSystemAlert(pick?: string): Promise<void> {
+  try { if (isNative()) await (await nativeGlass())?.closeSystemAlert?.({ pick }); } catch { /* 沒開著 */ }
+}
+/** 只有一句話的提示 */
+export const tell = (message: string) => systemAlert({ message, buttons: [{ id: 'ok', title: 'Ok' }] });
 
 /** 深色原生面板的一頁（設定、語言、條款…）。rows：一列一列的選項；sections：一段可以捲動的文字 */
 export type NativeSheetPage = { title: string; back?: boolean; rows?: { id: string; title: string; checked?: boolean; symbol?: string }[]; foot?: string; intro?: string; note?: string; sections?: { head?: string; body: string }[] };

@@ -2406,7 +2406,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       inputEl.value = '';
       let v: HTMLVideoElement;
       try { v = await loadVideoEl(url); }
-      catch { baseSettled(false); alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'); return; }
+      catch { baseSettled(false); alert('影片讀取失敗'); return; }
       if (epoch !== photoImportEpoch.current) { baseSettled(false); releaseVideoEl(v); return; }
       enablePreviewAudio(v, url);   // 編輯時聽得到這段影片的聲音（App 裡）
       place(v, v.videoWidth, v.videoHeight);
@@ -2790,7 +2790,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     if (isVideoFile(f)) {
       let v: HTMLVideoElement;
       try { v = await loadVideoEl(url); }
-      catch { if (await after) alert('這段影片讀不進來，換一個格式試試（MP4 最穩）'); return after; }
+      catch { if (await after) alert('影片讀取失敗'); return after; }
       /* 卡片牆的縮圖＝影片第一格。App 裡這時早就好了（loadVideoEl 用的是同一張）；
          其他情況最多等 0.3 秒就先放進畫面，晚到的話編輯面板會用同一份結果補上。
          存成 blob 網址而不是 data 網址：data 網址是一條四萬字的字串，

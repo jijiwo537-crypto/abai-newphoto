@@ -67,7 +67,7 @@ final class ABAIOverGroup {
 
 extension NativeGlassPlugin {
     @objc func over(_ call: CAPPluginCall) {
-        let group = call.getString("group") ?? "", items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }, isStrip = call.getBool("strip") ?? false
+        let group = call.getString("group") ?? "", items = (call.getArray("items") ?? []).compactMap { $0 as? [String: Any] }, isStrip = call.getBool("strip") ?? false, hold = call.getBool("hold") ?? false
         let font = CGFloat(call.getDouble("font") ?? 11), select = call.getString("select"), icons = call.getObject("icons") ?? [:]
         let b = (call.getArray("box") ?? []).compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
         DispatchQueue.main.async {
@@ -79,7 +79,7 @@ extension NativeGlassPlugin {
             let bar = CGRect(x: b[0], y: b[1], width: b[2], height: b[3]).insetBy(dx: -3, dy: -3)
             if let g = self.overGroups[group], g.ids == ids, self.groups[group] != nil {
                 for (c, s) in zip(g.chips, items) { c.set(s, frame: frame(s)) }
-                if let v = g.strip { if v.frame != bar { v.frame = bar }; if #available(iOS 26.0, *), let select, !select.isEmpty { (v as? ABAIGlassStrip)?.select(select) } }
+                if let v = g.strip { if v.frame != bar { v.frame = bar }; if #available(iOS 26.0, *), let select, !select.isEmpty { (v as? ABAIGlassStrip)?.select(select) }; if #available(iOS 26.0, *), !hold { (v as? ABAIGlassStrip)?.reveal() } }
                 call.resolve(["ok": true]); return
             }
             let made = ABAIOverGroup(ids: ids), box = ABAIPassthroughView(frame: web.frame); box.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -89,7 +89,7 @@ extension NativeGlassPlugin {
                 guard #available(iOS 27.0, *), let hostView = host.viewIfLoaded, hostView === web || web.isDescendant(of: hostView) else { call.resolve(["ok": false, "why": "這個系統沒有"]); return }
                 box.frame = web.convert(web.bounds, to: hostView)
                 let v = ABAIGlassStrip(items: items.map { .init(id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "") }, selected: select ?? ids[0], frame: bar, fontSize: font, host: host)
-                v.centered = call.getBool("center") ?? false; v.onPick = tap; made.strip = v; box.addSubview(v)
+                v.centered = call.getBool("center") ?? false; v.held = hold; v.onPick = tap; made.strip = v; box.addSubview(v)
                 v.onFit = { ok in call.resolve(ok ? ["ok": true] : ["ok": false, "why": "量不出大小"]) }
             } else { for s in items { let c = ABAIOverChip(s, art: (s["icon"] as? String).flatMap { pic($0) }, font: font, frame: frame(s)); c.onTap = tap; made.chips.append(c); box.addSubview(c) } }
             self.groups[group]?.removeFromSuperview(); self.groups[group] = box; self.buttons[group] = [:]; self.overGroups[group] = made

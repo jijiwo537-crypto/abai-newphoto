@@ -6489,6 +6489,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     userHalationRef.current = 50;
 
     const initialItem: HistoryItem = { 
+      /* 第一筆也要記是哪張照片：沒記的話，第一步就做仿色／人像（會換照片）時，退到底照片不會換回來 */
+      srcs: [...srcListRef.current],
       params: JSON.parse(JSON.stringify(DEFAULT_PARAMS)), 
       selectedLutIdx: 0,
       isSoftActive: false,
@@ -9484,6 +9486,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return () => { clearTimeout(t); if (id) { if (ric) (window as any).cancelIdleCallback?.(id); else clearTimeout(id); } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSrc, activeCategory, studioSrc]);
+  /* 按返回退到「這個工具一開始拿到的那張」：照片退回去了，工具裡卻還留著剛剛做的（以為還是同一張）→
+     仿色退到底畫面還是有仿色。所以這時候工具要從頭開始：正在看的馬上換，藏在後面的等閒下來（或點進去的那一下）才換 */
+  useLayoutEffect(() => {
+    const back = () => (['beauty', 'match'] as const).filter(k => studioLastOutRef.current[k] && studioSrc[k] === activeSrc);
+    const fresh = (ks: readonly ('beauty' | 'match')[]) => { if (!ks.length) return; for (const k of ks) delete studioLastOutRef.current[k]; setStudioGen(g => { const n = { ...g }; for (const k of ks) n[k]++; return n; }); };
+    fresh(back().filter(k => k === activeCategory)); if (!back().length) return;
+    const t = window.setTimeout(() => fresh(back()), 1200); return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSrc, activeCategory]);
   /* 工具重新掛上（換了照片、第一次進去）的那一下，它的照片還沒解碼好，整塊是黑的。
      記下每個工具「這一份」是不是已經畫出照片了；還沒的話先不把它翻到前面，
      下面編輯器自己的預覽（同一個框）繼續顯示，畫好的那一格才換過去。 */
