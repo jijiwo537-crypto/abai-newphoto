@@ -25,6 +25,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "whiteWatch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "whitePause", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sampleAlert", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "realPanel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
@@ -812,6 +813,20 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { Self.watchPaused = on; call.resolve() }
     }
 
+    /// 真的叫網頁跳一次 alert／confirm，讀按鈕的字，替使用者按（pick＝好／取消；drop＝框直接被收掉），回傳網頁收到的答案
+    @objc func realPanel(_ call: CAPPluginCall) {
+        let js = call.getBool("confirm") ?? true ? "String(confirm('測試'))" : "((window.__abaiRawAlert||alert)('測試'),'完')", yes = call.getBool("yes") ?? true, drop = call.getBool("drop") ?? false
+        DispatchQueue.main.async {
+            guard let web = self.bridge?.webView, let host = self.bridge?.viewController else { call.reject("沒有網頁"); return }
+            var words: [String] = []
+            web.evaluateJavaScript(js) { v, _ in call.resolve(["words": words, "answer": v as? String ?? ""]) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                let a = host.presentedViewController as? UIAlertController; words = a?.actions.map { $0.title ?? "" } ?? []
+                if !drop { WebPanels.open?.give(yes) }; a?.dismiss(animated: false)
+            }
+        }
+    }
+
     /// 拍照用：用跟網頁提示完全一樣的系統框顯示一段字（網頁自己跳的會把程式停住，沒辦法拍）；沒給 text＝收起來
     @objc func sampleAlert(_ call: CAPPluginCall) {
         let text = call.getString("text"), confirm = call.getBool("confirm") ?? false
@@ -820,8 +835,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             if let p = top.presentedViewController, !p.isBeingDismissed { top = p }
             guard let text else { if top is UIAlertController { top.dismiss(animated: false) { call.resolve() } } else { call.resolve() }; return }
             let a = UIAlertController(title: nil, message: text, preferredStyle: .alert)
-            if confirm { a.addAction(UIAlertAction(title: "Cancel", style: .default)) }
-            a.addAction(UIAlertAction(title: "Ok", style: .default))
+            if confirm { a.addAction(UIAlertAction(title: WebPanels.cancel, style: .default)) }
+            a.addAction(UIAlertAction(title: WebPanels.ok, style: .default))
             top.present(a, animated: false) { call.resolve() }
         }
     }

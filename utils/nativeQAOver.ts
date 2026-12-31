@@ -61,7 +61,14 @@ export async function stripLook(say: Say, sleep: (ms: number) => Promise<unknown
   const box = root(), web = box ? live('[data-over-id]', box) : [], r = await api.overReport({ group }), st = r.report; if (!box || !st) { say(false, `${name}：原生那條沒出現（${overStat[group]?.why || '沒有原因'}）`); return false; }
   const rs = web.map(e => e.getBoundingClientRect()), l = Math.min(...rs.map(b => b.left)), t = Math.min(...rs.map(b => b.top)), rr = Math.max(...rs.map(b => b.right)), bb = Math.max(...rs.map(b => b.bottom)), at = rs[rs.length - 1], hit = await api.overReport({ group, at: [at.left + at.width / 2, at.top + at.height / 2] });
   const off = Math.max(Math.abs(r.strip[0] + 3 - l), Math.abs(r.strip[1] + 3 - t), Math.abs(r.strip[2] - 6 - rr + l), Math.abs(r.strip[3] - 6 - bb + t)), fit = Math.max(...['dx', 'dy', 'dw', 'dh'].map(k => Math.abs(st[k])));
-  say(r.shown && st.alpha === 1 && off < .6 && fit < 1 && hit.mine, `${name}：原生玻璃條 ${r.strip[2].toFixed(0)}×${r.strip[3].toFixed(0)}（按鈕原本整排 ${(rr - l).toFixed(0)}×${(bb - t).toFixed(0)}，四周各多 3 點），位置差 ${off.toFixed(2)}、玻璃對外框差 ${fit.toFixed(2)} 點、實際玻璃 ${st.gw?.toFixed(1)}×${st.gh?.toFixed(1)}${st.probe?.length ? `（${st.probe.join('、')}）` : ''}、縮放 ${st.scale.toFixed(2)}、手指按得到${hit.mine ? '' : `（沒有：${hit.hit}）`}`);
+  say(r.shown && st.alpha === 1 && off < .6 && fit < 1 && hit.mine, `${name}：原生玻璃條 ${r.strip[2].toFixed(0)}×${r.strip[3].toFixed(0)}（按鈕原本整排 ${(rr - l).toFixed(0)}×${(bb - t).toFixed(0)}，四周各多 3 點），${group.startsWith('match') ? `離螢幕正中 ${Math.abs(r.strip[0] + r.strip[2] / 2 - innerWidth / 2).toFixed(2)}、` : ''}位置差 ${off.toFixed(2)}、玻璃對外框差 ${fit.toFixed(2)} 點、實際玻璃 ${st.gw?.toFixed(1)}×${st.gh?.toFixed(1)}${st.probe?.length ? `（${st.probe.join('、')}）` : ''}、縮放 ${st.scale.toFixed(2)}、手指按得到${hit.mine ? '' : `（沒有：${hit.hit}）`}`);
+  if (group.startsWith('match')) {
+    /* 使用者 1/1：方案按鈕在正中間；參考圖（含新增）的弧線跟濾鏡卡片一樣 */
+    say(Math.abs(r.strip[0] + r.strip[2] / 2 - innerWidth / 2) < .6, `${name}：在螢幕正中間`);
+    const probe = document.createElement('div'); probe.className = 'look-card'; document.body.append(probe); const curve = getComputedStyle(probe).clipPath; probe.remove(); const cards = live('[data-cm-ref]'), add = live('[data-cm-pickref] svg path')[0];
+    say(cards.length > 0 && cards.every(e => getComputedStyle(e).clipPath === curve && Math.abs(e.getBoundingClientRect().width - 64) < .1 && Math.abs(e.getBoundingClientRect().height - 76) < .1) && !!add, `${name}：${cards.length} 張參考圖的圓角跟濾鏡卡片同一條弧線`);
+    const row = cards[0]?.closest('[data-cm-refs]')?.getBoundingClientRect(), top = r.strip[1] - 12; if (row) await keepShot(`methods-${group}`, { left: 0, top, width: innerWidth, height: row.bottom - top });
+  }
   if (shot) { say(true, `（${name}的系統結構：${(st.tree as string[]).slice(0, 6).join('｜')}）`); await keepShot(`strip-${group}`, { left: Math.max(0, l - 14), top: t - 14, width: rr - l + 28, height: bb - t + 28 }); }
   const on = () => live('[data-over-on="1"]', box)[0]?.dataset.overId; let bad = 0; for (const e of web) { await api.overReport({ group, tap: e.dataset.overId }); await sleep(420); const s = (await api.overReport({ group })).report.selected; if (on() !== e.dataset.overId || s !== e.dataset.overId) bad++; }
   /* 連點：原生不能被網頁拉回去 */
@@ -137,6 +144,7 @@ export async function motionLook(say: Say, sleep: (ms: number) => Promise<unknow
 export async function dotRow(say: Say, sleep: (ms: number) => Promise<unknown>) {
   const mid = (e: Element) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, api = await glass(), r = api?.overReport ? await api.overReport({ group: 'dot-kinds' }) : null;
   const row = live('[data-dot-kinds]')[0], inv = live('[aria-label="反轉"]')[0], pic = live('[aria-label="換一張照片"]')[0]; if (!row || !inv || !pic) { say(false, '點陣文字：下排找不到'); return; }
+  say(!pic.querySelector('svg,span') && !!pic.querySelector('img') && getComputedStyle(pic).borderRadius === '8px', `點陣文字左下的照片：只有圖片、圓角 ${getComputedStyle(pic).borderRadius}（跟仿色左下一樣）`);
   const y = r?.strip ? r.strip[1] + r.strip[3] / 2 : mid(row)[1], x = r?.strip ? r.strip[0] + r.strip[2] / 2 : mid(row)[0], icon = mid(inv.querySelector('svg') ?? inv), d = Math.abs(icon[1] - y), d2 = Math.abs(mid(pic)[1] - y), c = Math.abs(x - innerWidth / 2);
   say(d < .6 && d2 < .6 && c < .6, `點陣文字下排：反轉離玻璃中線 ${d.toFixed(2)}、照片 ${d2.toFixed(2)}、玻璃離螢幕正中 ${c.toFixed(2)} 點`); await sleep(100);
   const b = row.getBoundingClientRect(); await keepShot('dot-row', { left: 0, top: b.top - 10, width: innerWidth, height: b.height + 20 });

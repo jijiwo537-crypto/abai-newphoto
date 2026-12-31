@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 test('match panel follows the filter-style layout: floating methods, one slider, then the reference row',()=>{
  const s=read('components/ColorMatchStudio.tsx');
- // 兩個方案浮在預覽左下角；下面一根滑桿；最底下一排參考圖（最左邊是新增）
+ // 兩個方案浮在預覽下緣正中間；下面一根滑桿；最底下一排參考圖（最左邊是新增）
  const methods=s.indexOf('aria-label="仿色方法"'),slider=s.indexOf('data-cm-slider'),add=s.indexOf('data-cm-pickref'),ref=s.indexOf('data-cm-ref=');
  assert.ok(methods>0&&slider>0&&add>0&&ref>0);
  assert.ok(methods<slider&&slider<add&&add<ref);

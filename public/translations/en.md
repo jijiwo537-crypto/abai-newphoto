@@ -43,6 +43,7 @@
 | 正在儲存草稿 | Saving draft |
 | 是否儲存為草稿 | Save as a draft? |
 | 放棄 | Discard |
+| 好 | OK |
 | 取消 | Cancel |
 | 取消儲存 | Cancel saving |
 | 取消匯出 | Cancel export |

@@ -754,6 +754,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "closeDialog", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "systemAlert", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeSystemAlert", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "alertWords", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sliderKnob", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheetFast", returnType: CAPPluginReturnPromise),
@@ -1620,6 +1621,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         alertView = nil; f?(id)
     }
     /// pick：當成按了那一顆（自動測試用，網頁點不到系統的按鈕）
+    /// alertWords({ ok, cancel })：網頁自己的 alert／confirm 那兩顆按鈕的字（跟著 App 的語言）
+    @objc func alertWords(_ call: CAPPluginCall) {
+        let ok = call.getString("ok") ?? "", no = call.getString("cancel") ?? ""
+        DispatchQueue.main.async { if !ok.isEmpty { WebPanels.ok = ok }; if !no.isEmpty { WebPanels.cancel = no }; call.resolve() }
+    }
     @objc func closeSystemAlert(_ call: CAPPluginCall) {
         let id = call.getString("pick") ?? ""
         DispatchQueue.main.async { self.dropAlert(id); call.resolve() }

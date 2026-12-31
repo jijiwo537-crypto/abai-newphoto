@@ -49,6 +49,8 @@ import { hasNativeColorMatch } from '../utils/nativeColorMatch';
 import { sampleMaskAt } from '../utils/colorTransfer';
 import { useMatchRefs, addMatchRefs, removeMatchRef } from '../utils/matchRefs';
 /** 仿色做法：統計法三種＋AI（CAP-VSTNet 學成 LUT，見 utils/aiColorMatch） */
+/** 濾鏡卡片（styles.css 的 look-card，64×76）那條弧線往內縮半個像素：1px 的框剛好貼著卡片邊 */
+const LOOK_CARD_IN = 'M9.172 .5L54.828 .5C57.42 .5 58.7 .5 59.82 .87L60.04 .92C61.45 1.43 62.57 2.55 63.08 3.96L63.13 4.18C63.5 5.3 63.5 6.58 63.5 9.172L63.5 66.828C63.5 69.42 63.5 70.7 63.13 71.82L63.08 72.04C62.57 73.45 61.45 74.57 60.04 75.08L59.82 75.13C58.7 75.5 57.42 75.5 54.828 75.5L9.172 75.5C6.58 75.5 5.3 75.5 4.18 75.13L3.96 75.08C2.55 74.57 1.43 73.45 .92 72.04L.87 71.82C.5 70.7 .5 69.42 .5 66.828L.5 9.172C.5 6.58 .5 5.3 .87 4.18L.92 3.96C1.43 2.55 2.55 1.43 3.96 .92L4.18 .87C5.3 .5 6.58 .5 9.172 .5Z';
 type Pick = Method | 'cap';
 const PICK_LABEL = (m: Pick) => (m === 'cap' ? '專業' : METHOD_LABEL[m]);
 const AI_ENGINE: Partial<Record<Pick, AiEngine>> = { cap: 'cap' };
@@ -1197,12 +1199,12 @@ export const ColorMatchStudio: React.FC<Props> = ({
               : <BusySpinner text="仿色中" clear />}
           </div>
         )}
-        {/* 仿色做法：懸空在預覽下緣、靠左（跟點陣的線稿／陰影同一款，不加外框），滑桿那一列就整列給強度 */}
+        {/* 仿色做法：懸空在預覽下緣、正中間（跟點陣的線稿／陰影同一款，不加外框），滑桿那一列就整列給強度 */}
         {/* 還沒選參考圖也可以先選做法（選好參考圖就照這個做法算）；圖庫裡一張參考圖都沒有時才不出現 */}
         {/* 算的時候也一樣清楚、一樣能按（蓋在壓暗那一層上面，不跟著變暗）；按另一個就改用那個做法算 */}
         {/* 沒選中的那顆用固定的半透明黑底，不用毛玻璃（backdrop-blur）：從存檔頁按「繼續編輯」回來時，
              iPhone 要過幾秒才重算毛玻璃後面的畫面，按鈕一開始的材質就會怪怪的。固定底色第一格就是對的 */}
-        {refs.length > 0 && <div role="group" aria-label="仿色方法" data-cm-float ref={methodsRef} data-native-over={methodsNative ? '' : undefined} className={`absolute bottom-3 ${embedded ? 'left-3' : 'left-[68px]'} h-11 flex items-center gap-2 z-[6]`}>
+        {refs.length > 0 && <div role="group" aria-label="仿色方法" data-cm-float ref={methodsRef} data-over-center="" data-native-over={methodsNative ? '' : undefined} className={`absolute bottom-3 left-1/2 -translate-x-1/2 h-11 flex items-center gap-2 z-[6]`}>
                     {(['cap', 'mkl'] as Pick[]).map(m => (   // 從主頁進來的跟編輯器裡的一樣：只有快速、專業兩種
             <button key={m} onClick={() => choose(m)} data-cm-method={m} data-haptic={methodsNative ? 'none' : undefined} data-over-id={m} data-over-title={PICK_LABEL(m)} data-over-on={picked === m ? '1' : '0'} aria-pressed={picked === m}
               className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 whitespace-nowrap transition-[background-color,color,transform] active:scale-95 ${picked === m ? 'bg-white text-black font-bold' : 'bg-black/60 text-white/60'}`}>
@@ -1263,8 +1265,9 @@ export const ColorMatchStudio: React.FC<Props> = ({
         <div data-cm-refs style={embedded ? { flex: '0 1 6rem' } : { flex: '0 1 calc(6rem + 24px)', paddingBottom: 24 }} className="min-h-0 flex items-center px-4 overflow-x-auto no-scrollbar gap-2 bg-[#080808]">
           <button onClick={() => refInputRef.current?.click()} disabled={referenceLoading} data-cm-pickref aria-label="新增參考圖片"
             className="flex flex-col items-center shrink-0 w-[64px]">
-            {/* 跟底下那一排同一個深色、外框是虛線（跟模板的空格子同一款） */}
-            <div className="relative w-full h-[76px] rounded-lg border border-dashed border-white/30 bg-white/[0.03] overflow-hidden">
+            {/* 跟底下那一排同一個深色、外框是虛線；弧線跟濾鏡卡片同一條（look-card） */}
+            <div className="relative w-full h-[76px] overflow-hidden">
+              <svg className="absolute inset-0" width="64" height="76" viewBox="0 0 64 76" aria-hidden="true"><path d={LOOK_CARD_IN} fill="rgba(255,255,255,.03)" stroke="rgba(255,255,255,.3)" strokeDasharray="3 2.4" /></svg>
               {refAdding ? <div className="absolute left-1/2 top-[21px] -translate-x-1/2 w-[18px] h-[18px] border-2 border-white/30 border-t-white rounded-full animate-spin" />
                 : <svg className="absolute left-1/2 top-[21px] -translate-x-1/2 text-white/75" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" /></svg>}
               <span className="absolute inset-x-0 top-[42px] text-center text-[9px] font-medium leading-[12px] tracking-[0.01em] text-white/65 whitespace-nowrap">新增參考圖</span>
@@ -1279,10 +1282,10 @@ export const ColorMatchStudio: React.FC<Props> = ({
                   onPointerDown={e => refPressStart(r.id, r.url, e)} onPointerMove={refPressMove} onPointerUp={refPressEnd} onPointerCancel={refPressEnd}
                   onContextMenu={e => e.preventDefault()}
                   data-cm-ref={r.id} aria-pressed={on} aria-label="參考圖片（長按可刪除）"
-                  className="block w-full h-full rounded-lg overflow-hidden bg-[#1a1a1a] select-none" style={{ WebkitTouchCallout: 'none' }}>
+                  className="block w-full h-full look-card look-card-bare overflow-hidden bg-[#1a1a1a] select-none" style={{ WebkitTouchCallout: 'none' }}>
                   {/* 格子只用小圖（見 utils/matchRefs 的 thumb）；舊參考圖的小圖還在背景補做時先留底色，不掛 1600 的原圖 */}
                   {r.thumb && <img src={r.thumb} alt="" draggable={false} className="w-full h-full object-cover pointer-events-none" />}
-                  {on && <div className="absolute inset-0 rounded-lg border border-white pointer-events-none" />}
+                  {on && <svg className="absolute inset-0 pointer-events-none" width="64" height="76" viewBox="0 0 64 76" fill="none" stroke="#fff" aria-hidden="true"><path d={LOOK_CARD_IN} /></svg>}
                 </button>
               </div>
             );

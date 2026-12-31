@@ -23,6 +23,15 @@ test('間距 v：整張大小、每一組的位置完全不動；組收緊、組
 });
 test('橫向、直向各調各的', () => { const a = layoutFor(80, 80, 2, 4), b = layoutFor(80, 80, 2, 4, 3, 1); assert.deepEqual(b.y.pos, a.y.pos); assert.ok(b.x.pos[1] - b.x.pos[0] > a.x.pos[1] - a.x.pos[0]); });
 test('手指點在哪一顆就是哪一顆', () => { for (const v of [1, 2, 3]) { const L = layoutFor(40, 40, 3, 4, v, v); for (const p of [L.x.pos, L.y.pos]) p.forEach((u, i) => assert.equal(Math.floor(toAxis(u, p)), i)); } });
-test('光暈三層大小是以前的一半；擦除不再是單獨一頁', () => {
-  const s = fs.readFileSync('components/DotArtStudio.tsx', 'utf8'); assert.match(s, /GLOW_SIGMAS = \[0\.15, 0\.3, 0\.6\]/); assert.ok(!/id: 'erase'/.test(s)); assert.match(s, /erasing \? <Eraser size=\{18\} \/> : <Paintbrush size=\{18\} \/>/);
+const z = await build({ entryPoints: ['utils/dotZoomGL.ts'], bundle: true, format: 'esm', write: false, platform: 'neutral' });
+const { glowProfile, glowReach, GLOW_UNIT, dotNear } = await import('data:text/javascript;base64,' + Buffer.from(z.outputFiles[0].text).toString('base64'));
+test('一個點的光＝圓點經過三種高斯模糊（跟貼圖的三層陰影同一個算式）', () => {
+  assert.equal(glowReach(0), 0); assert.ok(glowProfile(0).every(v => v === 0));
+  for (const amount of [.1, .5, 1]) { const p = glowProfile(amount), far = glowReach(amount);
+    for (let l = 0; l < 3; l++) { const s = GLOW_UNIT * amount * (l + 1), blur = r => { let a = 0; const h = .01; for (let y = -.5 + h / 2; y < .5; y += h) for (let x = -.5 + h / 2; x < .5; x += h) if (x * x + y * y < .25) a += Math.exp(-((x - r) ** 2 + y * y) / (2 * s * s)); return a * h * h / (2 * Math.PI * s * s); }, tail = blur(far);
+      for (const k of [0, 20, 60, 120, 200]) assert.ok(Math.abs(p[k * 4 + l] - Math.max(0, blur(k / 255 * far) - tail)) < .006, `${amount} ${l} ${k}`); assert.equal(p[255 * 4 + l], 0); assert.ok(tail < .012); } }
+});
+test('每個像素找得到最近的點', () => { const at = i => 3 + i * i * .7, out = new Float32Array(400); dotNear(out, 100, 12, at); for (let p = 0; p < 100; p++) { const d = Array.from({ length: 12 }, (_, i) => Math.abs(at(i) - p - .5)); assert.ok(d[out[p * 4]] - Math.min(...d) < 1e-9); } });
+test('擦除不再是單獨一頁；換照片鍵沒有加號；點一律由同一支畫', () => {
+  const s = fs.readFileSync('components/DotArtStudio.tsx', 'utf8'); assert.ok(!/id: 'erase'/.test(s)); assert.match(s, /erasing \? <Eraser size=\{18\} \/> : <Paintbrush size=\{18\} \/>/); assert.ok(!/<Plus/.test(s)); assert.ok(!/g\.rect\(cx/.test(s));
 });

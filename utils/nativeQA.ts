@@ -7930,6 +7930,7 @@ export async function runNativeQA(forced?: string) {
   running = true;
   if (!qa) buf.push('plugin ABAIQA not reachable from web; logging through window.__abaiQALog');
   /* 測試時不要被「這版沒有原生功能」之類的提示框卡住，提示內容照樣記下來 */
+  (window as any).__abaiRawAlert ??= window.alert.bind(window); (window as any).__abaiQARefs = true;   // 測試加的仿色參考圖不存進使用者的圖庫
   window.alert = (m?: unknown) => log(`alert: ${String(m)}`);
   window.addEventListener('error', e => log(`js error: ${e.message}`));
   window.addEventListener('unhandledrejection', e => log(`js rejection: ${String((e as PromiseRejectionEvent).reason?.message ?? (e as PromiseRejectionEvent).reason)}`));

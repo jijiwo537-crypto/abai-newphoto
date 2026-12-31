@@ -51,7 +51,10 @@ class MainViewController: CAPBridgeViewController {
         keyboardObservers.append(nc.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in self?.setTextInteraction(false) })
     }
 
+    /// 網頁的 alert／confirm：按鈕的字用「好／取消」（Capacitor 寫死成 Ok／Cancel）
+    private var panels: WebPanels?
     override open func capacitorDidLoad() {
+        if let web = bridge?.webView, let old = web.uiDelegate { let p = WebPanels(old, self); panels = p; web.uiDelegate = p }
         #if DEBUG
         /* 開發版：讓 Mac 的 Safari 網頁檢閱器看得到這個 WebView（iOS 16.4 起預設關閉），
            用來讀實機量測（[abai-perf]）。正式版（Release）不會開 */
@@ -107,6 +110,39 @@ class MainViewController: CAPBridgeViewController {
         if let open = bridge?.viewController?.presentedViewController { open.dismiss(animated: false) }
         dropLayers?()
     }
+}
+
+/// 網頁的 alert／confirm 換成自己的按鈕字（跟著 App 的語言，見 utils/nativeGlass 的 alertWords）；其他事情原封不動交給 Capacitor。
+/// 樣子跟原本一樣是系統的 UIAlertController。不管框是怎麼不見的（沒有地方可以跳、網頁重新載入時被收掉），一定會回答網頁 ——
+/// 沒回答的話 WebKit 會直接讓 App 閃退。
+final class WebPanels: NSObject, WKUIDelegate {
+    static var ok = "好", cancel = "取消"
+    /// 只回答一次；整個框被丟掉時當成取消
+    final class Answer { private var f: ((Bool) -> Void)?; init(_ f: @escaping (Bool) -> Void) { self.f = f }; func give(_ v: Bool) { let g = f; f = nil; g?(v) }
+        deinit { if let f { DispatchQueue.main.async { f(false) } } } }
+    static weak var open: Answer?
+    private weak var old: (NSObjectProtocol & WKUIDelegate)?, host: UIViewController?
+    init(_ old: WKUIDelegate, _ host: UIViewController) { self.old = old; self.host = host }
+    override func responds(to s: Selector!) -> Bool { super.responds(to: s) || (old?.responds(to: s) ?? false) }
+    override func forwardingTarget(for s: Selector!) -> Any? { old }
+    private func ask(_ text: String, _ both: Bool, _ done: @escaping (Bool) -> Void) {
+        let answer = Answer(done); Self.open = answer
+        let a = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        if both { a.addAction(UIAlertAction(title: Self.cancel, style: .default) { _ in answer.give(false) }) }
+        a.addAction(UIAlertAction(title: Self.ok, style: .default) { _ in answer.give(true) })
+        show(a, answer, 12)
+    }
+    /// 上一個框正在收的那一瞬間跳不出來：等它收完再跳，不會默默不見
+    private func show(_ a: UIAlertController, _ answer: Answer, _ tries: Int) {
+        guard var top = host else { answer.give(false); return }
+        while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+        if top.presentedViewController != nil {
+            guard tries > 0 else { answer.give(false); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.show(a, answer, tries - 1) }
+        } else { top.present(a, animated: true) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) { ask(message, false) { _ in completionHandler() } }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) { ask(message, true, completionHandler) }
 }
 
 /// 網頁 → 原生的二進位通道：`fetch("abai-io://local/put?ext=png", { method: "POST", body: 位元組 })`

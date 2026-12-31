@@ -27,6 +27,7 @@ interface NativeGlassApi {
   closeDialog?(): Promise<void>;
   systemAlert?(o: SystemAlertOpts): Promise<{ id: string }>;
   closeSystemAlert?(o: { pick?: string }): Promise<void>;
+  alertWords?(o: { ok: string; cancel: string }): Promise<void>;
   offset?(o: { group: string; x: number; y: number }): Promise<void>;
   sliderKnob?(o: { phase: 'warm' | 'down' | 'move' | 'up' | 'hide'; x?: number; y?: number; /** 白點多寬（點） */ w?: number }): Promise<{ shown?: boolean } | void>;
   sheet?(o: NativeSheetPage): Promise<void>;
@@ -276,7 +277,9 @@ export async function closeSystemAlert(pick?: string): Promise<void> {
   try { if (isNative()) await (await nativeGlass())?.closeSystemAlert?.({ pick }); } catch { /* 沒開著 */ }
 }
 /** 只有一句話的提示 */
-export const tell = (message: string) => systemAlert({ message, buttons: [{ id: 'ok', title: 'Ok' }] });
+export const tell = (message: string) => systemAlert({ message, buttons: [{ id: 'ok', title: '好' }] });
+/** 網頁自己的 alert／confirm 那兩顆按鈕的字也跟著 App 的語言（換語言會重新載入，所以開 App 說一次就好） */
+export const nameAlertButtons = async () => { try { if (isNative()) await (await nativeGlass())?.alertWords?.({ ok: '好', cancel: '取消' }); } catch { /* 沒有就維持原生的預設字 */ } };
 
 /** 深色原生面板的一頁（設定、語言、條款…）。rows：一列一列的選項；sections：一段可以捲動的文字 */
 export type NativeSheetPage = { title: string; back?: boolean; rows?: { id: string; title: string; checked?: boolean; symbol?: string }[]; foot?: string; intro?: string; note?: string; sections?: { head?: string; body: string }[] };

@@ -8,6 +8,7 @@ import { installSliderTouch } from './utils/sliderTouch';
 import { installScreenRevive } from './utils/screenRevive';
 import { installTapOnly } from './utils/tapOnly';
 import { setupNativeShell } from './utils/native';
+import { nameAlertButtons } from './utils/nativeGlass';
 import { installAlphaGuard } from './utils/alphaGuard';
 import { installVideoLengthGuard } from './utils/videoLengthGuard';
 import { installCanvasShadowSpace } from './utils/canvasShadowSpace';
@@ -37,6 +38,7 @@ installCanvasShadowSpace();
 /* 包成 App 時的原生設定（目前只有狀態列的字色）。
    網頁版在函式第一行就會回去，什麼都不會載、什麼都不會做。 */
 void setupNativeShell();
+void nameAlertButtons();
 
 installAlphaGuard();
 /* 影片只能導入 10 秒以內：任何來源（相簿、系統選擇器、檔案 App、分享）都在這裡擋 */
