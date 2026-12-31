@@ -27,6 +27,7 @@ interface NativeGlassApi {
   closeDialog?(): Promise<void>;
   systemAlert?(o: SystemAlertOpts): Promise<{ id: string }>;
   closeSystemAlert?(o: { pick?: string }): Promise<void>;
+  tip?(o: { text: string; x?: number; y?: number; angle?: number; ms?: number }): Promise<{ w: number; h: number }>;
   alertWords?(o: { ok: string; cancel: string }): Promise<void>;
   offset?(o: { group: string; x: number; y: number }): Promise<void>;
   sliderKnob?(o: { phase: 'warm' | 'down' | 'move' | 'up' | 'hide'; x?: number; y?: number; /** 白點多寬（點） */ w?: number }): Promise<{ shown?: boolean } | void>;
@@ -275,6 +276,10 @@ export async function systemAlert(o: SystemAlertOpts): Promise<string> {
 }
 export async function closeSystemAlert(pick?: string): Promise<void> {
   try { if (isNative()) await (await nativeGlass())?.closeSystemAlert?.({ pick }); } catch { /* 沒開著 */ }
+}
+/** 一行字的玻璃膠囊：x、y 是中心，過一下自己消失；text 空的＝馬上收掉。電腦瀏覽器開發時沒有 */
+export async function glassTip(text: string, at?: { x: number; y: number; angle?: number }, ms = 2000): Promise<{ w: number; h: number } | null> {
+  try { return (isNative() ? await (await nativeGlass())?.tip?.({ text, ...at, ms }) : null) ?? null; } catch { return null; }
 }
 /** 只有一句話的提示 */
 export const tell = (message: string) => systemAlert({ message, buttons: [{ id: 'ok', title: '好' }] });

@@ -1566,3 +1566,10 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
 - 相簿：瀏覽、選照片、讀原圖一律擋下；「存到相簿」改放 App 自己的 `Documents/qa-saved`（留 3 份）。所以**真的存進相簿、從相簿匯入、相機、真實 RAW／影片素材這些測試不在名單上**，要另外安排。
 - 新增會碰相簿的原生程式時，要先用 `ABAIVariant.photos` 擋（`tests/qa-app.test.mjs` 會查）。改了 `Info.plist` 要同步 `Info-QA.plist`（同一個測試會查）。
 - 使用者的 ABAI 目前仍接受舊的測試參數；新入口在手機上驗證可用後再關掉。
+
+## 12/31 下午：加號抖動、比例欄位、圓形按鈕置中、相機玻璃條
+- 加號（跨頁拼圖）：打開欄位時原生用系統捲動位置擺加號，頁面縮到不用捲時 WebKit 會把捲動區塊拆掉、位置留在舊值 → `NativeGlassPlugin.slideHold`：升降中照網頁給的終點算。收起時頁面那一格畫太久，以前等 80ms 就先走 → `ABAISheetClock.follow(page: true)` 等到看見頁面動畫，並在畫面送出前的同一輪接上。
+- 比例欄位兩排間距 23→14、欄位矮 9 點（下排位置不變）。
+- 圓形按鈕＋名稱：`.tool-cell`（styles.css），小白點不佔位置。新增同款按鈕要加這個 class。
+- 相機提示：`cameraTip` → `NativeGlass.tip`（一行字、2 秒消失、橫拿會轉）。「沒套到濾鏡」與「排隊滿了」照舊不顯示。
+- 測試：`crossPlusGlue`、`roundCells`、`rareShots`（30～36）。Mac 上 `npm test` 偶爾整批停住不結束，逐支跑就好。

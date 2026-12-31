@@ -3,7 +3,7 @@
 import { startFrameProbe } from './nativeQAFrameProbe';
 import { nativePlugin } from './nativeBridge';
 import { screenLook, composeSeen } from './nativeQAZoom';
-import { composeChips, overResidue, overGone } from './nativeQAOver';
+import { composeChips, overResidue, overGone, toolCells, keepShot } from './nativeQAOver';
 import { previewRect } from './crosspageGlass';
 /** 出事時把畫面縮成寬 48 點，附在結果裡（RGB、base64） */
 const tinyShot = (p: { w: number; h: number; a: Uint8Array }) => { const W = 48, H = Math.round(p.h * W / p.w); let o = ''; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (Math.floor((y + .5) * p.h / H) * p.w + Math.floor((x + .5) * p.w / W)) * 4; o += String.fromCharCode(p.a[i], p.a[i + 1], p.a[i + 2]); } return `IMG${W}x${H}:${btoa(o)}:`; };
@@ -1392,6 +1392,25 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
           const body = v.slice(2).filter(x => Math.abs(x[2]) > Math.abs(S) * .15 && Math.abs(x[1]) > .3), rs = body.map(x => x[2] / x[1]).sort((a, b) => a - b), ratio = rs[Math.floor(rs.length / 2)] ?? 0;
           const off = v.length > 8 && rs.length > 4 ? Math.max(...v.slice(2).map(x => Math.abs(x[1] * ratio - x[2]))) : 99, head = v.slice(0, 2).map(x => Math.abs(x[1] * ratio - x[2]).toFixed(1)).join('／');
           r.say(q.late >= 0 && pairs.length > 10 && alive > .95 && off < 1, `${label}：相隔一格的 ${pairs.length} 次取樣裡頁面有 ${(alive * 100).toFixed(0)}% 在動（每秒 120 要接近 100%、60 只會有一半；看了 ${v.length} 次、移動 ${F.toFixed(1)}；找到頁面動畫時已播 ${Number(q.late).toFixed(0)} 毫秒；系統本來就用 120，需要改的 ${q.found} 個）、加號移動 ${S.toFixed(1)} 點、跟頁面最多差 ${off.toFixed(2)} 點（剛接上那兩格 ${head}）`); r.note(`iOS ${q.ios}｜${(q.tree ?? []).slice(0, 2).join(' ◆ ')}`); } await photo('look-end'); }
+      return r.out(); } },
+    /* 12/31 使用者錄影：開關欄位時加號抖（打開時一路偏左、動畫完才彈回；收起時比頁面早兩格）；比例欄位兩排太開；圓形按鈕偏上 */
+    { id: 'crossPlusGlue', limitSec: 170, name: '跨頁拼圖：不管預覽多大，開關欄位時加號整路黏著頁面；比例欄位兩排的間距跟佈局編輯一樣、下排不動；照片編輯與樣式的圓形按鈕置中', run: async () => {
+      const r = report(); await start(1); await k.sleep(1200); const ng = await nativePlugin<any>('NativeGlass').catch(() => null), shut = () => all<HTMLButtonElement>('.cross-sheet-close').find(e => e.getClientRects().length)?.click(), page = () => one('[data-page-id]')!.getBoundingClientRect();
+      const pinch = async (to: number) => { const h = zoomHand(null, false), z = to / page().width; await h.down(); for (let i = 1; i <= 20; i++) { h.move(1 + (z - 1) * i / 20); await frame(); } await h.up(); await k.sleep(900); };
+      const centre = () => { const q = one('[data-classic-add-page]')!.getBoundingClientRect(); return q.left + q.width / 2; };
+      if (!ng?.sheetFast) r.note('電腦上沒有原生，加號那幾項略過'); else for (const width of [0, innerWidth - 1, innerWidth * .8, innerWidth * 1.5]) {
+        if (width) await pinch(width); const size = page().width.toFixed(0);
+        for (const [label, go] of [['佈局 開', () => one('[data-cross-ui="layout"]')?.click()], ['佈局 關', shut], ['比例 開', () => one('[data-cross-ui="ratio"]')?.click()], ['比例 關', shut]] as [string, () => void][]) {
+          const w0 = page().width; await ng.sheetFast({ reset: true }); go(); await k.sleep(1000); const q = await ng.sheetFast({ read: true }), v = (q.samples ?? []) as number[][], pre = ((q.pre ?? []) as number[]).filter(x => Math.abs(x) > .1), end = centre(), off = v.length ? Math.max(...v.map(x => Math.abs(x[3] - end))) : 99, still = pre.length ? Math.max(...pre) - Math.min(...pre) : 0;
+          if (Math.abs(page().width - w0) < 1) { r.note(`預覽寬 ${size}・${label}：頁面大小沒變，不用跟`); continue; }
+          const S = v.map(x => x[2]).reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a, 0), rs = v.filter(x => Math.abs(x[2]) > Math.abs(S) * .15 && Math.abs(x[4]) > .005).map(x => x[2] / x[4]).sort((a, b) => a - b), ratio = rs[Math.floor(rs.length / 2)] ?? 0, apart = v.length ? Math.max(...v.map(x => Math.abs(x[4] * ratio - x[2]))) : 99;
+          r.say(off < .7 && still < .5 && apart < 1 && v.length > 8, `預覽寬 ${size}・${label}：加號的終點整路正確（最多差 ${off.toFixed(2)}）、頁面還沒動時加號不動（${still.toFixed(2)}，等了 ${pre.length} 格）、從第一格起跟頁面最多差 ${apart.toFixed(2)} 點`); await k.sleep(200); } }
+      await pinch(innerWidth - 24); api().deselect(); await k.sleep(300);
+      const rows = (a: string, b: string) => { const p = one(`[data-cross-segment="${a}"]`)!.getBoundingClientRect(), q = one(`[data-cross-segment="${b}"]`)!.getBoundingClientRect(), f = one('footer.cross-expanded')!.getBoundingClientRect(); return { gap: q.top - p.bottom, bottom: innerHeight - q.bottom, top: p.top - f.top, h: f.height }; };
+      await open('ratio'); await k.sleep(700); const a = rows('ratio', 'orientation'); r.say(Math.abs(a.gap - 14) < .6, `比例欄位：兩排間距 ${a.gap.toFixed(1)}（跟佈局編輯一樣 14）、上排離欄位頂 ${a.top.toFixed(1)}、下排離螢幕底 ${a.bottom.toFixed(1)}、欄位高 ${a.h.toFixed(0)}`); await keepShot('ratio-rows', { left: 0, top: innerHeight - a.h - 40, width: innerWidth, height: a.h + 40 }); await close();
+      const pick = async () => { const f = one('[data-floating-id]')!.getBoundingClientRect(); await k.tapAt(f.left + f.width / 2, f.top + f.height / 2); await k.sleep(500); };
+      await pick(); one<HTMLButtonElement>('[data-cross-photo-tool="photo-edit"]')?.click(); await k.sleep(900); one<HTMLButtonElement>('footer [data-edit-tab="tune"]')?.click(); await k.sleep(500); await toolCells((g, t) => r.say(g, t), '跨頁拼圖・照片調節', 'cell-cross'); await close();
+      await pick(); one<HTMLButtonElement>('[data-cross-photo-tool="photo-style"]')?.click(); await k.sleep(900); await toolCells((g, t) => r.say(g, t), '跨頁拼圖・樣式', 'cell-style'); all<HTMLButtonElement>('[data-cross-image-editor] button').find(x => x.textContent?.trim() === '陰影')?.click(); await k.sleep(500); await toolCells((g, t) => r.say(g, t), '跨頁拼圖・樣式的陰影'); await close();
       return r.out(); } },
     { id: 'crossPhotoDock', limitSec: 150, name: '跨頁拼圖選中照片：下排換成替換、編輯、樣式、去背；編輯裡沒有造型；替換保留位置與樣式；去背主體不位移', run: async () => {
       const r = report(); await start(2); await k.sleep(600); const g = window as any;

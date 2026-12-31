@@ -6970,5 +6970,41 @@
     "ja": "位置情報がオフです",
     "ko": "위치 권한이 꺼져 있습니다",
     "en": "Location access is off"
+  },
+  "沒拍到，再拍一次": {
+    "zh-Hans": "没拍到，再拍一次",
+    "ja": "撮影できませんでした",
+    "ko": "다시 촬영해 주세요",
+    "en": "Not captured. Try again"
+  },
+  "手機空間不足": {
+    "zh-Hans": "手机空间不足",
+    "ja": "容量不足",
+    "ko": "저장 공간 부족",
+    "en": "Not enough storage"
+  },
+  "手機太燙，休息一下": {
+    "zh-Hans": "手机太烫，休息一下",
+    "ja": "本体が高温です",
+    "ko": "기기가 너무 뜨거워요",
+    "en": "iPhone is too hot"
+  },
+  "其他 App 正在用相機": {
+    "zh-Hans": "其他 App 正在用相机",
+    "ja": "他のAppがカメラを使用中",
+    "ko": "다른 앱에서 카메라 사용 중",
+    "en": "Camera in use by another app"
+  },
+  "相機無法使用": {
+    "zh-Hans": "相机无法使用",
+    "ja": "カメラを使用できません",
+    "ko": "카메라를 사용할 수 없음",
+    "en": "Camera unavailable"
+  },
+  "儲存失敗": {
+    "zh-Hans": "保存失败",
+    "ja": "保存できませんでした",
+    "ko": "저장 실패",
+    "en": "Couldn’t save"
   }
 }

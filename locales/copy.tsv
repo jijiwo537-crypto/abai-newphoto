@@ -1161,3 +1161,9 @@ NT$0	Free	無料	무료	免費
 開啟設定	Open Settings	設定を開く	설정 열기	開啟設定
 未開啟相簿權限	Photos access is off	写真へのアクセスがオフです	사진 권한이 꺼져 있습니다	未開啟相簿權限
 未開啟定位權限	Location access is off	位置情報がオフです	위치 권한이 꺼져 있습니다	未開啟定位權限
+沒拍到，再拍一次	Not captured. Try again	撮影できませんでした	다시 촬영해 주세요	沒有拍成，請再拍
+手機空間不足	Not enough storage	容量不足	저장 공간 부족	手機儲存空間不夠
+手機太燙，休息一下	iPhone is too hot	本体が高温です	기기가 너무 뜨거워요	手機過熱
+其他 App 正在用相機	Camera in use by another app	他のAppがカメラを使用中	다른 앱에서 카메라 사용 중	相機被其他 App 使用
+相機無法使用	Camera unavailable	カメラを使用できません	카메라를 사용할 수 없음	相機不能用
+儲存失敗	Couldn’t save	保存できませんでした	저장 실패	沒有存成功

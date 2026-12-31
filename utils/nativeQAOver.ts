@@ -184,3 +184,21 @@ export async function camGlass(say: Say, sleep: (ms: number) => Promise<unknown>
   await api.overReport({ group: 'cam-looks', tap: 'looks' }); await sleep(500); say(!live('[data-camera-filter-row]').length, '再按一下：濾鏡列收起來');
   { const root = live('[data-camera-root]')[0], old = root.style.getPropertyValue('--cam-rot'); root.style.setProperty('--cam-rot', '90deg'); await sleep(900); const a = (await api.overReport({ group: 'cam-looks' })).chips[0], h = Math.abs(a.offX) + Math.abs(a.offY); root.style.setProperty('--cam-rot', old || '0deg'); await sleep(900); const z = (await api.overReport({ group: 'cam-looks' })).chips[0]; say(a.turn === 90 && h < 1 && z.turn === (parseFloat(old) || 0), `手機橫拿：圖示跟著轉（${a.turn} 度、離正中 ${h.toFixed(2)}），轉回來也對`); }
 }
+
+/** 圓形按鈕＋名稱：圖示和名稱這一組要在那一排的正中間（12/31 使用者：以前嚴重偏上）。
+    名稱照字真正的下緣算，不照行高。順便找同一個畫面裡有沒有漏掉的同款按鈕 */
+export async function toolCells(say: Say, where: string, shot = '') {
+  const cells = live('.tool-cell'); if (!cells.length) { say(false, `${where}：沒有找到圓形按鈕`); return; }
+  const pen = document.createElement('canvas').getContext('2d')!; let worst = -1, gaps = '', spill = 0, hit = 0; const row = cells[0].parentElement!.closest<HTMLElement>('.overflow-x-auto')!, box = row.getBoundingClientRect(), line = parseFloat(getComputedStyle(row).borderTopWidth) || 0;
+  for (const c of cells) {
+    const disc = c.children[0].getBoundingClientRect(), name = c.children[1] as HTMLElement, n = name.getBoundingClientRect(), dot = c.children[2].getBoundingClientRect(), s = getComputedStyle(name); pen.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const m = pen.measureText('高國'), base = n.top + (n.height - m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2 + m.fontBoundingBoxAscent;
+    const up = disc.top + disc.height / 2 - 20 - box.top - line, down = box.bottom - base - m.actualBoundingBoxDescent; if (Math.abs(up - down) >= worst) { worst = Math.abs(up - down); gaps = `上 ${up.toFixed(1)}、下 ${down.toFixed(1)}`; }
+    const dc = dot.top + dot.height / 2; if (dc + 2 > box.bottom || dc - 2 < base + m.actualBoundingBoxDescent) hit++; if (Math.abs(dot.left + dot.width / 2 - disc.left - disc.width / 2) > .6) hit++;
+  }
+  if (row.scrollHeight > row.clientHeight + 1) spill++;
+  say(worst < .8 && !spill && !hit, `${where}：${cells.length} 顆，圖示＋名稱離上下邊 ${gaps}（最多差 ${worst.toFixed(1)}）${spill ? '、這一排可以上下捲（不對）' : ''}${hit ? `、小白點位置不對 ${hit}` : ''}`);
+  const missed = Array.from(document.querySelectorAll<HTMLElement>('button')).filter(b => { const d = b.firstElementChild as HTMLElement | null; if (b.classList.contains('tool-cell') || !d || !b.getClientRects().length || !(b.children[1]?.textContent ?? '').trim()) return false; const r = d.getBoundingClientRect(), k = parseFloat(getComputedStyle(d).borderRadius); return r.width > 30 && r.width < 56 && Math.abs(r.width - r.height) < 1 && k >= r.width / 2 - 2 && b.children[1].getBoundingClientRect().top >= r.bottom; });
+  say(!missed.length, `${where}：沒有漏掉的同款按鈕${missed.length ? `（${missed.map(b => b.textContent?.trim()).join('、')}）` : ''}`);
+  if (shot) await keepShot(shot, { left: 0, top: Math.max(0, box.top - 90), width: innerWidth, height: innerHeight - Math.max(0, box.top - 90) });
+}

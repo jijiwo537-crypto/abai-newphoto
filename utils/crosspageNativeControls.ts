@@ -10,7 +10,7 @@ type ClipRect={x:number;y:number;w:number;h:number};
 type PageGlass={
   show(o:{group:string;items:unknown[];animate:boolean;clip?:ClipRect;scroller?:ClipRect&{left:number}}):Promise<{system?:boolean}|void>;
   hide(o:{group:string;animate:boolean}):Promise<void>;
-  reposition(o:{group:string;frames:Frame[];clip?:ClipRect;scroller?:ClipRect&{left:number};slide?:{from:Record<string,[number,number]>;duration:number;curve:readonly number[]}}):Promise<{system?:boolean}|void>;
+  reposition(o:{group:string;frames:Frame[];clip?:ClipRect;scroller?:ClipRect&{left:number};slide?:{from:Record<string,[number,number]>;duration:number;curve:readonly number[];/** 頁面這次會縮放：原生要等到看見頁面的動畫才跟著走 */page?:boolean}}):Promise<{system?:boolean}|void>;
   addListener(ev:'tap', cb:(d:{group:string;id:string})=>void):Promise<{remove:()=>void}>;
   addListener(ev:'pageDrag', cb:(d:{group:string;id:string;phase:string;x:number})=>void):Promise<{remove:()=>void}>;
 };
@@ -19,11 +19,11 @@ let followNow:(()=>void)|null=null;
 /** 欄位升降時頁面每一格都在縮放：頁面寫好這一格的位置後馬上叫這支，原生按鈕的位置同一格就送出去，不等下一格、也不等上一次送完
     （12/30 使用者：展開欄位時右邊的加號跟頁面不同步、會抖。以前晚 1～3 格） */
 export const followPageControls=()=>followNow?.();
-let slideNow:((from:Map<string,[number,number]>)=>void)|null=null,refreshNow:(()=>void)|null=null;
+let slideNow:((from:Map<string,[number,number]>,page:boolean)=>void)|null=null,refreshNow:(()=>void)|null=null;
 /** 按鈕現在在畫面上的中心 */
 export const controlCentres=(root:HTMLElement|null)=>new Map(Array.from(root?.querySelectorAll<HTMLElement>('[data-cross-native-page]')??[]).map(el=>{const r=el.getBoundingClientRect();return [el.dataset.crossNativePage!,[r.left+r.width/2,r.top+r.height/2] as [number,number]] as const;}));
 /** 頁面已經擺在終點：原生按鈕也擺到終點，再由系統用同一條曲線從剛剛的位置滑過去 */
-export const slidePageControls=(from:Map<string,[number,number]>)=>slideNow?.(from);
+export const slidePageControls=(from:Map<string,[number,number]>,page:boolean)=>slideNow?.(from,page);
 export const refreshPageControls=()=>refreshNow?.();
 // Preserve the actual anchor, including negative/offscreen coordinates.
 /** 頁面下方那兩顆的大小：明顯比右邊的加號（40）小；手指按得到的範圍由原生補到 44 */
@@ -59,9 +59,9 @@ export function useCrosspageNativeControls(active:boolean, root:React.RefObject<
     let checkTimer:number|undefined,node0:HTMLElement|null=null;
     const scrolled=()=>{schedule();clearTimeout(checkTimer);checkTimer=window.setTimeout(()=>{signature='';schedule();},200);};
     refresh.current=schedule;followNow=()=>measure(true);const mine=followNow;refreshNow=()=>{signature='';schedule();};
-    slideNow=from=>{
+    slideNow=(from,page)=>{
       const to=controlCentres(root.current),off:Record<string,[number,number]>={};for(const [id,p] of from){const q=to.get(id);if(q&&Math.hypot(p[0]-q[0],p[1]-q[1])>.05)off[id]=[p[0]-q[0],p[1]-q[1]];}
-      measure(true,{from:off,duration:CROSS_SHEET_MS,curve:CROSS_SHEET_CURVE});
+      measure(true,{from:off,duration:CROSS_SHEET_MS,curve:CROSS_SHEET_CURVE,page});
     };
     const tick=()=>{raf=0;measure(false);};
     const measure=(now:boolean,slide?:Parameters<PageGlass['reposition']>[0]['slide'])=>{

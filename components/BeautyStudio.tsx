@@ -2145,7 +2145,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
             </div>
             <div data-beauty-toolbar style={{ flex: '0 1 6rem' }} className="min-h-0 bg-[#080808] flex items-center px-4 gap-2 overflow-x-auto no-scrollbar">
               {BEAUTY_TOOLS.map(t => (
-                <button key={t.id} onClick={() => pickTool(t.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                <button key={t.id} onClick={() => pickTool(t.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                   <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-[background-color,color,transform] ${tool === t.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40'}`}>
                     <Icon name={t.icon} className="text-lg" fill={tool === t.id} />
                   </div>

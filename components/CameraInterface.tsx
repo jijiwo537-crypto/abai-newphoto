@@ -8,7 +8,7 @@ import { nativeCamera, lutFileName, RAW_PROTECT_EV, stampDateOnto, rawDevelopPre
 import { camRoll, changeRoll, fillThumbs, forgetShot, loadCamRoll, onRoll, rollVersion } from '../utils/cameraRoll';
 import { onShotNews, resumeShots, shotLine, takeShot, type ShotPlan } from '../utils/cameraShots';
 import { photoLibrary } from '../utils/nativeGallery';
-import { systemAlert, closeSystemAlert } from '../utils/nativeGlass';
+import { systemAlert, closeSystemAlert, glassTip } from '../utils/nativeGlass';
 import { lutMaxAmount, lutDefaultAmount } from '../utils/photoFx';
 import { batchCap } from '../utils/batchLimit';
 import { haptic, dialHaptic } from '../utils/haptics';
@@ -253,14 +253,25 @@ const askedSettings = new Set<string>();
 export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutList, onImportNew }) => {
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
   /** 上方的提示。stay＝狀況還在就一直顯示（沒有權限、相機被別的 App 用走）；settings＝附一顆「打開設定」 */
-  /* 相機裡不顯示任何文字提示（使用者 12/31）。只有要去「設定」開權限時跳系統提示框；
+  /* 出狀況時觀景窗上緣一行字的玻璃膠囊，2 秒自己消失（使用者 12/31 選的字）。橫拿時跟著轉到拿起來的上緣。
+     trouble：相機現在為什麼不能用（被別的 App 用走、太燙）；這時按快門就再說一次原因 */
+  const troubleRef = useRef('');
+  const tipTurnRef = useRef(0);
+  const editingRef = useRef(false);
+  const cameraTip = useCallback((text: string) => {
+    const box = document.querySelector('[data-camera-root] .rounded-camera')?.getBoundingClientRect(); if (!box || editingRef.current) return;
+    const angle = tipTurnRef.current, off = 12 + 17;
+    void glassTip(text, angle === 90 ? { x: box.right - off, y: box.top + box.height / 2, angle } : angle === -90 ? { x: box.left + off, y: box.top + box.height / 2, angle } : { x: box.left + box.width / 2, y: box.top + off });
+  }, []);
+  useEffect(() => () => { void glassTip(''); }, []);
+  /* 要去「設定」開權限時跳系統提示框；
      相機權限每次進來都問（沒有它整頁不能用），相簿、定位這一次開 App 只問一次 */
   const askSettings = useCallback(async (message: string, once = false) => {
     if (once) { if (askedSettings.has(message)) return; askedSettings.add(message); }
     if (await systemAlert({ message, buttons: [{ id: 'cancel', title: '取消' }, { id: 'open', title: '開啟設定' }] }) === 'open') void photoLibrary().then(p => p?.openSettings()).catch(() => {});
   }, []);
   useEffect(() => () => { void closeSystemAlert(); }, []);
-  qaExpose({ cameraState: (d: any) => cameraStateRef.current(d), cameraAsk: askSettings });
+  qaExpose({ cameraState: (d: any) => cameraStateRef.current(d), cameraAsk: askSettings, cameraNews: (n: any) => shotNewsRef.current(n), cameraTip });
   /* 相機相簿：唯一的一份在 utils/cameraRoll，這裡只照著顯示（排隊沖好的照片會自己加進來） */
   loadCamRoll();
   const rollNow = useSyncExternalStore(onRoll, rollVersion);
@@ -556,6 +567,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const [uiTurns, setUiTurns] = useState(0);
   const uiTurnsRef = useRef(0); uiTurnsRef.current = uiTurns;
   const uiAngle = uiTurns === 1 ? 90 : uiTurns === 3 ? -90 : 0;
+  tipTurnRef.current = uiAngle; editingRef.current = !!editingPhoto;
   /* 柔光、朦朧、右下角的相機按鈕：原生玻璃（跟構圖的翻轉那幾顆同一種），大小、圖示、震動都照網頁那幾顆 */
   const fxRowRef = useRef<HTMLDivElement>(null), fxNative = useNativeOver('cam-fx', false, activeControl === 'effects', () => fxRowRef.current);
   const looksRef = useRef<HTMLDivElement>(null), looksNative = useNativeOver('cam-looks', false, true, () => looksRef.current);
@@ -722,7 +734,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
              } catch (e) {
                 if (mounted) {
                   const denied = (e as DOMException)?.name === 'NotAllowedError';
-                  if (denied) void askSettings('未開啟相機權限');
+                  if (denied) void askSettings('未開啟相機權限'); else cameraTip('相機無法使用');
                 }
              }
         }
@@ -1050,7 +1062,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       const shot = takeShot({ flash: o.flash ? 'on' : 'off', raw: o.raw, turns, plan });   // 先叫鏡頭拍，畫面上的東西後面再動（先動的話快門會晚一格）
 
       try { await shot; }
-      catch { /* 沒拍成：快門恢復就能再按，畫面上不顯示字 */ }
+      catch (e: any) { cameraTip(troubleRef.current || (e?.code === 'disk_full' ? '手機空間不足' : '沒拍到，再拍一次')); }
       return;
     }
     const video = videoEl;
@@ -1088,6 +1100,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       }
       // 選的處理流程不能用時，絕不偷偷存下沒處理過的原始畫面：濾鏡和特效會整個不見
       if (captureSource === video) {
+        cameraTip('沒拍到，再拍一次');
         return;
       }
 
@@ -1167,6 +1180,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       });
     } catch {
       /* 相機或編碼器失敗時不要把 rejection 丟到全域；不新增黑圖，直接恢復快門。 */
+      cameraTip('沒拍到，再拍一次');
     } finally {
       /* 任一步驟失敗或逾時都會走到這裡：熄燈、解鎖快門與整個介面。 */
       setTorch(false);
@@ -1191,14 +1205,24 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const restartedAtRef = useRef(-1e9);
   const cameraStateRef = useRef<(d: any) => void>(() => {});
   cameraStateRef.current = d => {
+    if (d?.state === 'running') { troubleRef.current = ''; return; }
+    if (d?.state === 'interrupted') {
+      const why = d.reason === 'in-use' ? '其他 App 正在用相機' : d.reason === 'hot' ? '手機太燙，休息一下' : '';
+      if (why) { troubleRef.current = why; cameraTip(why); }
+      return;
+    }
     if (d?.state !== 'stopped') return;
     if (performance.now() - restartedAtRef.current > 10_000) { restartedAtRef.current = performance.now(); setCamRestart(n => n + 1); }
-
+    else { troubleRef.current = '相機無法使用'; cameraTip('相機無法使用'); }
   };
   /* 後製排隊時發生的事 */
-  useEffect(() => onShotNews(n => {
+  const shotNewsRef = useRef<(n: string) => void>(() => {});
+  shotNewsRef.current = n => {
     if (n === 'album-denied') void askSettings('未開啟相簿權限', true);
-  }), [askSettings]);
+    else if (n === 'full') cameraTip('手機空間不足');
+    else if (n === 'album') cameraTip('儲存失敗');
+  };
+  useEffect(() => onShotNews(n => shotNewsRef.current(n)), []);
 
   /* 專業模式開著時：原生相機畫在網頁底下，觀景窗那一塊挖成透明；實體按鈕（音量鍵、相機控制）當快門 */
   useEffect(() => {
@@ -1226,6 +1250,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
       if (!alive) return;
       try {
         /* 一次就用要拍的設定開（RAW、現在的倍率）：開好之後再改設定，觀景窗會頓一下 */
+        troubleRef.current = '';
         const info = await cam.start({ position: facingMode === 'user' ? 'front' : 'back', ...rect(), lut: proOptsRef.current.lut, amount: proOptsRef.current.amount, proRAW: true, rawMode: true, uiZoom: zoomNow() });
         if (alive) {
           setNativeFlash(!!info?.flash);

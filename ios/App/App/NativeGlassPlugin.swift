@@ -755,6 +755,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "systemAlert", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "closeSystemAlert", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "alertWords", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "tip", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sliderKnob", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheetFast", returnType: CAPPluginReturnPromise),
@@ -1106,7 +1107,20 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
        按鈕記的是「在整排頁面裡的位置」，系統每捲一格就在同一格把按鈕擺過去 → 永遠跟頁面、分割線一起動，不必等網頁算好再送過來 */
     private var follow: [String: CGPoint] = [:], followLeft: CGFloat = 0, followSeen: [NSKeyValueObservation] = []
     private weak var scroller: UIScrollView?
-    private var scrolledTo: CGFloat { scroller.map { $0.layer.bounds.origin.x } ?? followLeft }
+    /// 欄位升降中：頁面已經先擺在終點、由動畫帶著走，系統的捲動區塊卻還停在舊位置，縮小到不用捲時還會直接被拆掉
+    /// （12/31 使用者錄影：加號一路偏掉，動畫完才彈回來）→ 這段時間照網頁說的終點算，手指真的在捲才照系統的
+    private var slideHold = false, slideTurn = 0
+    private var scrolledTo: CGFloat {
+        guard let s = scroller, s.window != nil else { return followLeft }
+        return slideHold && !s.isTracking && !s.isDecelerating ? followLeft : s.layer.bounds.origin.x
+    }
+    /// 網頁在升降途中不會送沒有 slide 的位置，所以收到就代表走完了（或被手指打斷）
+    private func endSlide(_ box: UIView) {
+        guard slideHold else { return }
+        slideHold = false; slideTurn += 1; ABAISheetClock.shared.stopWaiting()
+        box.subviews.forEach { $0.layer.removeAnimation(forKey: "sheetSlide") }
+        followScroll()
+    }
     private var scrollerRect = CGRect.zero, scrollerTries = 0
     private func fitsScroller(_ s: UIScrollView, _ web: UIView) -> Bool {
         let r = s.convert(s.bounds, to: web), q = scrollerRect
@@ -1582,6 +1596,28 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func closeDialog(_ call: CAPPluginCall) {
         DispatchQueue.main.async { self.dialogView?.dismiss(nil); self.dialogView = nil; call.resolve() }
     }
+    /* 一行字的小膠囊（相機）：系統玻璃，自己出現、自己消失，不擋手指。tip({ text, x, y, angle, ms })：x、y 是中心；text 空的＝馬上收掉 */
+    private var tipView: ABAITip?
+    @objc func tip(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? "", x = call.getDouble("x") ?? 0, y = call.getDouble("y") ?? 0, angle = call.getDouble("angle") ?? 0, ms = call.getDouble("ms") ?? 2000
+        #if DEBUG
+        /* 測試用：現在顯示的字、位置、玻璃有沒有整塊在畫面裡 */
+        if call.getBool("read") == true { DispatchQueue.main.async {
+            guard let t = self.tipView, let web = self.bridge?.webView, t.window != nil else { call.resolve(["text": ""]); return }
+            let r = t.convert(t.bounds, to: web); call.resolve(["text": t.text, "x": r.minX, "y": r.minY, "w": r.width, "h": r.height, "fits": t.fits, "touch": web.superview?.hitTest(t.center, with: nil).map { $0 === t || $0.isDescendant(of: t) } ?? false])
+        }; return }
+        #endif
+        DispatchQueue.main.async {
+            defer { call.resolve(["w": Double(self.tipView?.bounds.width ?? 0), "h": Double(self.tipView?.bounds.height ?? 0)]) }
+            let old = self.tipView; self.tipView = nil
+            guard !text.isEmpty, let web = self.bridge?.webView, let root = web.superview else { old?.leave(); return }
+            let t = ABAITip(text, limit: (abs(angle) == 90 ? web.bounds.height : web.bounds.width) - 48)
+            t.center = web.convert(CGPoint(x: x, y: y), to: root); t.transform = CGAffineTransform(rotationAngle: angle * .pi / 180)
+            old?.removeFromSuperview()   // 連續兩個提示：直接換字，不要疊在一起
+            root.addSubview(t); self.tipView = t; t.enter(quick: old != nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) { [weak self, weak t] in guard let t else { return }; t.leave(); if self?.tipView === t { self?.tipView = nil } }
+        }
+    }
     /* 系統提示框（iOS 26 起是玻璃的那一種）：跟 alert() 長得一樣，但按鈕的字自己決定、不會把網頁停住。
        一定會回答：按了哪一顆回那顆的 id，被程式收掉回空字串 */
     private weak var alertView: UIAlertController?
@@ -1952,7 +1988,10 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
         add(CACurrentMediaTime() + 1)
-        ABAISheetClock.shared.follow(web.layer, duration: duration) { add($0) }
+        ABAISheetClock.shared.follow(web.layer, duration: duration, page: o["page"] as? Bool ?? false) { add($0) }
+        /* 保險：網頁沒有回報走完也要放掉 */
+        let turn = slideTurn
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 1.2) { [weak self, weak box] in guard let self, let box, self.slideTurn == turn else { return }; self.endSlide(box) }
     }
     /// sheetFast({ ms })：欄位升降剛開始 → 讓系統用 120 播
     @objc func sheetFast(_ call: CAPPluginCall) {
@@ -1961,7 +2000,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
             #if DEBUG
             let k = ABAISheetClock.shared
             if call.getBool("reset") == true { k.resetStats(); call.resolve(); return }
-            if call.getBool("read") == true { call.resolve(["found": k.found, "was": Double(k.wanted), "kinds": k.kinds, "tree": k.tree, "late": k.late * 1000, "ios": UIDevice.current.systemVersion, "samples": k.samples.map { [$0.at, Double($0.page), Double($0.plus)] }]); return }
+            if call.getBool("read") == true { call.resolve(["found": k.found, "was": Double(k.wanted), "kinds": k.kinds, "tree": k.tree, "late": k.late * 1000, "ios": UIDevice.current.systemVersion, "samples": k.samples.map { [$0.at, Double($0.page), Double($0.plus), Double($0.base), Double($0.zoom)] }, "pre": k.pre]); return }
             #endif
             if let web = self.bridge?.webView, !UIAccessibility.isReduceMotionEnabled { ABAISheetClock.shared.follow(web.layer, duration: ms / 1000) }
             call.resolve()
@@ -1974,7 +2013,11 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { let qa0 = CACurrentMediaTime(); defer { Self.qaTime("擺按鈕", qa0) }
             if let container = self.groups[group] {
                 let pageGroup=group.hasPrefix("crosspage-page-chrome-v4")
-                if pageGroup, let web = self.bridge?.webView { self.trackScroller(call.getObject("scroller"), web) }
+                if pageGroup, let web = self.bridge?.webView {
+                    if call.getObject("slide") != nil { self.slideHold = true; self.slideTurn += 1 }
+                    self.trackScroller(call.getObject("scroller"), web)
+                    if call.getObject("slide") == nil { self.endSlide(container) }
+                }
                 if pageGroup,let clip { container.setViewportClip(Self.crosspageClipRect(clip)) }
                 var shows: [(UIView,Bool)] = []
                 UIView.performWithoutAnimation {
@@ -2065,7 +2108,7 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         clearCrosspagePanel(); crosspageGlassView?.removeFromSuperview(); crosspageGlassView = nil; crosspageGlassSize = nil
         for v in [crosspageMenuView, menuPanel, dialogView, sheetView] as [UIView?] { v?.layer.removeAllAnimations(); v?.removeFromSuperview() }
         crosspageMenuView = nil; menuPanel = nil; projectMenuToken = nil; dialogView = nil; sheetView = nil
-        removePlanCTA(); sliderKnobView.removeFromSuperview()
+        removePlanCTA(); sliderKnobView.removeFromSuperview(); tipView?.removeFromSuperview(); tipView = nil
     }
     /// 測試用：這個外掛現在還有幾塊畫面掛在網頁旁邊
     static var qaLeft: Int { live?.qaLayers ?? -1 }
@@ -3349,4 +3392,30 @@ final class ABAICircleRim: UIView {
         let p = UIBezierPath(), e = 7.28; for s in [1.0, -1.0] { p.move(to: CGPoint(x: 9 - e, y: 9 - e * s)); p.addLine(to: CGPoint(x: 9 + e, y: 9 + e * s)) }
         p.lineWidth = 2.1; p.lineCapStyle = .round; UIColor.white.setStroke(); p.stroke()
     }.withRenderingMode(.alwaysOriginal)
+}
+
+/// 一行字的玻璃膠囊（NativeGlassPlugin.tip）。玻璃用「效果從無到有」出現，這是系統玻璃正規的淡入方式（直接改透明度玻璃會先變成一塊灰）
+final class ABAITip: UIView {
+    private let glass: UIVisualEffectView, label = UILabel(), effect: UIVisualEffect?
+    init(_ text: String, limit: CGFloat) {
+        glass = ABAIGlass.view(radius: 17, interactive: false, dark: true); effect = glass.effect
+        super.init(frame: .zero)
+        label.text = text; label.font = .systemFont(ofSize: 13, weight: .semibold); label.textColor = .white; label.textAlignment = .center
+        label.numberOfLines = 1; label.adjustsFontSizeToFitWidth = true; label.minimumScaleFactor = 0.8
+        let w = min(limit, ceil(label.intrinsicContentSize.width) + 32)
+        bounds = CGRect(x: 0, y: 0, width: w, height: 34); glass.frame = bounds; label.frame = bounds.insetBy(dx: 16, dy: 0)
+        addSubview(glass); glass.contentView.addSubview(label); isUserInteractionEnabled = false
+    }
+    required init?(coder: NSCoder) { nil }
+    var text: String { label.text ?? "" }
+    /// 整句放得下、沒有縮小也沒有變成「…」
+    var fits: Bool { label.intrinsicContentSize.width <= label.bounds.width + 0.5 }
+    func enter(quick: Bool) {
+        if quick { return }
+        glass.effect = nil; label.alpha = 0
+        UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut) { self.glass.effect = self.effect; self.label.alpha = 1 }
+    }
+    func leave() {
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) { self.glass.effect = nil; self.label.alpha = 0 } completion: { _ in self.removeFromSuperview() }
+    }
 }

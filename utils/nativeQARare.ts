@@ -69,8 +69,14 @@ export function rareSteps(q: Kit): { id: string; name: string; run: () => Promis
         say(yes.words.join() === '取消,好' && yes.answer === 'true' && no.answer === 'false' && gone.answer === 'false' && one.words.join() === '好' && one.answer === '完', `網頁自己跳的框：按鈕「${yes.words.join('／')}」「${one.words.join()}」，按好＝${yes.answer}、按取消＝${no.answer}、框被收掉＝${gone.answer}（不會閃退）`); for (const [n, text, confirm] of [['10-系統框一句話', '影片讀取失敗', false], ['11-系統框多行', '有2張無法處理，已略過\n其餘6張照常加入：\nIMG_0001.HEIC\nIMG_0002.HEIC', false], ['12-系統框要確認', '刪除這 3 張照片？', true]] as const) { await qa.sampleAlert({ text, confirm }); await shot(n, 500); await qa.sampleAlert({}); await q.sleep(200); } });
       await part('相機提示', async () => {
         const b = document.querySelector<HTMLElement>('[data-home-tile="camera"]'); if (!b) throw Error('找不到相機'); b.click(); await wait(() => document.querySelector('button[aria-label="拍照"]'), 15000); await q.sleep(2000); if (!x.cameraState || !x.cameraAsk) throw Error('沒有接到');
-        const words = () => Array.from(document.querySelectorAll<HTMLElement>('[data-camera-root] [role="status"]')).filter(e => e.getClientRects().length).length;
-        x.cameraState({ state: 'interrupted', reason: 'in-use' }); await shot('30-相機短提示', 500); say(words() === 0, '30：拍不成、被別的 App 用走時不顯示字'); x.cameraState({ state: 'interrupted', reason: 'hot' }); await shot('31-相機長提示', 500); say(words() === 0, '31：手機太燙時不顯示字');
+        const glass: any = await nativePlugin<any>('NativeGlass'), tip = async () => (await glass.tip({ read: true })) as any, box = () => document.querySelector('[data-camera-root] .rounded-camera')!.getBoundingClientRect();
+        const news = async (n: string, go: () => void, want: string) => { go(); await q.sleep(450); const t = await tip(), b = box(); await full(n);
+          say(t.text === want && t.fits && t.h === 34 && !t.touch && Math.abs(t.y - b.top - 12) < .6 && Math.abs(t.x + t.w / 2 - b.left - b.width / 2) < .6, `${n}：「${t.text}」一行放得下、在觀景窗上緣置中（往下 ${(t.y - b.top).toFixed(1)}、寬 ${Number(t.w).toFixed(0)}）、不擋手指`);
+          await q.sleep(2400); say(!(await tip()).text, `${n}：自己消失`); };
+        const state = (d: any) => () => x.cameraState(d);
+        await news('30-被別的App用走', state({ state: 'interrupted', reason: 'in-use' }), '其他 App 正在用相機'); await news('31-太燙', state({ state: 'interrupted', reason: 'hot' }), '手機太燙，休息一下'); state({ state: 'running' })();
+        await news('33-空間不足', () => x.cameraNews('full'), '手機空間不足'); await news('34-沒存進相簿', () => x.cameraNews('album'), '儲存失敗'); await news('35-沒拍成', () => x.cameraTip('沒拍到，再拍一次'), '沒拍到，再拍一次'); await news('36-打不開', () => x.cameraTip('相機無法使用'), '相機無法使用');
+        x.cameraNews('plain'); await q.sleep(300); say(!(await tip()).text, '沒套到濾鏡：照原本不顯示'); x.cameraTip('手機空間不足'); await q.sleep(100); x.cameraTip('儲存失敗'); await q.sleep(400); say((await tip()).text === '儲存失敗', '連續兩個提示：直接換成新的，不疊在一起');
         void x.cameraAsk('未開啟相機權限'); await boxed('32-相機沒有權限', ['未開啟相機權限', '開啟設定'], 'cancel');
         document.querySelector<HTMLElement>('button[aria-label="返回主頁"]')?.click(); await q.sleep(1500);
       });
@@ -91,5 +97,19 @@ export function rareSteps(q: Kit): { id: string; name: string; run: () => Promis
     } finally { delete w.__abaiQAExpose; await q.backHome(); }
     return out();
   };
-  return [{ id: 'autoHint', name: '遮色片、藝術效果：找不到主體／人物時有提示、介面不閃', run: autoHint }, { id: 'rareShots', name: '把少見的提示和畫面都拍下來（給使用者挑）', run: rareShots }];
+  /** 圓形按鈕置中：編輯、創意拼圖（跨頁拼圖在 crossPlusGlue） */
+  const roundCells = async (): Promise<Out> => {
+    const { say, out } = bag(), { toolCells } = await import('./nativeQAOver'), tap = async (sel: string, ms = 900) => { const e = seen(sel)[0]; if (!e) throw Error(`找不到 ${sel}`); e.click(); await q.sleep(ms); };
+    try {
+      const f = await q.photos(2); (window as any).__abaiQAFiles = () => f.slice(0, 1); q.enter('edit'); await q.settle(); await q.sleep(2500);
+      await tap('[data-edit-tab="adjust"]'); await toolCells(say, '編輯・調節', 'cell-adjust'); await tap('[data-edit-tab="mask"]'); await toolCells(say, '編輯・遮色片種類'); await tap('[data-mask-type="radial"], [data-mask-type]', 1500); await toolCells(say, '編輯・遮色片調節', 'cell-mask'); if (seen('[data-mask-mode]').length) { await tap('[data-mask-mode]'); await toolCells(say, '編輯・遮色片參數'); }
+      await tap('[data-edit-tab="effects"]', 1500); let n = 0; for (const c of seen('[data-fx-tool]').map(e => e.dataset.fxTool!)) { if (c === 'fxNone') continue; seen(`[data-fx-tool="${c}"]`)[0]?.click(); await q.sleep(500); const pen = seen(`[data-fx-tool="${c}"] [aria-label="調整細項"]`)[0]; if (!pen) continue; pen.click(); await q.sleep(500); await toolCells(say, `編輯・特效「${c}」細項`, n ? '' : 'cell-fx'); n++; seen('.tool-cell')[0].parentElement!.querySelector<HTMLElement>('button:not(.tool-cell)')!.click(); await q.sleep(400); }
+      say(n >= 4, `編輯・特效細項：看了 ${n} 種`); await tap('[data-edit-tab="beauty"]', 3000); await toolCells(say, '編輯・人像', 'cell-beauty');
+      await q.backHome(); await q.sleep(600); (window as any).__abaiQAFiles = () => f; q.enter('collage'); await q.settle(); await q.sleep(2500); await tap('[data-creative-tab="objedit"]', 1200); if (!seen('[data-edit-tab="tune"]').length) { const st = seen('[data-creative-stage]')[0], r = st.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height * .3, at = document.elementFromPoint(x, y)!; for (const t of ['pointerdown', 'pointerup']) at.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerType: 'touch', pointerId: 31, isPrimary: true })); (at as HTMLElement).click?.(); await q.sleep(900); }
+      if (!seen('[data-edit-tab="tune"]').length) throw Error('創意拼圖沒有調節：' + seen('[data-edit-tab]').map(e => e.dataset.editTab).join()); await tap('[data-edit-tab="tune"]'); await toolCells(say, '創意拼圖・調節', 'cell-collage');
+      await tap('[data-edit-tab="effect"]', 1200); let pen: HTMLElement | undefined; for (const e of seen('[data-fx-card]')) { e.click(); await q.sleep(300); pen = seen('[data-fx-card] [aria-label="調整細項"]')[0]; if (pen) break; } if (!pen) throw Error('創意拼圖沒有特效細項'); pen.click(); await q.sleep(500); await toolCells(say, '創意拼圖・特效細項');
+    } catch (e: any) { say(false, `出錯：${String(e?.message ?? e)}`); } finally { delete (window as any).__abaiQAFiles; await q.backHome(); }
+    return out();
+  };
+  return [{ id: 'roundCells', name: '編輯、創意拼圖：圓形按鈕和名稱在那一排正中間', run: roundCells }, { id: 'autoHint', name: '遮色片、藝術效果：找不到主體／人物時有提示、介面不閃', run: autoHint }, { id: 'rareShots', name: '把少見的提示和畫面都拍下來（給使用者挑）', run: rareShots }];
 }

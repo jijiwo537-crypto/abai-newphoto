@@ -40,7 +40,7 @@ test('layout edit is fixed and top-aligned while the creation picker remains scr
   assert.match(edit,/w-full min-w-0 space-y-4/);
   const ratio=source.slice(source.indexOf('data-page-ratio-panel'),source.indexOf("{activeTab === 'color'"));
   // 12/28：使用者要比例那一排往上移，兩排拉開
-  assert.match(ratio,/space-y-\[23px\]/);assert.match(ratio,/p-1 py-3 rounded-xl border/);
+  assert.match(ratio,/space-y-\[14px\]/);assert.match(ratio,/p-1 py-3 rounded-xl border/);
   // The user replaced the old orientation grid with a draggable native segment.
   // Verify the two original orientation actions survive and the native anchor
   // reflects the selected state rather than asserting obsolete grid styling.

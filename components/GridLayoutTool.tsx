@@ -489,7 +489,7 @@ useEffect(() => {
    隨手加一個新名字它並不在字型裡，畫面上就會直接顯示成那串英文字。
    形狀本來就有現成的向量路徑，畫出來還比圖示更清楚。 */
 const toolBtn = (id: string, label: string, icon: string | React.ReactNode, active: boolean, adjusted: boolean, onClick: () => void) => (
-  <button key={id} onClick={onClick} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+  <button key={id} onClick={onClick} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
     {/* 按下去的回饋：只是稍微放大一點點，別的都不動。
         不用「放大到跟選中一樣大（1.10）＋ 150ms 的 transition-all」——
         那一圈是 40px，1.10 等於上下各長 2px，而且是慢慢脹上去的；
@@ -7398,7 +7398,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       pagesColRef.current?.dispatchEvent(new Event('abai-preview-transform'));
       if (glide && moveShell) {
         const plus = addPageBtnRef.current, now = plus?.getBoundingClientRect(), was = glide.plus;
-        slidePageControls(glide.controls);
+        slidePageControls(glide.controls, Math.abs(boxOf(moveShell).width - glide.from.width) > .5);
         startSheetMove(moveShell, glide.from, plus && was && now ? [{ el: plus, dx: was.left + was.width / 2 - now.left - now.width / 2, dy: was.top + was.height / 2 - now.top - now.height / 2 }] : [], () => {
           setPagesVisual(pagesModeRef.current);
           positionPageCtls(); refreshPageControls();
@@ -13266,7 +13266,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   // The earlier editor used around 304pt. Allocate only what the active tool needs.
   const crossSheetHeight = (panel: string, tab: string, sub: string, text: boolean) => {
     const body = panel==='media'?150:panel==='layers'?225:
-      tab==='ratio'?182:tab==='layout'?258:tab==='add'?(sub==='root'?224:268):
+      tab==='ratio'?173:tab==='layout'?258:tab==='add'?(sub==='root'?224:268):
       tab==='color'?(colorSub!=='bg'?228:patternType==='none'?275:304):
       tab==='adjust'?(text?316:304):
       tab==='motion'?304:290;
@@ -16125,7 +16125,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             ))}
 
             {activeTab === 'ratio' && (
-              <div data-page-ratio-panel="1" className="w-full min-w-0 mx-auto space-y-[23px] animate-in fade-in duration-300">
+              <div data-page-ratio-panel="1" className="w-full min-w-0 mx-auto space-y-[14px] animate-in fade-in duration-300">
                 <div className="cross-ratio-segment cross-native-segment" data-cross-segment="ratio">
                   {RATIOS.map((item) => (
                     <button

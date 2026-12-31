@@ -1166,3 +1166,9 @@
 | 開啟設定 | Open Settings |
 | 未開啟相簿權限 | Photos access is off |
 | 未開啟定位權限 | Location access is off |
+| 沒拍到，再拍一次 | Not captured. Try again |
+| 手機空間不足 | Not enough storage |
+| 手機太燙，休息一下 | iPhone is too hot |
+| 其他 App 正在用相機 | Camera in use by another app |
+| 相機無法使用 | Camera unavailable |
+| 儲存失敗 | Couldn’t save |

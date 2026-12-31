@@ -849,3 +849,8 @@ input[type=range][data-held="1"]::-webkit-slider-thumb { transform: scale(1.15) 
 /* 換成原生玻璃的按鈕（見 utils/nativeOver.ts）：網頁那幾顆只負責排版和接指令，看不見。
    字一律用粗體量寬度：選到哪一顆，整排的寬度都不變 */
 [data-native-over] [data-over-id]{opacity:0!important;transition:none!important;font-weight:700!important}
+
+/* 圓形按鈕＋名稱（編輯、創意拼圖、跨頁拼圖的調節／特效細項／遮色片／人像／樣式）：
+   「有調過」的小白點不佔位置，圖示和名稱當成一組放在這一格正中間；1.33px（4 個實體像素）是中文字下面那一點空白的補償 */
+.tool-cell { position: relative; top: 1.3333px; }
+.tool-cell > :last-child { position: absolute; left: 50%; margin-left: -2px; top: calc(100% + 4px); }

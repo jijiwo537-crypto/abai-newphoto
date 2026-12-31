@@ -11507,7 +11507,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             </button>
           )))}
           {tabPanel('adjust', () => ADJUST_TOOLS.map(tool => (
-            <button key={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+            <button key={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
               <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={tool.icon} className="text-lg" fill={activeToolId === tool.id} /></div>
               <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
               <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11586,7 +11586,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2"></div>
                 {SOFT_LIGHT_TOOLS.map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={effectDetailIcon(tool.label, tool.icon)} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
                         <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11606,7 +11606,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2"></div>
                 {LEAK_TOOLS.map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={effectDetailIcon(tool.label, tool.icon)} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
                         <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11626,7 +11626,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2"></div>
                 {HALATION_TOOLS.map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={effectDetailIcon(tool.label, tool.icon)} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
                         <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11641,7 +11641,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2" />
                 {(FX_TOOLS[activeFxId] || []).map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={'w-10 h-10 rounded-full flex items-center justify-center transition-all ' + (activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10')}><Icon name={tool.icon} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={'text-[9px] font-bold tracking-tighter whitespace-nowrap ' + (activeToolId === tool.id ? 'text-white' : 'text-white/20')}>{tool.label}</span>
                         <div className={'w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ' + (isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50')} />
@@ -11654,7 +11654,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             if (maskPicking || !maskHasAny || maskDeselected) return (
               <div data-mask-types className="flex items-center gap-2">
                 {MASK_TYPES.filter(([t]) => !isAutoMask(t) || autoMaskSupported()).map(([t, label]) => (
-                  <button key={t} data-mask-type={t} onClick={() => addMask(t)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                  <button key={t} data-mask-type={t} onClick={() => addMask(t)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                     <div className="w-10 h-10 rounded-full flex items-center justify-center transition-all bg-white/5 text-white/40 group-hover:bg-white/10"><MaskGlyph k={t} /></div>
                     <span className="text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap text-white/20">{label}</span>
                     <div className="w-1 h-1 mt-0.5" />
@@ -11663,7 +11663,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               </div>
             );
             const toolBtn = (id: string, label: string, glyph: React.ReactNode, on: boolean, onClick: () => void, dim = false, adjusted = false) => (
-              <button key={id} data-mask-tool={id} disabled={dim} onClick={onClick} className={`flex flex-col items-center gap-1 shrink-0 group w-16 ${dim ? 'opacity-30' : ''}`}>
+              <button key={id} data-mask-tool={id} disabled={dim} onClick={onClick} className={`tool-cell flex flex-col items-center gap-1 shrink-0 group w-16 ${dim ? 'opacity-30' : ''}`}>
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${on ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}>{glyph}</div>
                 <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${on ? 'text-white' : 'text-white/20'}`}>{label}</span>
                 <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${adjusted ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11687,7 +11687,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               <div className="flex items-center gap-2">
                 {canEdit && (<>
                   <button data-mask-mode={mode} onClick={switchMode} aria-label={mode === 'adjust' ? '切換到編輯遮色片' : '切換到調節'}
-                    className="flex flex-col items-center gap-1 shrink-0 w-12">
+                    className="tool-cell flex flex-col items-center gap-1 shrink-0 w-12">
                     <div className="relative w-10 h-10 rounded-[12px] flex items-center justify-center bg-white/[0.08] text-white">
                       {/* 調節＝橫的調整圖示；編輯＝同一個逆時針轉 90 度（直式），切換時轉過去 */}
                       <span data-mode-icon className="flex transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)]" style={{ transform: mode === 'edit' ? 'rotate(-90deg)' : 'none' }}>
