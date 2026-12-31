@@ -31,6 +31,9 @@ import { PanelWarmup } from './PanelWarmup';
 import { EditBar, EditBarTab, EDIT_BAR_H } from './EditBar';
 import { BeautyStudio, type StudioResult } from './BeautyStudio';
 import type { StudioView, StudioViewApi } from './studioAlign';
+import type { StudioLook } from './StudioLook';
+/** 烤得進色表的調整（只看單一像素的顏色）。陰影、亮部要看附近的明暗，不在裡面 */
+const LOOK_COLOUR = ['brightness', 'exposure', 'contrast', 'whites', 'blacks', 'temp', 'tint', 'sat', 'vib', 'curves', 'hsl', 'grade'];
 import { ColorMatchStudio } from './ColorMatchStudio';
 import { TemplatePanel } from './TemplatePanel';
 import { ComposeStudio, COMPOSE_WARMUP_CLASSES, looksBlank, noteComposeSave } from './ComposeStudio';
@@ -97,6 +100,7 @@ import { buildLocalBase, startLocalBase, makeLocalGain, sampleLocalBase, type Lo
 import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS, withDefaults } from '../utils/editorParams';
 import { selectNatively, selectFailText } from '../utils/subjectSelect';
+import { useHint, HintBody } from './HintPill';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
 import { maskTonePixels, applyBakedCpu, warmMaskTone, MASK_WARM_PARTS } from '../utils/editorMaskPixels';
 import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
@@ -1615,11 +1619,26 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     for (const k of MASK_SNAP_KEYS) next[k] = (m as any)[k];
     return next;
   };
-  const addMask = (type: MaskType) => {
+  /* 主體、人物：先在原地辨識，找到才真的新增並切到調整；找不到就留在原本的畫面，用小膠囊告訴使用者
+     （以前先新增、切畫面，找不到再拿掉退回來：整個介面會閃一下，還多記一步「上一步」） */
+  const autoHint = useHint(), autoPickRef = useRef(0);
+  const cancelAutoPick = () => { autoPickRef.current++; autoHint.clear(); };
+  const pickAutoMask = async (type: MaskType) => {
+    const n = ++autoPickRef.current, id = newMaskId(), kind = type as 'subject' | 'person';
+    autoHint.busy(kind === 'person' ? '正在選取人物' : '正在選取主體');
+    const ok = await buildAutoMask(id, type, null);
+    const why = autoMaskWhy.current.get(id); autoMaskWhy.current.delete(id); autoMaskFailed.current.delete(id);
+    if (n !== autoPickRef.current) { autoMasks.delete(id); return; }
+    if (!ok) { autoHint.say(selectFailText(why ?? '', kind)); return; }
+    autoHint.clear(); addMask(type, id);
+  };
+  const addMask = (type: MaskType, ready?: string) => {
+    if (isAutoMask(type) && !ready) { void pickAutoMask(type); return; }
+    if (!ready) cancelAutoPick();
     const p = paramsRef.current;
     // 還沒畫出來的那一個（選了種類又改選別種）就不留了
     const masks = withActiveStored(p).filter(m => m.maskCreated);
-    const m = freshMask(type, newMaskId());
+    const m = freshMask(type, ready ?? newMaskId());
     const list = [...masks, m];
     const next = loadMask({ ...p, maskShowOverlay: true }, m, list, list.length - 1);
     setMaskPicking(false);
@@ -1628,7 +1647,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     setActiveToolId(MASK_DEFAULT_TOOL[type]);
     hideMaskLive();
     commitMaskParams(next);
-    if (isAutoMask(type)) void buildAutoMask(m.maskId, type, null, true);
   };
   /* ── 自動選取（主體、人物）──
      照片縮到長邊 1536 交給 iOS 的影像分析（原生 subjectMask），拿回灰階遮罩存進 autoMasks（以遮色片編號）。
@@ -1636,7 +1654,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const autoMaskJobs = useRef(new Map<string, Promise<boolean>>());
   /** 分析過但沒找到的：不再自動重試（使用者自己再新增一次才會再分析） */
   const autoMaskFailed = useRef(new Set<string>());
-  const buildAutoMask = (maskId: string, kind: MaskType, img: CanvasImageSource & { width: number; height: number } | null, notify = false): Promise<boolean> => {
+  const autoMaskWhy = useRef(new Map<string, unknown>());
+  const buildAutoMask = (maskId: string, kind: MaskType, img: CanvasImageSource & { width: number; height: number } | null): Promise<boolean> => {
     const running = autoMaskJobs.current.get(maskId);
     if (running) return running;
     const job = (async () => {
@@ -1660,6 +1679,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         autoMasks.set(maskId, bmp);
         /* 遮罩到了：這個遮色片的版本加一（快取失效、重畫）；不記進上一步／下一步 */
         const p = paramsRef.current;
+        if (p.maskId !== maskId && !(p.masks || []).some(m => m.maskId === maskId)) return true;   // 還沒新增（先辨識再新增）
         const bump = (m: MaskSnap) => m.maskId === maskId ? { ...m, maskAutoV: (m.maskAutoV || 0) + 1 } : m;
         const next: any = { ...p, masks: (p.masks || []).map(bump) };
         if (p.maskId === maskId) next.maskAutoV = (p.maskAutoV || 0) + 1;
@@ -1667,10 +1687,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         flushParamsSync();
         return true;
       } catch (e: any) {
-        autoMaskFailed.current.add(maskId);
-        /* 沒選到：把這個遮色片拿掉（右邊清單不會多一顆沒作用的按鈕），再告訴使用者 */
-        if (!img && notify) removeMaskById(maskId);
-        if (!img && notify) window.alert(selectFailText(e, kind as 'subject' | 'person'));
+        autoMaskFailed.current.add(maskId); autoMaskWhy.current.set(maskId, e);
         return false;
       } finally { autoMaskJobs.current.delete(maskId); }
     })();
@@ -1713,18 +1730,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         ov.style.display = 'block';
       } else ov.style.display = 'none';
     }
-  };
-  /** 拿掉指定編號的遮色片（自動選取失敗時用）：是選中的那一個就走一般的刪除，否則從清單裡移掉 */
-  const removeMaskById = (id: string) => {
-    const p = paramsRef.current;
-    if (p.maskId === id) { deleteMask(); return; }
-    const masks = withActiveStored(p);
-    const idx = masks.findIndex(m => m.maskId === id);
-    if (idx < 0) return;
-    const { active } = maskList(p);
-    const rest = masks.filter((_, i) => i !== idx);
-    const na = Math.max(0, Math.min(active > idx ? active - 1 : active, rest.length - 1));
-    commitMaskParams(loadMask(p, rest[na], rest, na));
   };
   const deleteMask = () => {
     uiFirstRef.current = true;
@@ -1812,6 +1817,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     maskDeselectedRef.current = v; setMaskDeselectedState(v); uiFirstRef.current = true; isDirtyRef.current = true;
   };
   useEffect(() => { if (activeCategory !== 'mask') setMaskDeselected(false); }, [activeCategory]);
+  /* 辨識途中離開遮色片、換照片：這一次就不算了 */
+  useEffect(() => cancelAutoPick, [activeCategory, safeIdx]);
   useEffect(() => { setMaskParamOpen(null); }, [activeCategory, params.maskId, params.maskType, maskPicking, maskDeselected]);
   useEffect(() => { if (activeCategory !== 'mask' || maskPicking || maskDeselected) setMaskCapOpen(false); }, [activeCategory, maskPicking, maskDeselected, params.maskId]);
   /* 換選取（或剛新增）的時候，清單裡那一格捲到看得到的地方 */
@@ -7329,7 +7336,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 像素已經讀出來後立即釋放來源畫布。12MP 的一張 RGBA 畫布約 48MB；
        舊版匯出時同時保留多份，iOS 會因此收走 WebGL context。 */
     c.width = 1; c.height = 1;
-    if (geoSource instanceof HTMLCanvasElement && geoSource !== c) {
+    /* 只清自己組出來的那張；呼叫的人傳進來的（人像、仿色帶濾鏡顯示時傳的就是畫布）不能動，他後面還要用 */
+    if (geoSource instanceof HTMLCanvasElement && geoSource !== c && (geoSource as unknown) !== img) {
       geoSource.width = 1; geoSource.height = 1;
     }
 
@@ -9499,16 +9507,40 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      要去的那個工具的介面照常顯示；等它用新照片畫好了，才把蓋著的那張收掉。 */
   const holdForStudio = !!studioHold && studioHold !== activeCategory && (activeCategory === 'beauty' || activeCategory === 'match');
   const studioKeyOf = (k: 'beauty' | 'match') => (k === 'beauty' ? beautyKey : matchKey);
+  /* 套了濾鏡、調節、特效再進人像或仿色：照片帶著它們顯示（使用者 12/31）。工具自己處理的仍是沒套的像素，
+     成品照舊由編輯器套一次，不會套兩次。顏色烤成一張表即時查；要看整張的特效用存檔那一套算完整的（見 utils/studioLookGl） */
+  const lookOn = activeCategory === 'beauty' || activeCategory === 'match' || !!studioHold;
+  const lookKey = useMemo(() => {
+    if (!lookOn) return '';
+    const lut = lutList[selectedLutIdx], film = !!lut?.url && (params.lutAmount ?? 100) !== 0, 
+      /* 遮色片還沒建立、只是「要不要顯示範圍」這種看法上的開關：不影響照片，不算有套東西 */
+      same = (k: string) => k === 'maskShowOverlay' || k.startsWith('mask') && !params.maskCreated || JSON.stringify((params as any)[k]) === JSON.stringify((DEFAULT_PARAMS as any)[k]);
+    const colour = LOOK_COLOUR.some(k => !same(k)), whole = Object.keys(params).some(k => !LOOK_COLOUR.includes(k) && k !== 'lutAmount' && !k.startsWith('raw') && !same(k));
+    return film || colour || whole ? `${whole ? 'full' : 'colour'}|${film ? lut!.id : ''}|${JSON.stringify(params)}` : '';
+  }, [lookOn, params, selectedLutIdx, lutList]);
+  const studioLook = useMemo<StudioLook | null>(() => {
+    if (!lookKey) return null;
+    const p = paramsRef.current, lut = lutList[selectedLutIdx], film = lut && lut.url ? lutDataRef.current[lut.id] : null; if (lut && lut.url && !film) return null;
+    generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, baseCorrectionLutRef.current); const curves = getCurveLuts(p.curves);
+    const cube = bakeColorLut((s, d, w, h) => processPixels(s, d, w, h, p, film ? film.data : null, film ? film.size : 0, baseCorrectionLutRef.current, null, false, curves, null), 65);
+    return { key: lookKey, cube, full: lookKey.startsWith('full') ? c => renderOneCanvas(c as unknown as HTMLImageElement, { ...liveRef.current!, params: paramsRef.current, geo: studioGeoKeyRef.current.geo }) : null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookKey]);
+  const beautyLook = activeCategory === 'beauty' || studioHold === 'beauty' ? studioLook : null, matchLook = activeCategory === 'match' || studioHold === 'match' ? studioLook : null;
+  const beautyLookReady = useCallback((on: boolean) => setLookReady(v => v.beauty === on ? v : { ...v, beauty: on }), []);
+  const matchLookReady = useCallback((on: boolean) => setLookReady(v => v.match === on ? v : { ...v, match: on }), []);
+  /* 有套濾鏡或特效：連「帶著濾鏡的那張」也畫好了才翻過去，不會先閃一下沒套的 */
+  const [lookReady, setLookReady] = useState({ beauty: false, match: false }), looked = !!studioLook;
   const studioShown = (k: 'beauty' | 'match') => (activeCategory === k
-    && (studioPainted[k] === studioKeyOf(k) || studioForce === studioKeyOf(k) || (holdForStudio && !!studioPainted[k])))
+    && ((studioPainted[k] === studioKeyOf(k) && (!looked || lookReady[k])) || studioForce === studioKeyOf(k) || (holdForStudio && !!studioPainted[k])))
     || studioHold === k;
   useEffect(() => {
     if (!holdForStudio || studioInstalling) return;
     const k = activeCategory as 'beauty' | 'match';
     const fresh = (k === 'beauty' ? beautySrc : matchSrc) === activeSrc;
-    if (fresh && studioPainted[k] === studioKeyOf(k)) { studioHoldRef.current = ''; setStudioHold(''); }
+    if (fresh && studioPainted[k] === studioKeyOf(k) && (!looked || lookReady[k])) { studioHoldRef.current = ''; setStudioHold(''); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [holdForStudio, studioInstalling, studioPainted, beautyKey, matchKey, activeSrc, activeCategory]);
+  }, [holdForStudio, studioInstalling, studioPainted, looked, lookReady, beautyKey, matchKey, activeSrc, activeCategory]);
   const studioOnTop = activeCategory === 'beauty' || activeCategory === 'match' ? studioShown(activeCategory) ? activeCategory : '' : '';
   useEffect(() => { if (studioOnTop) window.dispatchEvent(new Event(TOOL_ZOOM_SHOWN)); }, [studioOnTop]);   // 原生縮放那一層換這一頁用
   /** 剛離開、編輯器還沒畫好：工具只留照片（studio-hold），其他介面已經是編輯器的 */
@@ -9521,13 +9553,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }
   const studioGeo = studioGeoKeyRef.current.geo;
   const beautyEl = useMemo(() => (
-    <BeautyStudio key={beautyKey} imageSrc={beautySrc} geo={studioGeo} embedded={beautyEmbed} align={studioAlign} onPainted={beautyPainted}
+    <BeautyStudio key={beautyKey} imageSrc={beautySrc} geo={studioGeo} embedded={beautyEmbed} align={studioAlign} look={beautyLook} onLookReady={beautyLookReady} onPainted={beautyPainted}
       onCancel={studioNoop} onHome={studioNoop} onImportNew={studioNoop} onSendToEditor={studioNoop} />
-  ), [beautyKey, beautySrc, studioGeo, beautyEmbed, studioNoop, studioAlign, beautyPainted]);
+  ), [beautyKey, beautySrc, studioGeo, beautyEmbed, studioNoop, studioAlign, beautyPainted, beautyLook, beautyLookReady]);
   const matchEl = useMemo(() => (
-    <ColorMatchStudio key={matchKey} canUndoHost={historyIndex > 0} canRedoHost={historyIndex < history.length - 1} imageSrc={matchSrc} geo={studioGeo} embedded={matchEmbed} align={studioAlign} onPainted={matchPainted}
+    <ColorMatchStudio key={matchKey} canUndoHost={historyIndex > 0} canRedoHost={historyIndex < history.length - 1} imageSrc={matchSrc} geo={studioGeo} embedded={matchEmbed} align={studioAlign} look={matchLook} onLookReady={matchLookReady} onPainted={matchPainted}
       onCancel={studioNoop} onHome={studioNoop} onImportNew={studioNoop} />
-  ), [matchKey, matchSrc, studioGeo, matchEmbed, studioNoop, studioAlign, matchPainted, historyIndex, history.length]);
+  ), [matchKey, matchSrc, studioGeo, matchEmbed, studioNoop, studioAlign, matchPainted, matchLook, matchLookReady, historyIndex, history.length]);
 
   /** 模板與疊圖層分頁：滑桿列與小分類列都收起來，整塊控制區給它自己的面板 */
   /** 前後對比鍵。float：浮在預覽右下角（單張；批量時滑桿列收起來的那幾頁浮在縮圖列上方）；row：批量時放在滑桿那一列的右邊 */
@@ -10839,10 +10871,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             放在照片上緣往下一點的地方（不貼著照片頂邊） */}
         {activeCategory === 'mask' && (() => {
           const mt = params.maskType ?? 'linear';
-          const tip = maskPicking || !maskHasAny ? '選一種遮色片'
+          const tip = autoHint.hint ? <HintBody hint={autoHint.hint} /> : maskPicking || !maskHasAny ? '選一種遮色片'
             : !params.maskCreated ? ({ linear: '在照片上拖曳，拉出線性漸層', radial: '從中心往外拖曳，畫出放射範圍', brush: '在要調整的地方塗抹', color: '點選要選取的顏色', luma: '點選照片，選取那一段亮度' } as Record<string, string>)[mt]
             : mt === 'color' ? '點其他地方可以換一個顏色' : mt === 'luma' ? '點照片可以重新取樣亮度' : '';
-          if (!tip || isInteracting) return null;
+          if (!tip || (isInteracting && !autoHint.hint)) return null;
           // 放在照片下緣往上一點（不貼著照片底邊，也不擋上面的工具列）
           const imgGap = previewFitSize && previewBoxSize.height ? Math.max(0, (previewBoxSize.height - previewFitSize.height) / 2) : 0;
           // 多圖編輯時下緣是縮圖列，提示改放在照片上緣往下一點

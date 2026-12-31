@@ -1,3 +1,5 @@
+import { qaExpose } from '../utils/qaExpose';
+import { StudioLookLayer, type StudioLook, type StudioLookApi } from './StudioLook';
 import { ZoomDriver } from '../utils/zoomDriver';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -94,6 +96,9 @@ interface Props {
   align?: AlignRect | null;
   /** 嵌在編輯器裡：照片第一次真的畫到畫面上了（見 BeautyStudio 的同名參數） */
   onPainted?: () => void;
+  /** 嵌在編輯器裡：目前套的濾鏡、調節、特效（只管顯示，見 StudioLook） */
+  look?: StudioLook | null;
+  onLookReady?: (on: boolean) => void;
   /** 嵌在編輯器裡：編輯器自己還能不能復原、重做 */
   canUndoHost?: boolean;
   canRedoHost?: boolean;
@@ -161,7 +166,7 @@ const toImageData = (img: HTMLImageElement, max: number, from: CanvasImageSource
 
 export const ColorMatchStudio: React.FC<Props> = ({
   imageSrc, onCancel, onHome, onImportNew, referenceSrc: referenceProp = null, onSendToEditor,
-  initialState, onRequestExit, referenceLoading: referenceLoadingProp=false, embedded, align, onPainted, geo,
+  initialState, onRequestExit, referenceLoading: referenceLoadingProp=false, embedded, align, onPainted, geo, look, onLookReady,
  canUndoHost, canRedoHost }) => {
   /* 參考圖庫：很多張、隨時切換、可刪除，離開或換照片都還在（見 utils/matchRefs） */
   const refs = useMatchRefs();
@@ -273,6 +278,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const keepL = isAi(picked) ? 0 : 1;
   /** SA-LUT：第二顆 LUT 與情境圖（逐點混合） */
   const [aiError, setAiError] = useState('');
+  qaExpose({ matchAiError: setAiError });
   /* 兩種做法各記各的強度，直接從「現在選哪個」查出來：切換的那一格，做法和強度一定是同一組。
      以前是先換做法、下一格才補上那個做法的強度，快速來回切時滑桿和照片會一直跳 */
   const [strengths, setStrengths] = useState<Record<string, number>>({});
@@ -376,15 +382,18 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const present = (verify = true) => {
     const gl = glRef.current, cvs = canvasRef.current;
     if (!gl || !cvs) return;
+    /* 拖滑桿途中而且套著濾鏡：看得到的是「帶濾鏡的那張」，直接從顯示卡接著畫過去，底下看不見的這張等停下來再補（少搬一次整張照片） */
+    if (!verify && cvs.width === gl.canvas.width && lookApi.current?.live(gl.canvas)) return;
     if (cvs.width !== gl.canvas.width || cvs.height !== gl.canvas.height) { cvs.width = gl.canvas.width; cvs.height = gl.canvas.height; }
     const g = cvs.getContext('2d');
     if (g) { g.clearRect(0, 0, cvs.width, cvs.height); g.drawImage(gl.canvas, 0, 0); }
     /* 自我檢查：GPU 那張複製過來是空的（WebKit 偶爾會這樣），之後都改用 CPU 畫，馬上重畫一次 */
     /* 原圖本身是透明的（去背 PNG）時畫面空白是正常的，不能當成 GPU 壞掉 */
     const pv = previewRef.current;
-    if (verify && pv && !blankData(pv) && !hasPixels(cvs)) { glBrokenRef.current = true; glReadyRef.current = false; requestAnimationFrame(() => paintRef.current()); }
+    if (verify && pv && !blankData(pv) && !hasPixels(cvs)) { glBrokenRef.current = true; (window as any).__abaiMatchGlWhy = '複製過來是空的'; glReadyRef.current = false; requestAnimationFrame(() => paintRef.current()); }
   };
   const glBrokenRef = useRef(false);
+  const lookShare = useCallback(() => glBrokenRef.current ? null : glRef.current?.canvas ?? null, []);
   /** 還沒仿色（沒選參考圖）時畫布上的樣子：直接把解碼好的原圖縮進去。
       不經過 getImageData —— iPhone 上那一步讀不到像素時（大圖、檔案來源）畫面會整個空掉，
       要等點了參考圖才出現；drawImage 一定畫得出來 */
@@ -424,8 +433,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
   const viewTRef = useRef(viewT);
   /* 縮放手感跟編輯頁同一套：最小就是剛好放滿、縮過頭有阻力會彈回，放大後單指拖曳有慣性 */
   const zoomNativeOk = useRef(false);
-  const zoomDrv = useRef<ZoomDriver | null>(null);
-  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 8, native: { two: false, canvas: () => canvasRef.current, blocks: '[data-cm-compare],[data-cm-float]', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => zoomRef.current, photo: () => { const b = sg.boxRef.current; return b && b.getClientRects().length ? b : stageRef.current?.querySelector('[data-color-match-zoom] canvas:not(.hidden)') ?? null; }, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  const zoomDrv = useRef<ZoomDriver | null>(null), lookApi = useRef<StudioLookApi | null>(null);
+  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 8, native: { two: false, canvas: () => lookApi.current?.canvas() ?? canvasRef.current, blocks: '[data-cm-compare],[data-cm-float]', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => zoomRef.current, photo: () => { const b = sg.boxRef.current; return b && b.getClientRects().length ? b : stageRef.current?.querySelector('[data-color-match-zoom] canvas:not(.hidden)') ?? null; }, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
   useEffect(() => { const d = zoomDrv.current!; d.tool?.start(); return () => { d.stop(); d.tool?.stop(); }; }, []);
   const ptsRef = useRef(new Map<number, { x: number; y: number }>());
 
@@ -646,7 +655,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
       // 上傳、繪製、顯示要在瀏覽器顯示下一格之前一次做完
       if (glBrokenRef.current) throw new Error('gl copy blank');
       glReadyRef.current = gl.draw(luts[picked] ? picked : 'mkl',strength/100,0,luts[picked] ? keepL : 1);
-    } catch { glReadyRef.current = false; }
+    } catch (e: any) { glReadyRef.current = false; (window as any).__abaiMatchGlWhy = String(e?.message ?? e); }
     if (glReadyRef.current) present();
     setGlReady(glReadyRef.current);
   }, [preview, luts]);
@@ -692,7 +701,8 @@ export const ColorMatchStudio: React.FC<Props> = ({
      CPU 版把事先算好的兩份直接貼上去。兩條路都不經過 React 狀態，按下去才不會慢半拍。 */
   /* 嵌在編輯器裡：按住看的是照片最原始的樣子（跟其他分頁的前後對比同一張），蓋一張畫布在照片上 */
   const originalRef = useOriginalImage(embedded?.getOriginalSrc?.() ?? null);
-  const showSide = (original: boolean) => {
+  const showSide = (original: boolean) => { if (original) lookApi.current?.original(true); drawSide(original); if (!original) lookApi.current?.original(false); };
+  const drawSide = (original: boolean) => {
     const im = originalRef.current, cvs = canvasRef.current;
     /* 嵌在編輯器裡：原圖直接畫在「正在顯示的那張畫布」上 —— 同一個元素、同一個位置。
        不另外蓋一張畫布、用 offsetLeft／offsetTop（整數像素）算位置：照片在 102.5 時就差半個像素，
@@ -1174,6 +1184,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
             className={`${sg.gh ? 'block w-full h-full' : 'max-w-full max-h-full object-contain rounded-sm'} ${ready || phShown ? '' : 'hidden'}`}
           />
           </div>
+          {embedded && <StudioLookLayer look={look ?? null} ready={(ready || phShown) && geoReady} geo={geo} source={canvasRef} share={lookShare} api={lookApi} onReady={onLookReady} onSwap={() => zoomDrv.current?.tool?.sync()} />}
           </div>
         </div>
         {(busy || referenceLoading) && (
@@ -1251,7 +1262,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
         {/* 從主頁進來的：最下面多留的 24px（手機底部的橫條）也是參考圖這一排的黑底，不會露出一塊灰的 */}
         <div data-cm-refs style={embedded ? { flex: '0 1 6rem' } : { flex: '0 1 calc(6rem + 24px)', paddingBottom: 24 }} className="min-h-0 flex items-center px-4 overflow-x-auto no-scrollbar gap-2 bg-[#080808]">
           <button onClick={() => refInputRef.current?.click()} disabled={referenceLoading} data-cm-pickref aria-label="新增參考圖片"
-            className="flex flex-col items-center shrink-0 w-[64px] active:scale-95 transition-transform">
+            className="flex flex-col items-center shrink-0 w-[64px]">
             {/* 跟底下那一排同一個深色、外框是虛線（跟模板的空格子同一款） */}
             <div className="relative w-full h-[76px] rounded-lg border border-dashed border-white/30 bg-white/[0.03] overflow-hidden">
               {refAdding ? <div className="absolute left-1/2 top-[21px] -translate-x-1/2 w-[18px] h-[18px] border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -1268,7 +1279,7 @@ export const ColorMatchStudio: React.FC<Props> = ({
                   onPointerDown={e => refPressStart(r.id, r.url, e)} onPointerMove={refPressMove} onPointerUp={refPressEnd} onPointerCancel={refPressEnd}
                   onContextMenu={e => e.preventDefault()}
                   data-cm-ref={r.id} aria-pressed={on} aria-label="參考圖片（長按可刪除）"
-                  className="block w-full h-full rounded-lg overflow-hidden bg-[#1a1a1a] active:scale-95 transition-transform select-none" style={{ WebkitTouchCallout: 'none' }}>
+                  className="block w-full h-full rounded-lg overflow-hidden bg-[#1a1a1a] select-none" style={{ WebkitTouchCallout: 'none' }}>
                   {/* 格子只用小圖（見 utils/matchRefs 的 thumb）；舊參考圖的小圖還在背景補做時先留底色，不掛 1600 的原圖 */}
                   {r.thumb && <img src={r.thumb} alt="" draggable={false} className="w-full h-full object-cover pointer-events-none" />}
                   {on && <div className="absolute inset-0 rounded-lg border border-white pointer-events-none" />}

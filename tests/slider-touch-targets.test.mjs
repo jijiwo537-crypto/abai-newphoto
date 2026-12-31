@@ -34,7 +34,7 @@ test('lowfi default and filter icon match the requested settings without card bu
 });
 test('全 App 的滑桿：只有一份樣子，一根都沒漏，看得到的線在原來的地方',()=>{
  const css=read('styles.css'),i=css.indexOf('全 App 的滑桿'),all=css.slice(i);
- assert.ok(i>0);assert.match(all,/input\[type=range\] \{ --thumb-w: 15\.2px !important/);
+ assert.ok(i>0);assert.match(all,/input\[type=range\] \{ --thumb-w: 13\.5px !important; --thumb-h: 13\.5px/);
  assert.match(all,/::-webkit-slider-thumb \{[^}]*width: var\(--thumb-w\) !important; height: var\(--thumb-h\) !important/);
  assert.match(all,/dense \{ left: 9px !important; width: calc\(100% - 18px\)/);assert.match(all,/beauty-range \{ left: -7px !important; width: calc\(100% \+ 14px\)/);
  // 底下那條線維持原本的粗細（一般 2、顏色 6）；走過的地方變白的只有循環間隔
@@ -46,7 +46,7 @@ assert.match(all,/data-held=native\]::-webkit-slider-thumb \{ opacity: 0/);asser
  const k=read('utils/sliderKnob.ts'),t=read('utils/sliderTouch.ts');assert.match(t,/holdKnob\(el\)/);assert.match(t,/releaseKnob\(el\)/);assert.match(k,/phase: 'up' \}\)\.then/);
  assert.match(read('components/Icon.tsx'),/reset_look:/);assert.match(read('components/GridLayoutTool.tsx'),/name="reset_look"/);
  // 原生面板同一組尺寸
- assert.match(read('ios/App/App/ABAICollagePanels.swift'),/loop: CGFloat = 19, plain: CGFloat = 15\.2/);assert.match(read('ios/App/App/ABAICollagePanels.swift'),/backgroundColor = ABAIUI\.iconOff; track\.layer\.cornerRadius = 1/);
+ assert.match(read('ios/App/App/ABAICollagePanels.swift'),/loop: CGFloat = 19, plain: CGFloat = 13\.5/);assert.match(read('ios/App/App/ABAICollagePanels.swift'),/backgroundColor = ABAIUI\.iconOff; track\.layer\.cornerRadius = 1/);
  assert.match(read('ios/App/App/ABAIColorPicker.swift'),/thumb = ABAISliderKnob\(\)/);
 });
 test('構圖的角度、梯形只有震動沒有聲音，每顆按鈕都有震動；拼圖的照片編輯滑桿左右對稱',()=>{

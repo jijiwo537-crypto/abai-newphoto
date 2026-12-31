@@ -1,5 +1,6 @@
 import { shellSteps } from "./nativeQAShell";
 import { zoomSteps } from "./nativeQAZoom";
+import { rareSteps } from "./nativeQARare";
 import { QA_BACKUP, isProtect, protectOrder } from "./qaProtect";
 import { IS_QA_APP } from "./appVariant";   // 獨立測試 App 裡沒有使用者的作品，留下的草稿都是測試自己的
 import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
@@ -779,7 +780,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^zoomFeel-edit$/, [C + 'ImageEditor.tsx'], CORE], [/^zoomFeel-beauty$/, [C + 'BeautyStudio.tsx'], CORE], [/^zoomFeel-match$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^zoomFeel-art$/, [C + 'ArtStudio.tsx'], CORE], [/^zoomFeel-dot$/, [C + 'DotArtStudio.tsx'], CORE], [/^zoomHero$/, [C + 'ImageEditor.tsx', C + 'BeautyStudio.tsx', C + 'ColorMatchStudio.tsx'], CORE],
   [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
-  [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
+  [/^(camera|camGlass)/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
   /* 12/22：創意拼圖整張改由原生照片層畫 → 那一組原生程式改了也要重跑 */
   [/^(collage|creative|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|nativeComposeAnim|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video', 'layer']],
@@ -3086,6 +3087,12 @@ async function scenarioPro(run: string) {
       return { ok, detail: lines.join('；') }; } },
     { id: 'cameraBurst', name: '相機：連拍 5 張（濾鏡＋日期＋原始檔）、快門多快能再按、觀景窗不卡', run: cameraBurst },
     { id: 'cameraKeep', name: '相機：拍完立刻關掉也不會丟、小圖跟成品同構圖（橫拿、小框、前鏡頭）', run: cameraKeep },
+    { id: 'camGlass', limitSec: 90, name: '相機：柔光、朦朧、右下角按鈕是原生玻璃（大小位置不變、按得到、會跟著轉、不殘留）', run: async (): Promise<StepOut> => {
+      const { nativeCamera } = await import('./nativeCamera'); if (!(await (await nativeCamera() as any)?.available?.().catch(() => null))?.available) return { ok: true, skipped: true, detail: '沒有可用的相機' };
+      const { camGlass, overGone } = await import('./nativeQAOver'); const lines: string[] = []; let ok = true; const say = (g: boolean, t: string) => { if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} ${t}`); }, back = async () => { const b = document.querySelector('button[aria-label="返回主頁"]') as HTMLElement | null; if (b) { click(b); await sleep(1500); } };
+      try { click((await waitFor(() => document.querySelector('[data-home-tile="camera"]') as HTMLElement | null, 15000, '主頁的相機按鈕'))!); await waitFor(() => document.querySelector('button[aria-label="拍照"]'), 15000, '快門'); await sleep(2000); await camGlass(say, sleep); await back(); await overGone(say, sleep, 'cam-looks', '回到主頁'); }
+      catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 160)}`); } finally { await back(); }
+      return { ok, detail: lines.join('；') }; } },
     { id: 'cameraUI', name: '相機：從主頁進去真的按快門、拍完馬上離開', run: cameraUI },
     { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
     { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(usable(RAW_RE)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
@@ -7129,7 +7136,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...rareSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   steps.splice(0, steps.length, ...protectOrder(steps, only.length ? steps.filter(x => only.some(o => x.id.startsWith(o))) : steps));
   const total = steps.length * rounds;

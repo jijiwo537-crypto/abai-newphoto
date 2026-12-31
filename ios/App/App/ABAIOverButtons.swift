@@ -6,7 +6,7 @@ import Capacitor
 final class ABAIOverChip: UIView {
     let id: String
     var onTap: ((String) -> Void)?
-    private var on = false
+    private var on = false, turn: Double?
     private let glass: UIVisualEffectView, button = UIButton(type: .custom), row = UIStackView()
     private let icon = UIImageView(), label = UILabel()
 
@@ -30,7 +30,17 @@ final class ABAIOverChip: UIView {
         if frame != f { frame = f }
         let ink = UIColor(white: 1, alpha: CGFloat((s["ink"] as? NSNumber)?.doubleValue ?? 1)); icon.tintColor = ink; label.textColor = ink
         on = (s["on"] as? Bool) == true; button.accessibilityTraits = on ? [.button, .selected] : .button
+        if let t = (s["turn"] as? NSNumber)?.doubleValue { spin(t, (s["turnMs"] as? NSNumber)?.doubleValue ?? 460) }
         setNeedsLayout()
+    }
+    /// 圖示轉正：跟網頁 .cam-rot 同一條曲線、同樣時間；從現在畫面上的角度接著轉
+    private func spin(_ deg: Double, _ ms: Double) {
+        guard deg != turn else { return }
+        let first = turn == nil, l = icon.layer, now = (l.presentation() ?? l).value(forKeyPath: "transform.rotation.z") as? Double ?? 0, to = deg * .pi / 180
+        turn = deg; icon.transform = CGAffineTransform(rotationAngle: to)
+        guard !first, window != nil else { return }
+        let a = CABasicAnimation(keyPath: "transform.rotation.z"); a.fromValue = now; a.toValue = to; a.duration = ms / 1000
+        a.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.9, 0.3, 1); l.add(a, forKey: "turn")
     }
     override func layoutSubviews() {
         super.layoutSubviews(); glass.layer.cornerRadius = bounds.height / 2;
@@ -43,7 +53,7 @@ final class ABAIOverChip: UIView {
     var report: [String: Any] {
         layoutIfNeeded(); let i = icon.superview == nil ? CGRect.zero : icon.convert(icon.bounds, to: self), c = row.convert(row.bounds, to: self)
         return ["id": id, "x": Double(frame.minX), "y": Double(frame.minY), "w": Double(frame.width), "h": Double(frame.height), "on": on,
-                "iconW": Double(i.width), "iconH": Double(i.height), "offX": Double((icon.superview != nil && label.superview == nil ? i.midX : c.midX) - bounds.midX), "offY": Double(c.midY - bounds.midY), "liquid": ABAIGlass.isLiquid]
+                "turn": turn ?? 0, "iconW": Double(i.width), "iconH": Double(i.height), "offX": Double((icon.superview != nil && label.superview == nil ? i.midX : c.midX) - bounds.midX), "offY": Double(c.midY - bounds.midY), "liquid": ABAIGlass.isLiquid]
     }
 }
 
@@ -79,7 +89,7 @@ extension NativeGlassPlugin {
                 guard #available(iOS 27.0, *), let hostView = host.viewIfLoaded, hostView === web || web.isDescendant(of: hostView) else { call.resolve(["ok": false, "why": "這個系統沒有"]); return }
                 box.frame = web.convert(web.bounds, to: hostView)
                 let v = ABAIGlassStrip(items: items.map { .init(id: $0["id"] as? String ?? "", title: $0["title"] as? String ?? "") }, selected: select ?? ids[0], frame: bar, fontSize: font, host: host)
-                v.onPick = tap; made.strip = v; box.addSubview(v)
+                v.centered = call.getBool("center") ?? false; v.onPick = tap; made.strip = v; box.addSubview(v)
                 v.onFit = { ok in call.resolve(ok ? ["ok": true] : ["ok": false, "why": "量不出大小"]) }
             } else { for s in items { let c = ABAIOverChip(s, art: (s["icon"] as? String).flatMap { pic($0) }, font: font, frame: frame(s)); c.onTap = tap; made.chips.append(c); box.addSubview(c) } }
             self.groups[group]?.removeFromSuperview(); self.groups[group] = box; self.buttons[group] = [:]; self.overGroups[group] = made

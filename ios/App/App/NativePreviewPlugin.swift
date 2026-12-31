@@ -174,11 +174,11 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
     }
 
     #if DEBUG
-    static var qaDraw = 0.0, qaWait = 0.0
+    static var qaDraw = 0.0, qaWait = 0.0, qaWaitSum = 0.0, qaGpuSum = 0.0, qaGpuMax = 0.0, qaGpuN = 0.0
     #endif
     func draw(in view: MTKView) {
         #if DEBUG
-        let qa0 = CACurrentMediaTime(); _ = currentDrawable; let qa1 = CACurrentMediaTime(); Self.qaWait = max(Self.qaWait, (qa1 - qa0) * 1000)
+        let qa0 = CACurrentMediaTime(); _ = currentDrawable; let qa1 = CACurrentMediaTime(); Self.qaWait = max(Self.qaWait, (qa1 - qa0) * 1000); Self.qaWaitSum += (qa1 - qa0) * 1000
         defer { Self.qaDraw = max(Self.qaDraw, (CACurrentMediaTime() - qa1) * 1000) }
         #endif
         if inFlight >= 2 { redrawPending = true; statSkips += 1; return }
@@ -338,6 +338,12 @@ final class ABAIMetalView: MTKView, MTKViewDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0 / 60) { self?.onDrawn?(s) }
         } }
         inFlight += 1
+        #if DEBUG
+        buffer.addCompletedHandler { done in
+            let gpu = (done.gpuEndTime - done.gpuStartTime) * 1000
+            DispatchQueue.main.async { Self.qaGpuSum += gpu; Self.qaGpuMax = max(Self.qaGpuMax, gpu); Self.qaGpuN += 1 }
+        }
+        #endif
         buffer.addCompletedHandler { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -729,13 +735,13 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     private func curveTick(_ l: CADisplayLink) {
         let now = l.targetTimestamp
-        if curveLast > 0 { let d = (now - curveLast) * 1000; curveStat["ticks", default: 0] += 1; curveStat["gapMax"] = max(curveStat["gapMax"] ?? 0, d) }
+        if curveLast > 0 { let d = (now - curveLast) * 1000; curveStat["ticks", default: 0] += 1; curveStat["gapMax"] = max(curveStat["gapMax"] ?? 0, d); curveStat[d < 10 ? "g8" : d < 14 ? "g12" : d < 19 ? "g16" : d < 27 ? "g25" : "g33", default: 0] += 1; curveStat["lateMax"] = max(curveStat["lateMax"] ?? 0, (CACurrentMediaTime() - l.timestamp) * 1000); curveStat["dur"] = l.duration * 1000 }
         curveLast = now
         #if DEBUG
         if let c = curve, curvePlayUntil > 0 {
             let t = CACurrentMediaTime()
             if t < curvePlayUntil { let s = t - curvePlayFrom; curveAt = CGPoint(x: c.rect.midX + 14 * CGFloat(sin(s * 4)), y: c.rect.midY - 40 * CGFloat(sin(s * 6))) }
-            else { curvePlayUntil = 0; curveAt = CGPoint(x: c.rect.midX, y: c.rect.midY - 30); var r: [String: Any] = curveStat; r["drawMax"] = ABAIMetalView.qaDraw; r["waitMax"] = ABAIMetalView.qaWait; r["seconds"] = t - curvePlayFrom; curvePlayCall?.resolve(r); curvePlayCall = nil }
+            else { curvePlayUntil = 0; curveAt = CGPoint(x: c.rect.midX, y: c.rect.midY - 30); var r: [String: Any] = curveStat; r["drawMax"] = ABAIMetalView.qaDraw; r["waitMax"] = ABAIMetalView.qaWait; r["waitSum"] = ABAIMetalView.qaWaitSum; r["gpuSum"] = ABAIMetalView.qaGpuSum; r["gpuMax"] = ABAIMetalView.qaGpuMax; r["gpuN"] = ABAIMetalView.qaGpuN; r["seconds"] = t - curvePlayFrom; curvePlayCall?.resolve(r); curvePlayCall = nil }
         }
         #endif
         if curve?.lifted == false { curveStep() }
@@ -745,7 +751,7 @@ public class NativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
         #if DEBUG
         DispatchQueue.main.async {
             guard self.curve != nil else { call.reject("沒有在拖曲線"); return }
-            ABAIMetalView.qaDraw = 0; ABAIMetalView.qaWait = 0; self.curveStat = [:]; self.curveLast = 0; self.curvePlayFrom = CACurrentMediaTime(); self.curvePlayUntil = self.curvePlayFrom + (call.getDouble("seconds") ?? 2); self.curvePlayCall = call
+            ABAIMetalView.qaDraw = 0; ABAIMetalView.qaWait = 0; ABAIMetalView.qaWaitSum = 0; ABAIMetalView.qaGpuSum = 0; ABAIMetalView.qaGpuMax = 0; ABAIMetalView.qaGpuN = 0; self.curveStat = [:]; self.curveLast = 0; self.curvePlayFrom = CACurrentMediaTime(); self.curvePlayUntil = self.curvePlayFrom + (call.getDouble("seconds") ?? 2); self.curvePlayCall = call
         }
         #else
         call.reject("只有測試版有")

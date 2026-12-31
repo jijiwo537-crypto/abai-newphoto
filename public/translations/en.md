@@ -980,6 +980,8 @@
 | 這張照片裡沒有找到人物 | No people found in this photo |
 | 自動選取主體需要 iOS 17 以上 | Automatic subject selection requires iOS 17 or later |
 | 這張照片裡沒有找到明顯的主體 | No clear subject found in this photo |
+| 正在選取主體 | Selecting subject |
+| 正在選取人物 | Selecting people |
 | 一次最多可以匯入 9 個濾鏡檔 | You can import up to 9 filter files at a time |
 | 無法匯入濾鏡 | Couldn't import filter |
 | 有 {0} 個濾鏡檔無法匯入：<br>{1} | {0} filter files couldn't be imported:<br>{1} |

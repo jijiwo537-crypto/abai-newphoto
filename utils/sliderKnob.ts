@@ -12,7 +12,7 @@ export async function warmSliderKnob() {
   try { const p = await nativeGlass(), f = p?.sliderKnob; if (f && ((await f({ phase: 'warm' })) as any)?.shown) send = o => f(o); } catch { /* 舊版 App：用網頁的樣子 */ }
 }
 
-const thumbW = (el: HTMLInputElement) => parseFloat(getComputedStyle(el).getPropertyValue('--thumb-w')) || 15.2;
+const thumbW = (el: HTMLInputElement) => parseFloat(getComputedStyle(el).getPropertyValue('--thumb-w')) || 13.5;
 /** 鈕的中心在網頁的哪裡（跟瀏覽器畫的同一個算法） */
 export const knobCentre = (el: HTMLInputElement) => {
   const r = el.getBoundingClientRect(), t = thumbW(el);

@@ -1,4 +1,5 @@
 
+import { qaExpose } from '../utils/qaExpose';
 import { edgeFadeRef } from '../utils/edgeFade';
 import React, { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
 import { ms as motionMs } from '../utils/motionTimings';
@@ -24,6 +25,7 @@ import { fileSrc } from '../utils/nativeBridge';
 import { processImageFile } from '../utils/imageLoader';
 import { RAW_ACCEPT } from '../utils/fileTypes';
 import {CAMERA_FX_ITEMS} from '../utils/cameraEffects';
+import { useNativeOver } from '../utils/nativeOver';
 import { dateStampText } from '../utils/dateStamp';
 import {preferCameraResolution} from '../utils/cameraPreview';
 
@@ -250,6 +252,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   /** 上方的提示。stay＝狀況還在就一直顯示（沒有權限、相機被別的 App 用走）；settings＝附一顆「打開設定」 */
   const [notice, setNotice] = useState<{ text: string; stay?: boolean; settings?: boolean } | null>(null);
   const setCaptureNotice = useCallback((text: string, o: { stay?: boolean; settings?: boolean } = {}) => setNotice(text ? { text, ...o } : null), []);
+  qaExpose({ cameraNotice: setCaptureNotice });
   useEffect(() => {
     if (!notice || notice.stay) return;
     const timer = window.setTimeout(() => setNotice(null), notice.settings ? 8000 : 3500);
@@ -550,6 +553,9 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
   const [uiTurns, setUiTurns] = useState(0);
   const uiTurnsRef = useRef(0); uiTurnsRef.current = uiTurns;
   const uiAngle = uiTurns === 1 ? 90 : uiTurns === 3 ? -90 : 0;
+  /* 柔光、朦朧、右下角的相機按鈕：原生玻璃（跟構圖的翻轉那幾顆同一種），大小、圖示、震動都照網頁那幾顆 */
+  const fxRowRef = useRef<HTMLDivElement>(null), fxNative = useNativeOver('cam-fx', false, activeControl === 'effects', () => fxRowRef.current);
+  const looksRef = useRef<HTMLDivElement>(null), looksNative = useNativeOver('cam-looks', false, true, () => looksRef.current);
   const settingsExposureRef = useRef('0.0'); settingsExposureRef.current = settings.exposure;
   const hideFocusLater = (ms: number) => {
     if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
@@ -2024,7 +2030,7 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
             /* 特效與曝光／白平衡共用同一個 56px 控制列高度，打開時觀景窗不會上移。 */
             <div data-camera-effects-row key="camera-effect-controls" style={{ animationDuration: `${motionMs('camControlsRow')}ms` }} className="w-full relative flex items-center justify-center animate-in h-full">
               {/* 剩兩個特效：每顆維持原本三等分的寬度，整組置中 */}
-              <div className="flex justify-center gap-2 w-[calc(100%-96px)] min-w-0">
+              <div ref={fxRowRef} data-native-over={fxNative ? '' : undefined} className="flex justify-center gap-2 w-[calc(100%-96px)] min-w-0">
                 {FX_ITEMS.map(it => {
                   const on = fx[it.id] > 0;
                   return (
@@ -2032,9 +2038,10 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
                       key={it.id}
                       aria-pressed={on}
                       data-camera-effect={it.id}
+                      data-over-id={it.id} data-over-title={it.label} data-over-on={on ? '1' : '0'}
                       onClick={() => { triggerHaptic(); setFx(prev => ({ ...prev, [it.id]: on ? 0 : it.on })); }}
                       className={`min-w-0 w-[calc((100%-16px)/3)] shrink-0 px-1 h-10 rounded-full text-[11px] font-bold border transition-colors active:scale-95 ${
-                        on ? 'bg-white text-black border-white' : 'bg-white/5 text-white/60 border-white/15'
+                        fxNative ? (on ? 'text-white border-transparent' : 'text-white/[0.42] border-transparent') : on ? 'bg-white text-black border-white' : 'bg-white/5 text-white/60 border-white/15'
                       }`}
                     >
                       {it.label}
@@ -2138,13 +2145,14 @@ export const CameraInterface: React.FC<CameraInterfaceProps> = ({ onHome, lutLis
             </button>
           </div>
 
-          <div className="flex justify-center">
+          <div ref={looksRef} data-native-over={looksNative ? '' : undefined} className="flex justify-center">
             <button 
+              aria-label="濾鏡" data-over-id="looks" data-over-on={activeControl === 'filters' ? '1' : '0'}
               onClick={() => {
                 triggerHaptic();
                 setActiveControl(prev => prev === 'filters' ? 'none' : 'filters');
               }} 
-              className={`w-12 h-12 rounded-full flex items-center justify-center ring-1 ring-inset active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${activeControl === 'filters' ? 'bg-white/20 ring-white/40' : 'bg-white/[0.07] ring-white/15'}`}
+              className={`w-12 h-12 rounded-full text-white/85 flex items-center justify-center ring-1 ring-inset active:scale-[0.86] transition-[transform,opacity,color] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] ${activeControl === 'filters' ? 'bg-white/20 ring-white/40' : 'bg-white/[0.07] ring-white/15'}`}
             >
               <Icon name="photo_camera" className={`cam-rot text-white text-[22px] transition-opacity ${activeControl === 'filters' ? 'opacity-100' : 'opacity-85'}`} />
             </button>

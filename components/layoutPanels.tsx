@@ -3,7 +3,7 @@ import { editorTurn } from '../utils/editorWarmup';
 import { isFancyKind, fancyCanRandom, fancyHasParams, fancyPack, FANCY_PARAM, FANCY_SIZE_DEFAULT, fancyHasJit, fancyJitDefault } from '../utils/fancyShapes';
 import { isScoreKind, scoreCanRandom } from '../utils/scoreShapes';
 import { swatchEdge } from '../utils/swatch';
-import { scoreRandomFeedback, SCORE_RANDOM_BTN } from '../utils/scoreFeedback';
+import { scoreRandomFeedback, CROSS_RANDOM_BTN } from '../utils/scoreFeedback';
 import { BUBBLE_KINDS } from '../utils/bubbleShapes';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { TEXT_SHADOW_DEFAULTS } from '../utils/textDeco';
@@ -835,7 +835,7 @@ export const ShapeEditorPanel: React.FC<{
                             };
                             return <div className="px-2 w-full space-y-4" style={{ order: 0 }}>
                               {fancyCanRandom(kind) && <button onClick={(e) => { scoreRandomFeedback(e.currentTarget); set({ seed: 1 + Math.floor(Math.random() * (P ? 999998 : 1e9)) }); }}
-                                className={SCORE_RANDOM_BTN}>隨機排列</button>}
+                                className={CROSS_RANDOM_BTN}>隨機排列</button>}
                               {P && slider('數量', cnt, P.count[0], P.count[1], (v: number) => set({ count: Math.round(v) }))}
                               {box && slider('大小', sz, 0, 100, (v: number) => set({ size: Math.round(v) }))}
                               {hasJit && slider('隨機大小', jit, 0, 100, (v: number) => set({ jit: Math.round(v) }))}
@@ -843,7 +843,7 @@ export const ShapeEditorPanel: React.FC<{
                           })()}
                           {scoreCanRandom(layer.shape) && <div className="px-2 order-1 w-full">
             <button onClick={(e) => { scoreRandomFeedback(e.currentTarget); onChange({ scoreSeed: 1 + Math.floor(Math.random() * 1e9) } as any); }}
-              className={SCORE_RANDOM_BTN}>
+              className={CROSS_RANDOM_BTN}>
               隨機音符
             </button>
           </div>}

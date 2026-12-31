@@ -1,7 +1,9 @@
 /* 點陣文字：照片轉成可以複製貼上的點字圖案（演算法見 utils/dotArt）
    版面跟美顏同一套：上面成品（黑底白點、即時更新、可以用手指畫點／擦點），
    預覽下緣懸空放換照片、線稿／陰影、反轉；下面一塊滑桿和一排工具；右上角複製、儲存成圖片。 */
+import { qaExpose } from '../utils/qaExpose';
 import { ZoomDriver } from '../utils/zoomDriver';
+import { useNativeOver } from '../utils/nativeOver';
 import { DotZoomGL } from '../utils/dotZoomGL';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { slideBack, revealBack } from '../utils/pageTransition';
@@ -322,6 +324,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const [tool, setTool] = useState<ToolId>('width');
   const [frame, setFrame] = useState<DotArtFrame | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  qaExpose({ dotStatus: setStatus });
   const [modelReady, setModelReady] = useState(false);
   const [rendered, setRendered] = useState(false);   // 完整的點陣算出第一張了沒
   const [photo, setPhoto] = useState<string>('');
@@ -489,6 +492,8 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     }
     o.style.visibility = ok ? 'visible' : 'hidden'; c.style.opacity = ok ? '0' : '1';
   }, []);
+  /* 線稿／陰影：App 裡是主頁底部同一種系統玻璃分頁列（按住會浮起來、可以拖到另一顆） */
+  const kindsRef = useRef<HTMLDivElement>(null), kindsNative = useNativeOver('dot-kinds', true, true, () => kindsRef.current);
   const zoomDrv = useRef<ZoomDriver | null>(null);
   const zoom = zoomDrv.current ??= new ZoomDriver({ max: 6, stage: () => box.current, layer: () => zoomLayer.current, photo: () => cvs.current, commit: () => {}, paint: () => drawSharp() });
   useEffect(() => () => { zoomDrv.current?.stop(); sharp.current?.dispose(); sharp.current = null; }, []);
@@ -834,16 +839,16 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
           {(photo || placeholderThumb) && <img src={photo || placeholderThumb!} alt="" className="w-full h-full object-cover" />}
           <span className="absolute right-0.5 bottom-0.5 w-4 h-4 rounded-full bg-white text-black flex items-center justify-center"><Plus size={11} strokeWidth={3} /></span>
         </button>
-        {/* 反轉：跟創意拼圖的隨機圖案鍵同一款，只有圖示 */}
+        {/* 反轉：跟創意拼圖的隨機圖案鍵同一款，只有圖示；跟中間兩顆、左下的照片同一條水平中線 */}
         <button aria-label="反轉" aria-pressed={inverted} onClick={() => setInverted(v => !v)}
-          className="absolute right-2 bottom-1 p-3 bg-transparent border-0 text-white active:scale-90 transition-transform flex items-center justify-center select-none"
+          className="absolute right-2 bottom-[10px] p-3 bg-transparent border-0 text-white active:scale-90 transition-transform flex items-center justify-center select-none"
           style={{ filter: 'drop-shadow(0 1px 0.5px rgba(0,0,0,.5))' }}>
           <Glyph k="invert" size={24} />
         </button>
         {/* 線稿／陰影：懸空在預覽下緣中間，跟左下的照片同一排 */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 h-11 flex items-center gap-2">
+        <div ref={kindsRef} data-dot-kinds data-over-center="" data-native-over={kindsNative ? '' : undefined} className="absolute bottom-3 left-1/2 -translate-x-1/2 h-11 flex items-center gap-2">
           {(['line', 'shade'] as const).map(k => (
-            <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
+            <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k} data-haptic={kindsNative ? 'none' : undefined} data-over-id={k} data-over-title={k === 'line' ? '線稿' : '陰影'} data-over-on={kind === k ? '1' : '0'}
               className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 border transition-all active:scale-95 ${kind === k ? 'bg-white text-black border-white font-bold' : 'bg-black/40 text-white/60 border-white/15 backdrop-blur-md'}`}>
               {k === 'line' ? '線稿' : '陰影'}
             </button>

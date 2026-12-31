@@ -280,8 +280,10 @@ final class ABAICollageEditorPanel: UIView {
 /// 動作照 iOS 27 系統滑桿逐格量出來的做：放大時衝過頭再彈回來；加速時橫向拉長、壓扁，停下來反過來縮窄長高、晃一下才穩住（那種果凍感）。
 /// 系統那顆只認真的手指、不能借來用，所以彈性自己算，材質用公開的 UIGlassEffect。
 final class ABAISliderKnob: UIView {
-    /// 白點的大小：兩個拼圖的「循環間隔」19×15，其他全部是它的 0.8 倍（跟 styles.css 的 --thumb-w 一樣）
-    static let loop: CGFloat = 19, plain: CGFloat = 15.2
+    /// 白點的大小：兩個拼圖的「循環間隔」是 19×15 的膠囊；其他全部是直徑 13.5 的正圓（面積跟以前 15.2×12 一樣大，跟 styles.css 的 --thumb-w 一樣）
+    static let loop: CGFloat = 19, plain: CGFloat = 13.5
+    /// 正圓的：按住、放手、拖動都只等比放大縮小，不拉長
+    private var round = true
     private static let unit: CGFloat = 0.62, grown: CGFloat = 0.15
     private let face = UIView()
     private var link: CADisplayLink?, clock = 0.0, lastX: CGFloat?
@@ -299,7 +301,7 @@ final class ABAISliderKnob: UIView {
     init(width w: CGFloat = plain) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false; size(w)
-        face.backgroundColor = .white; face.layer.cornerCurve = .continuous
+        face.backgroundColor = .white
         face.layer.shadowColor = UIColor.black.cgColor; face.layer.shadowOpacity = 0.22; face.layer.shadowRadius = 1; face.layer.shadowOffset = CGSize(width: 0, height: 0.5)
         addSubview(face)
     }
@@ -307,7 +309,7 @@ final class ABAISliderKnob: UIView {
     deinit { link?.invalidate() }
 
     func size(_ w: CGFloat) {
-        let h = w * 15 / 19; bounds = CGRect(x: 0, y: 0, width: w, height: h); face.frame = bounds; face.layer.cornerRadius = h / 2
+        round = w < 17; let h = round ? w : w * 15 / 19; face.layer.cornerCurve = round ? .circular : .continuous; bounds = CGRect(x: 0, y: 0, width: w, height: h); face.frame = bounds; face.layer.cornerRadius = h / 2
     }
     var held = false { didSet { guard held != oldValue else { return }; start() } }
     var resting: Bool { link == nil }
@@ -336,6 +338,7 @@ final class ABAISliderKnob: UIView {
             let p = 0.352 * speed / (speed + 1477)
             stretchV += 18.8 * (p - push) - (124.3 * stretch + 9.53 * stretchV) * h; push = p; stretch += stretchV * h
         }
+        if round { stretch = 0; stretchV = 0 }
         stretch = min(0.2, max(-0.2, stretch))
         #if DEBUG
         note()

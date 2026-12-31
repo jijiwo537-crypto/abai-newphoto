@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import { recoveryMessage } from '../utils/shellRecovery';
 import { ALBUM_SHEET_CLOSE_MS, ALBUM_SHEET_EASE, albumBackdropStyle, albumSheetStyle, albumSheetHasExited } from '../utils/albumSheetMotion';
 import { markMediaPickerExit } from '../utils/pickerVisibility';
@@ -45,12 +46,12 @@ const CSS = `
 @keyframes abg-check { from { transform: translate(-50%,-50%) scale(.6); opacity: 0 } to { transform: translate(-50%,-50%) scale(1); opacity: 1 } }
 .abg-cell .chk { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; color: #fff;
   display: flex; align-items: center; justify-content: center; transform: translate(-50%,-50%);
-  filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)) drop-shadow(0 0 6px rgba(0,0,0,.25));
   animation: abg-check .2s ${EASE}; pointer-events: none; }
 @keyframes abg-tray-in { from { opacity: 0; transform: scale(.7) } to { opacity: 1; transform: scale(1) } }
 .abg-tray::-webkit-scrollbar { display: none }
 .abg-cell .skel { position: absolute; inset: 0; background: #2c2c2e; animation: abg-shimmer 1.4s ease-in-out infinite; }
-.abg-cell:active img.on { filter: brightness(.82) }
+/* 按下去變暗只給還沒選中的；按下那一刻已經打勾的（data-was）整段都不變暗，取消勾選的那一格也不會閃 */
+.abg-cell:not(.sel):not([data-was="1"]):active img.on { filter: brightness(.82) }
 `;
 
 const fmtDuration = (s: number) => {
@@ -82,7 +83,7 @@ const Cell = React.memo(function Cell({ a, order, multi, onTap, raw = false }: {
   }, [a.id, url]);
   const sel = order > 0;
   return (
-    <button ref={ref} type="button" data-asset={a.id} className={`abg-cell${sel ? ' sel' : ''}`} onClick={() => onTap(a)}
+    <button ref={ref} type="button" data-asset={a.id} className={`abg-cell${sel ? ' sel' : ''}`} onPointerDown={e => { e.currentTarget.dataset.was = sel ? '1' : ''; }} onClick={() => onTap(a)}
       aria-label={a.video ? `影片 ${fmtDuration(a.duration)}` : '照片'} aria-pressed={sel}>
       {!loaded && <span className="skel" />}
       {url && <img src={url} alt="" draggable={false} className={loaded ? 'on' : ''} style={instant ? { transition: 'none' } : undefined} onLoad={() => setLoaded(true)} />}
@@ -181,6 +182,7 @@ export const NativeGallery: React.FC<{
     void rawAssetIds(ids).then(found => { if (found.size) setRawSet(prev => { const n = new Set(prev); found.forEach(id => n.add(id)); return n; }); });
   }, [items]);
   const [total, setTotal] = useState(() => cachedFirstPage(filter)?.total ?? -1);
+  qaExpose({ galleryStatus: setStatus, galleryFailed: setLoadFailed, galleryTotal: setTotal });
   const itemsRef = useRef<LibraryAsset[]>(items);
   /* 去背判斷：原生先標出「檔案類型可能透明」的那些（PNG…），這些先不顯示，
      問過原生確認不是去背圖才放出來（截圖之類的一般 PNG 會晚一點點出現）。
@@ -540,6 +542,8 @@ export const NativeGallery: React.FC<{
       <div ref={sheetRef} data-gallery-sheet data-gallery-closing={closing || undefined} inert={closing} className="absolute inset-0 flex flex-col bg-black text-white" style={sheet}>
         {/* 上方：返回（ㄑ）／相簿名稱 */}
         <div ref={headerRef} className="relative z-20 shrink-0 bg-black/85 backdrop-blur-xl" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+          {/* 編輯／拼圖／批量編輯跟下面照片之間的分割線：跟上面那條同一種 */}
+          {modes && ok && <div aria-hidden="true" data-pick-line className="absolute inset-x-0 bottom-0 border-t-[0.5px] border-white/15 pointer-events-none" />}
           <div className="h-12 px-2 grid grid-cols-[1fr_auto_1fr] items-center">
             <button type="button" aria-label="返回" className="justify-self-start h-10 w-11 flex items-center justify-center text-white/90 active:opacity-50"
               onClick={() => close([])}>

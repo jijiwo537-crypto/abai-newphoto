@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import type { Grip } from '../utils/objectGrip';
 import type { AdjustmentInput } from '../utils/layoutLogic';
 import type { CollageTemplate } from '../utils/homeTemplates';
@@ -7007,6 +7008,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   useEffect(() => { onMotionChangeRef.current?.({ objects, moShape, moTarget }); }, [objects, moShape, moTarget]);
   /** 匯出成影片時的進度（0～1）；null = 沒在匯出 */
   const [videoProg, setVideoProg] = useState<number | null>(null);
+  qaExpose({ collageVideoProg: setVideoProg });
   /** 按下「取消匯出」時翻成 true，錄影迴圈下一格就會收工 */
   const videoAbortRef = useRef(false);
   /** 按下儲存後從下方延伸出來的兩顆按鈕 */
@@ -11641,14 +11643,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
                 const glowWhich: 'hole' | 'img' | 'text' = moTarget === 'shape' ? 'hole'
                   : selObj?.type === 'text' ? 'text' : 'img';
 
+                /* 選中只亮字和框，按鈕本身不變色 */
                 const chip = (on: boolean) =>
                   `px-3 h-8 shrink-0 rounded-[8px] border text-[11px] font-bold tracking-wider transition-all ${
-                    on ? 'bg-[#222] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]'
-                       : 'border-[#1a1a1a] text-[#555] hover:bg-[#111] hover:text-[#888]'}`;
+                    on ? 'text-white border-white'
+                       : 'border-[#1a1a1a] text-[#555]'}`;
                 const cell = (on: boolean) =>
                   `h-9 rounded-[8px] border text-[10px] font-bold tracking-wider transition-all ${
-                    on ? 'bg-[#222] text-white border-white shadow-[0_0_15px_rgba(255,255,255,0.1)]'
-                       : 'border-[#1a1a1a] text-[#555] hover:bg-[#111] hover:text-[#888]'}`;
+                    on ? 'text-white border-white'
+                       : 'border-[#1a1a1a] text-[#555]'}`;
                 const label = (t: string) =>
                   <p className="text-[10px] font-bold text-[#666] uppercase tracking-widest mb-2 mt-4">{t}</p>;
                 const isSymbolTarget = !!selObj?.sym;

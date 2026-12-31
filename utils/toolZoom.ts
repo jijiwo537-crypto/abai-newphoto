@@ -18,13 +18,14 @@ export interface ToolZoomHost {
 interface Link extends ToolZoomHost { cam: () => Cam; still: () => boolean; /** 等一下就好（照片還在飛進來） */ wait: () => boolean; land: (c: Cam) => void }
 
 const raf = () => new Promise<void>(r => requestAnimationFrame(() => r()));
-const seen = new WeakMap<HTMLCanvasElement, Set<() => void>>();
+type Hear = (method: string, args: unknown[]) => void;
+const seen = new WeakMap<HTMLCanvasElement, Set<Hear>>();
 /** 這張畫布只要有人在上面畫就通知（不靠各處自己回報，才不會漏掉一處就拿舊照片出來） */
-export function watchCanvas(cv: HTMLCanvasElement, hear: () => void): () => void {
+export function watchCanvas(cv: HTMLCanvasElement, hear: Hear): () => void {
   let l = seen.get(cv);
   if (!l) {
     l = new Set(); seen.set(cv, l); const tell = l, g = cv.getContext('2d') as any; if (!g) return () => {};
-    for (const m of ['putImageData', 'drawImage', 'clearRect', 'fillRect', 'fill', 'stroke', 'reset']) { const f = g[m]; if (typeof f === 'function') g[m] = function (...a: unknown[]) { tell.forEach(t => t()); return f.apply(this, a); }; }
+    for (const m of ['putImageData', 'drawImage', 'clearRect', 'fillRect', 'fill', 'stroke', 'reset']) { const f = g[m]; if (typeof f === 'function') g[m] = function (...a: unknown[]) { tell.forEach(t => t(m, a)); return f.apply(this, a); }; }
   }
   l.add(hear); return () => { l!.delete(hear); };
 }

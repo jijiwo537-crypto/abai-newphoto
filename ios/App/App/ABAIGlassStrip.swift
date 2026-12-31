@@ -20,6 +20,8 @@ final class ABAIGlassStrip: UIView {
     /// 系統不讓玻璃再寬時（只有兩三顆），改成的大小：高度最多 34（跟液化那條一樣高），左邊對齊、上下置中
     private(set) var target: CGRect = .zero
     private(set) var probe: [String] = []
+    /// 玻璃比原本那一排窄時放在正中間（點陣文字）；不然靠左（仿色）
+    var centered = false
 
     init(items: [Item], selected: String, frame: CGRect, fontSize: CGFloat, host: UIViewController) {
         self.items = items; self.fontSize = fontSize
@@ -61,7 +63,7 @@ final class ABAIGlassStrip: UIView {
                     if !asked { asked = true; tabs.widen(to: target.width / next / CGFloat(items.count)); probe.append("請系統放寬前 \(Int(platter.width))"); s = next; continue }
                     probe.append("放寬後 \(Int(platter.width))")
                     let h = min(34, bounds.width * platter.height / platter.width), tall = max(bounds.height, h), wideNow = platter.width * tall / platter.height
-                    target = CGRect(x: 0, y: (bounds.height - tall) / 2, width: wideNow, height: tall); s = tall / platter.height; if capped { break }; capped = true; continue
+                    target = CGRect(x: centered ? (bounds.width - wideNow) / 2 : 0, y: (bounds.height - tall) / 2, width: wideNow, height: tall); s = tall / platter.height; if capped { break }; capped = true; continue
                 }
                 let wide = w + target.width / next - platter.width
                 if abs(next - s) < 0.002 && abs(wide - w) < 0.5 { break }

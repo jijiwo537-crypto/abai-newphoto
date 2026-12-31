@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import { haptic } from '../utils/haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import { BusyLayer, HeldBusy, heldBusyShowing, afterBusyGone, finishHeldBusy } from './BusyLayer';
@@ -58,6 +59,7 @@ function SaveSession({ urls, className, label, review = false, onSaved, writeFil
   const [attempt, setAttempt] = useState(0);
   const [uncovered, setUncovered] = useState(false);
   const [remaining, setRemaining] = useState(0);
+  qaExpose({ saveFailed: setPrepareFailed, saveRemaining: setRemaining, savePhase: setPhase });
   const buzz = useRef<'success' | 'error' | null>(null);
   const alive = useRef(false);
   const key = JSON.stringify(urls);

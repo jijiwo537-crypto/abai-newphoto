@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import { MembershipPlans } from './MembershipPlans';
 import { lifetimeMembership } from '../utils/lifetimeMembership';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
@@ -576,6 +577,7 @@ export const HomePage: React.FC<HomePageProps> = ({
      只存在這台裝置（localStorage），不會上傳雲端。換帳號就換一張。 */
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarErr, setAvatarErr] = useState('');
+  qaExpose({ homeNav: setNav, homeFilter: setProjectFilter, homeLogin: setLoginOpen, homeLoginErr: setLoginErr, homeLoginNote: setLoginNote, homeLoginStep: setStep, homeEmail: setEmailOpen, homeDelete: setDelOpen, homeDeleteBusy: setDelBusy, homeLogout: setOutOpen, homePlan: setPlanOpen, homeCopied: setCopied });
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {

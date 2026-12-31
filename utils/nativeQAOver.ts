@@ -57,7 +57,7 @@ export async function composeChips(say: Say, sleep: (ms: number) => Promise<unkn
 /** 一整條可以拖的玻璃（跟主頁底部同一個系統元件） */
 export async function stripLook(say: Say, sleep: (ms: number) => Promise<unknown>, group: string, name: string, shot = false) {
   const api = await glass(); if (!api?.overReport) { say(true, `${name}：電腦上沒有原生，略過`); return false; }
-  const root = () => live('[data-native-over]').find(e => live('[data-over-id][data-over-on]', e).length > 1 && !e.hasAttribute('data-compose-controls') && !!e.querySelector('[data-cm-method]') === group.startsWith('match')); await wait(() => overStat[group]?.shown); await sleep(900);
+  const root = () => live('[data-native-over]').find(e => live('[data-over-id][data-over-on]', e).length > 1 && !e.hasAttribute('data-compose-controls') && (group === 'dot-kinds' ? e.hasAttribute('data-dot-kinds') : !!e.querySelector('[data-cm-method]') === group.startsWith('match'))); await wait(() => overStat[group]?.shown); await sleep(900);
   const box = root(), web = box ? live('[data-over-id]', box) : [], r = await api.overReport({ group }), st = r.report; if (!box || !st) { say(false, `${name}：原生那條沒出現（${overStat[group]?.why || '沒有原因'}）`); return false; }
   const rs = web.map(e => e.getBoundingClientRect()), l = Math.min(...rs.map(b => b.left)), t = Math.min(...rs.map(b => b.top)), rr = Math.max(...rs.map(b => b.right)), bb = Math.max(...rs.map(b => b.bottom)), at = rs[rs.length - 1], hit = await api.overReport({ group, at: [at.left + at.width / 2, at.top + at.height / 2] });
   const off = Math.max(Math.abs(r.strip[0] + 3 - l), Math.abs(r.strip[1] + 3 - t), Math.abs(r.strip[2] - 6 - rr + l), Math.abs(r.strip[3] - 6 - bb + t)), fit = Math.max(...['dx', 'dy', 'dw', 'dh'].map(k => Math.abs(st[k])));
@@ -117,4 +117,62 @@ export function ratioLook(say: Say, name: string) {
 export function multiTabs(say: Say, wantCompose: boolean, name: string) {
   const t = live('[data-edit-tab]'), ids = t.map(e => e.dataset.editTab), w = t.map(e => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; }), gap = w.slice(1).map((x, i) => x - w[i]);
   say(ids.includes('compose') === wantCompose && t.length > 1 && Math.max(...gap) - Math.min(...gap) < 1, `${name}：分類 ${ids.join('、')}，間距差 ${(Math.max(...gap) - Math.min(...gap)).toFixed(1)}pt`);
+}
+
+const lookOf = (e: HTMLElement) => { const c = getComputedStyle(e); return { bg: c.backgroundColor, ink: c.color, edge: c.borderTopColor, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height }; };
+const hidden = (s: string) => s === 'transparent' || /, ?0\)$/.test(s);
+/** 選中只亮字和框、底色不變。沒選中的也不能因為少了框而變小 */
+export function litOnly(say: Say, all: HTMLElement[], name: string, bare: boolean) {
+  const on = all.filter(e => lookOf(e).edge === 'rgb(255, 255, 255)' && lookOf(e).ink === 'rgb(255, 255, 255)'), off = all.filter(e => !on.includes(e)), a = on[0] && lookOf(on[0]);
+  say(on.length > 0 && off.length > 0 && off.every(e => lookOf(e).bg === a.bg && lookOf(e).ink !== a.ink && (!bare || hidden(lookOf(e).edge)) && Math.abs(lookOf(e).h - a.h) < .1), `${name}：${all.length} 顆，選中 ${on.length} 顆只亮字和框，按鈕底色跟沒選中的一樣（${a?.bg}）`);
+}
+/** 創意拼圖的動畫頁 */
+export async function motionLook(say: Say, sleep: (ms: number) => Promise<unknown>) {
+  live('[data-creative-tab="motion"]')[0]?.click(); await sleep(1800);
+  const cells = live('.grid button.h-9'), groups = new Map<Element, HTMLElement[]>(); for (const e of cells) { const p = e.parentElement!; groups.set(p, [...groups.get(p) ?? [], e]); }
+  say(cells.length > 2, `動畫頁打開了（${cells.length} 顆按鈕）`); let n = 0; for (const g of groups.values()) if (g.length > 1 && g.some(e => lookOf(e).edge === 'rgb(255, 255, 255)') && g.some(e => lookOf(e).edge !== 'rgb(255, 255, 255)')) litOnly(say, g, `動畫頁第 ${++n} 組`, false); say(n > 0, `動畫頁量到 ${n} 組`);
+  const p = cells[0]?.closest('.max-w-md')?.getBoundingClientRect(); if (p) await keepShot('motion', { left: 0, top: p.top, width: innerWidth, height: Math.min(p.height, innerHeight - p.top) });
+}
+/** 點陣文字：線稿／陰影、反轉、左下的照片在同一條水平中線，玻璃在正中間 */
+export async function dotRow(say: Say, sleep: (ms: number) => Promise<unknown>) {
+  const mid = (e: Element) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, api = await glass(), r = api?.overReport ? await api.overReport({ group: 'dot-kinds' }) : null;
+  const row = live('[data-dot-kinds]')[0], inv = live('[aria-label="反轉"]')[0], pic = live('[aria-label="換一張照片"]')[0]; if (!row || !inv || !pic) { say(false, '點陣文字：下排找不到'); return; }
+  const y = r?.strip ? r.strip[1] + r.strip[3] / 2 : mid(row)[1], x = r?.strip ? r.strip[0] + r.strip[2] / 2 : mid(row)[0], icon = mid(inv.querySelector('svg') ?? inv), d = Math.abs(icon[1] - y), d2 = Math.abs(mid(pic)[1] - y), c = Math.abs(x - innerWidth / 2);
+  say(d < .6 && d2 < .6 && c < .6, `點陣文字下排：反轉離玻璃中線 ${d.toFixed(2)}、照片 ${d2.toFixed(2)}、玻璃離螢幕正中 ${c.toFixed(2)} 點`); await sleep(100);
+  const b = row.getBoundingClientRect(); await keepShot('dot-row', { left: 0, top: b.top - 10, width: innerWidth, height: b.height + 20 });
+}
+/** 主頁美顏：液化、修容的欄位照舊；其他五個一樣高、上下空間相同；換工具時照片不動（原大小和放大都量） */
+export async function beautyPanel(say: Say, sleep: (ms: number) => Promise<unknown>) {
+  const stage = live('[data-zoom-content]')[0].parentElement!, cv = () => stage.querySelector('canvas.beauty-paint')!.getBoundingClientRect(), panel = () => live('[data-beauty-controls]')[0], pick = async (t: string) => { live('[data-beauty-toolbar] button').find(e => (e.textContent || '').includes(t))?.click(); await sleep(350); };
+  const names = live('[data-beauty-toolbar] button').map(e => (e.lastElementChild?.textContent || '').trim());
+  for (const zoom of [false, true]) {
+    if (zoom) { const r = stage.getBoundingClientRect(); for (let i = 0; i < 7; i++) stage.dispatchEvent(new WheelEvent('wheel', { bubbles: true, clientX: r.left + r.width * .45, clientY: r.top + r.height * .45, deltaY: -10 })); await sleep(500); }
+    const h: Record<string, number> = {}, gap: string[] = []; let move = 0, uneven = 0; const base = cv();
+    for (const n of names) { await pick(n); const p = panel().getBoundingClientRect(), a = cv(); h[n] = p.height; move = Math.max(move, Math.abs(a.left - base.left), Math.abs(a.top - base.top), Math.abs(a.width - base.width));
+      if (!/液化|修容/.test(n)) { const s = live('.slider-wrap', panel()).map(e => e.parentElement!.getBoundingClientRect()), t = Math.min(...s.map(b => b.top)) - p.top - 1, b = p.bottom - Math.max(...s.map(x => x.bottom)); uneven = Math.max(uneven, Math.abs(t - b)); gap.push(`${n} ${t.toFixed(1)}/${b.toFixed(1)}`); } }
+    const low = names.filter(n => !/液化|修容/.test(n)).map(n => h[n]), high = names.filter(n => /液化|修容/.test(n)).map(n => h[n]);
+    if (!zoom) say(low.length === 5 && Math.max(...low) - Math.min(...low) < .1 && Math.abs(low[0] - 112) < .6 && high.every(v => Math.abs(v - 144) < .6) && uneven < 1, `美顏滑桿欄位：五個都是 ${low[0]}、液化和修容 ${high.join('／')}；上下空間 ${gap.join('、')}`);
+    say(move < 1, `美顏換工具時照片不動（${zoom ? '放大' : '原大小'}）：最多差 ${move.toFixed(2)} 點`);
+  }
+  await pick(names.find(n => /液化/.test(n))!); litOnlyFilled(say); await keepShot('beauty-liquify', panel().getBoundingClientRect()); await pick(names[0]); await keepShot('beauty-low', panel().getBoundingClientRect());
+}
+function litOnlyFilled(say: Say) { const b = live('[data-beauty-controls] button').filter(e => e.className.includes('rounded-full')).map(lookOf), off = b.filter(s => s.bg !== 'rgb(255, 255, 255)'); say(b.length === 5 && off.length === 4 && off.every(s => hidden(s.edge) && Math.abs(s.h - b.find(x => !off.includes(x))!.h) < .1), `美顏液化：沒選中的 ${off.length} 顆沒有框、高度跟選中的一樣（${off[0]?.h.toFixed(1)}）`); }
+
+/** 相機：柔光、朦朧、右下角的相機按鈕是原生玻璃 —— 位置大小跟原本一樣、置中、按得到、選中同步、離開收乾淨 */
+export async function camGlass(say: Say, sleep: (ms: number) => Promise<unknown>) {
+  const api = await glass(); if (!api?.overReport) { say(true, '電腦上沒有原生，略過'); return; }
+  const check = async (group: string, name: string, size: string) => {
+    await wait(() => overStat[group]?.shown); await sleep(500); const r = await api.overReport({ group }), chips = (r.chips ?? []) as any[]; if (!r.shown || !chips.length) { say(false, `${name}：原生沒出現（${overStat[group]?.why || '沒有原因'}）`); return; }
+    let off = 0, mid = 0; const wh: string[] = []; for (const c of chips) { const b = live(`[data-over-id="${c.id}"]`)[0].getBoundingClientRect(); off = Math.max(off, Math.abs(c.x - b.left), Math.abs(c.y - b.top), Math.abs(c.w - b.width), Math.abs(c.h - b.height)); mid = Math.max(mid, Math.abs(c.offX), Math.abs(c.offY)); wh.push(`${c.w.toFixed(0)}×${c.h.toFixed(0)}`); }
+    const b = live(`[data-over-id="${chips[0].id}"]`)[0].getBoundingClientRect(), hit = await api.overReport({ group, at: [b.left + b.width / 2, b.top + b.height / 2] });
+    say(off < .6 && mid < .6 && chips.every(c => c.liquid) && wh.every(x => x.endsWith(size)), `${name}：液態玻璃，位置大小跟原本一樣（${wh.join('、')}，差 ${off.toFixed(2)}）、內容置中（差 ${mid.toFixed(2)}）`); say(!!hit.mine, `${name}：手指按下去是原生的接到`);
+  };
+  await check('cam-looks', '右下角相機按鈕', '48×48');
+  live('[aria-label="開啟特效"]')[0]?.click(); await check('cam-fx', '柔光、朦朧', '×40');
+  { const row = live('[data-camera-effects-row]')[0]?.getBoundingClientRect(); const on = () => live('[data-over-id="soft"]')[0]?.dataset.overOn; const was = on(); await api.overReport({ group: 'cam-fx', tap: 'soft' }); await sleep(500); const now = on(), r = await api.overReport({ group: 'cam-fx' }), c = (r.chips ?? []).find((x: any) => x.id === 'soft'); if (row) await keepShot('cam-fx', row);
+    say(now !== was && c?.on === (now === '1'), `按原生的柔光：有切換、選中同步（${was}→${now}）`); await api.overReport({ group: 'cam-fx', tap: 'soft' }); await sleep(400); say(on() === was, '再按一下：換回原本的'); }
+  live('[data-camera-effects-back]')[0]?.click(); await overGone(say, sleep, 'cam-fx', '特效收起來');
+  await api.overReport({ group: 'cam-looks', tap: 'looks' }); await sleep(600); say(!!live('[data-camera-filter-row]').length, '按原生的相機按鈕：濾鏡列打開'); { const b = live('[data-over-id="looks"]')[0].getBoundingClientRect(); await keepShot('cam-looks', { left: b.left - 20, top: b.top - 15, width: b.width + 40, height: b.height + 30 }); }
+  await api.overReport({ group: 'cam-looks', tap: 'looks' }); await sleep(500); say(!live('[data-camera-filter-row]').length, '再按一下：濾鏡列收起來');
+  { const root = live('[data-camera-root]')[0], old = root.style.getPropertyValue('--cam-rot'); root.style.setProperty('--cam-rot', '90deg'); await sleep(900); const a = (await api.overReport({ group: 'cam-looks' })).chips[0], h = Math.abs(a.offX) + Math.abs(a.offY); root.style.setProperty('--cam-rot', old || '0deg'); await sleep(900); const z = (await api.overReport({ group: 'cam-looks' })).chips[0]; say(a.turn === 90 && h < 1 && z.turn === (parseFloat(old) || 0), `手機橫拿：圖示跟著轉（${a.turn} 度、離正中 ${h.toFixed(2)}），轉回來也對`); }
 }

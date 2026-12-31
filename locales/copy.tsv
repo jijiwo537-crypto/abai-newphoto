@@ -975,6 +975,8 @@ ABAI 問題反饋	ABAI Feedback	ABAI フィードバック	ABAI 피드백	ABAI �
 這張照片裡沒有找到人物	No people found in this photo	この写真に人物が見つかりません	이 사진에서 인물을 찾지 못했습니다	照片裡沒有找到人物
 自動選取主體需要 iOS 17 以上	Automatic subject selection requires iOS 17 or later	被写体の自動選択にはiOS 17以降が必要です	피사체 자동 선택은 iOS 17 이상이 필요합니다	自動選取主體需要 iOS 17 以上
 這張照片裡沒有找到明顯的主體	No clear subject found in this photo	この写真にはっきりした被写体が見つかりません	이 사진에서 뚜렷한 피사체를 찾지 못했습니다	照片裡沒有明顯的主體
+正在選取主體	Selecting subject	被写体を選択中	피사체 선택 중	正在選取主體
+正在選取人物	Selecting people	人物を選択中	인물 선택 중	正在選取人物
 一次最多可以匯入 9 個濾鏡檔	You can import up to 9 filter files at a time	一度に読み込めるフィルターファイルは9個までです	필터 파일은 한 번에 최대 9개까지 가져올 수 있습니다	一次最多匯入 9 個濾鏡檔
 無法匯入濾鏡	Couldn't import filter	フィルターを読み込めません	필터를 가져올 수 없습니다	無法匯入濾鏡
 有 {0} 個濾鏡檔無法匯入：\n{1}	{0} filter files couldn't be imported:\n{1}	{0}個のフィルターファイルを読み込めませんでした：\n{1}	필터 파일 {0}개를 가져오지 못했습니다:\n{1}	有 {0} 個濾鏡檔無法匯入

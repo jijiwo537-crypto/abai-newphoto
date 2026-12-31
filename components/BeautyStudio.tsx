@@ -1,3 +1,4 @@
+import { StudioLookLayer, type StudioLook, type StudioLookApi } from './StudioLook';
 import { ZoomDriver } from '../utils/zoomDriver';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
@@ -66,6 +67,8 @@ const DRAG_START_PX = 5;
 /** 鬆手後筆刷圈停留的時間 */
 const RING_FLASH_MS = 217;
 
+/** 主頁美顏：沒有上排按鈕的工具，滑桿欄位矮多少 */
+const LOW_PANEL = 32;
 type BeautyTool = 'blemish' | 'clone' | 'patch' | 'wrinkle' | 'smooth' | 'liquify' | 'makeup';
 
 interface ToolDef { id: BeautyTool; label: string; icon: string; }
@@ -157,6 +160,9 @@ function makeWritable(s: Session) {
 
 interface BeautyStudioProps {
   onPainted?: () => void;
+  /** 嵌在編輯器裡：目前套的濾鏡、調節、特效（只管顯示，見 StudioLook） */
+  look?: StudioLook | null;
+  onLookReady?: (on: boolean) => void;
   imageSrc: string;
   /** 嵌在編輯器裡：照片目前的構圖（畫面照構圖顯示，作畫仍在原圖座標，見 studioGeo） */
   geo?: GeoParams | null;
@@ -298,7 +304,7 @@ const unionRect = (a: Rect | null, b: Rect): Rect => {
 };
 
 export const BeautyStudio: React.FC<BeautyStudioProps> = ({
-  imageSrc, onCancel, onHome, onRequestExit, onImportNew, onSendToEditor, initialState, embedded, align, onPainted, geo,
+  imageSrc, onCancel, onHome, onRequestExit, onImportNew, onSendToEditor, initialState, embedded, align, onPainted, geo, look, onLookReady,
 }) => {
 
   const [tool, setTool] = useState<BeautyTool>('blemish');
@@ -416,9 +422,15 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const viewLayerRef = useRef<HTMLDivElement>(null);
   /* 縮放手感跟編輯頁同一套（最小就是剛好放滿、縮過頭有阻力會彈回）。這一頁單指是筆刷，所以只有兩指會動照片 */
   const zoomNativeOk = useRef(false);
-  const zoomRef = useRef<ZoomDriver | null>(null);
-  const zoom = zoomRef.current ??= new ZoomDriver({ max: 6, native: { two: true, canvas: () => viewRef.current, blocks: 'button,label,input', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => viewLayerRef.current, photo: () => viewRef.current, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  const zoomRef = useRef<ZoomDriver | null>(null), lookApi = useRef<StudioLookApi | null>(null);
+  const zoom = zoomRef.current ??= new ZoomDriver({ max: 6, native: { two: true, canvas: () => lookApi.current?.canvas() ?? viewRef.current, blocks: 'button,label,input', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => viewLayerRef.current, photo: () => viewRef.current, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
   useEffect(() => { const d = zoomRef.current!; d.tool?.start(); return () => { d.stop(); d.tool?.stop(); }; }, []);
+  /* 欄位高度跟著工具變，預覽區的中心會差一半；放大中的照片以中心縮放，所以補回來，照片在螢幕上不動 */
+  const lowPanel = !embedded && tool !== 'liquify' && tool !== 'makeup', lowWas = useRef(lowPanel);
+  useLayoutEffect(() => {
+    if (lowWas.current === lowPanel) return; lowWas.current = lowPanel;
+    const d = zoomRef.current!, c = d.z.cam; d.set({ k: c.k, tx: c.tx, ty: c.ty + (lowPanel ? 1 : -1) * LOW_PANEL / 2 * (c.k - 1) });
+  }, [lowPanel]);
   const pinchRef = useRef(false);
 
   const stageCenter = () => {
@@ -1567,11 +1579,12 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const s = sessionRef.current, cv = viewRef.current;
     if (!s || !cv || isLoading) return;
     if (showOriginal) {
+      lookApi.current?.original(true);
       const g = cv.getContext('2d')!, im = originalRef.current;
       if (embedded && im) drawOriginalInto(g, im, cv.width, cv.height);
       else g.putImageData(s.orig, 0, 0);
     }
-    else render();
+    else { render(); lookApi.current?.original(false); }
   }, [showOriginal, isLoading, render]);
 
   const requestLeave = useCallback(async () => {
@@ -1953,7 +1966,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           ref={viewLayerRef}
           data-zoom-content
           className={`absolute inset-0 flex items-center justify-center ${fitPad ? 'studio-fit' : 'p-4'}`}
-          style={{ transform: `translate(${viewT.tx}px, ${viewT.ty}px) scale(${viewT.k})`, ...fitPad }}
+          style={{ transform: `translate(${viewT.tx}px, ${viewT.ty}px) scale(${viewT.k})`, ...(lowPanel ? { paddingBottom: 16 + LOW_PANEL } : null), ...fitPad }}
         >
           <div
             ref={sg.boxRef}
@@ -1976,6 +1989,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
               }}
             />
             </div>
+            {embedded && <StudioLookLayer look={look ?? null} ready={!isLoading && geoReady} geo={geo} className="beauty-paint" source={viewRef} over={healPrevRef} api={lookApi} onReady={onLookReady} onSwap={() => zoomRef.current?.tool?.sync()} />}
           </div>
         </div>
 
@@ -2065,7 +2079,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
                   if (m.brush !== undefined) setBrush(b => ({ ...b, liquify: m.brush! }));
                   if (m.force !== undefined) setForceMap(f => ({ ...f, liquify: m.force! }));
                 }}
-                className={`h-7 px-3 rounded-full text-[11px] shrink-0 transition-colors active:scale-95 ${lqPreset === m.id ? 'bg-white text-black font-bold' : 'bg-black/45 backdrop-blur-sm text-white/80'}`}>
+                className={`h-7 px-[11px] rounded-full text-[11px] shrink-0 border bg-black/45 backdrop-blur-sm transition-colors active:scale-95 ${lqPreset === m.id ? 'text-white border-white font-bold' : 'text-white/60 border-transparent'}`}>
                 {m.label}
               </button>
             ))}
@@ -2143,10 +2157,10 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           </div>
         );
       })() : (<>
-      {/* 參數區固定高度：切換工具時圖片不會跳動，滑桿位置也永遠對齊。
-          額外控制列即使沒有內容也保留空間，四個工具的滑桿才會落在同一個位置。 */}
-      <div className="h-[144px] shrink-0 border-t border-white/[0.06] py-3 flex flex-col" data-beauty-controls>
-        <div className="h-8 shrink-0 flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar px-5">
+      {/* 液化、修容上面多一排按鈕，欄位 144；其他五個沒有那一排，少 LOW_PANEL（五個一樣高、滑桿上下空間相同）。
+          滑桿離底部的位置七個工具都相同；少掉的高度給預覽區，照片用同樣的留白墊回來，切工具時大小和位置都不動 */}
+      <div className={`${lowPanel ? 'h-[112px]' : 'h-[144px]'} shrink-0 border-t border-white/[0.06] py-3 flex flex-col`} data-beauty-controls>
+        <div className={`${lowPanel ? 'hidden' : 'flex'} h-8 shrink-0 items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar px-5`}>
           {tool === 'liquify' && LIQUIFY_PRESETS.map(m => (
             <button
               key={m.id}
@@ -2158,7 +2172,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
               className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 border transition-[opacity,transform,background-color,color,border-color] active:scale-95 ${
                 lqPreset === m.id
                   ? 'bg-white text-black border-white font-bold'
-                  : 'bg-white/5 text-white/60 border-white/15'
+                  : 'bg-white/5 text-white/60 border-transparent'
               }`}
             >
               {m.label}

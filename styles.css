@@ -468,7 +468,7 @@ html:lang(ja) button .whitespace-nowrap:not(.material-symbols-outlined):not(.mat
 @keyframes camFadeOut { 0% { opacity: 1; } 50% { opacity: 1; } 100% { opacity: 0; } }
 
 /* 卡片（模板、濾鏡、特效）的選中框。
-   濾鏡、特效：卡片外面一圈 1.5px，用「向外擴的陰影」畫 —— 陰影沿著卡片自己的圓角走，弧度跟圖片完全一樣，
+   濾鏡、特效：卡片外面一圈 1.35px，用「向外擴的陰影」畫 —— 陰影沿著卡片自己的圓角走，弧度跟圖片完全一樣，
    不會被卡片的 overflow 切掉，也不受點擊縮放、重新繪製影響（outline 在 iPhone 上圓角會變形，點下去時看起來會變粗）。
    模板：卡片貼著整列上下緣，往外畫會被切，所以是一條 1px 的框疊在卡片邊上（不是內陰影：內陰影畫在圖片底下，會被圖片蓋掉一半）。 */
 /* 濾鏡、特效卡片（64×76）的外形：曲率連續的圓角（跟 iPhone 圖示、系統按鈕同一種弧線），直邊慢慢彎進去，交界沒有斷點；圓角 6（以前是 8 的正圓弧）。
@@ -480,12 +480,12 @@ html:lang(ja) button .whitespace-nowrap:not(.material-symbols-outlined):not(.mat
 /* 框畫在卡片「外面那一層」（按鈕）上、疊在卡片上方，不畫在卡片自己身上：
    卡片的圓角裁切和框如果切在同一條弧線上，兩邊各只蓋住弧線上像素的一部分，
    中間就透出一圈暗色的鋸齒（iPhone 截圖放大看得到，直邊沒事、四個角怪怪的）。
-   框往外 1.5px、往內多壓 0.5px，把那一圈半透明的像素整個蓋掉；圓角跟卡片同心。 */
+   框往外 1.35px（使用者：1.5 的 0.9 倍）、往內多壓 0.5px，把那一圈半透明的像素整個蓋掉；圓角跟卡片同心。 */
 :has(> div > [data-sel-ring="wide"]) { position: relative; }
 :has(> div > [data-sel-ring="wide"])::after {
   content: ''; position: absolute; pointer-events: none;
   left: -1.5px; top: -1.5px; width: calc(100% + 3px); height: calc(76px + 3px);
-  background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2267%22 height=%2279%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%222%22%3E%3Cpath d=%22M10.936 1L56.064 1C58.925 1 60.355 1 61.645 1.426L61.895 1.487C63.577 2.099 64.901 3.423 65.513 5.105L65.574 5.355C66 6.645 66 8.075 66 10.936L66 68.064C66 70.925 66 72.355 65.574 73.645L65.513 73.895C64.901 75.577 63.577 76.901 61.895 77.513L61.645 77.574C60.355 78 58.925 78 56.064 78L10.936 78C8.075 78 6.645 78 5.355 77.574L5.105 77.513C3.423 76.901 2.099 75.577 1.487 73.895L1.426 73.645C1 72.355 1 70.925 1 68.064L1 10.936C1 8.075 1 6.645 1.426 5.355L1.487 5.105C2.099 3.423 3.423 2.099 5.105 1.487L5.355 1.426C6.645 1 8.075 1 10.936 1Z%22/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
+  background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2267%22 height=%2279%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%221.85%22%3E%3Cpath transform=%22matrix(.997692 0 0 .998052 .0773 .0769)%22 d=%22M10.936 1L56.064 1C58.925 1 60.355 1 61.645 1.426L61.895 1.487C63.577 2.099 64.901 3.423 65.513 5.105L65.574 5.355C66 6.645 66 8.075 66 10.936L66 68.064C66 70.925 66 72.355 65.574 73.645L65.513 73.895C64.901 75.577 63.577 76.901 61.895 77.513L61.645 77.574C60.355 78 58.925 78 56.064 78L10.936 78C8.075 78 6.645 78 5.355 77.574L5.105 77.513C3.423 76.901 2.099 75.577 1.487 73.895L1.426 73.645C1 72.355 1 70.925 1 68.064L1 10.936C1 8.075 1 6.645 1.426 5.355L1.487 5.105C2.099 3.423 3.423 2.099 5.105 1.487L5.355 1.426C6.645 1 8.075 1 10.936 1Z%22/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
 }
 [data-sel-ring="thin"] { position: absolute; inset: 0; border: 1px solid #fff; border-radius: inherit; pointer-events: none; }
 
@@ -815,13 +815,13 @@ html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-t
 button[data-shell-hit] { position: relative; }
 button[data-shell-hit]::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
 
-/* ── 全 App 的滑桿：同一種鈕（白色膠囊 15.2×12 點，兩個拼圖的循環間隔 19×15）；底下那條線維持各自原本的粗細和顏色 ───────────────
+/* ── 全 App 的滑桿：同一種鈕（白色正圓、直徑 13.5 點；兩個拼圖的循環間隔是 19×15 的膠囊）；底下那條線維持各自原本的粗細和顏色 ───────────────
    每一根滑桿看得到的線從哪裡到哪裡、佔多高、手指按得到多大，都跟以前一樣（其他東西一點都不會移動）。
    ‧ --thumb-w：鈕的寬度，utils/sliderTouch.ts 用它算「手指在這裡＝多少」
    ‧ --line：線多粗。一般 2；有顏色意義的（色相、飽和度、明度）6、線上保留漸層
    ‧ .loop-slider＝兩個拼圖的「循環間隔」：線 3.67、走過的地方變白（--fill 0…1）（原生那根見 ABAILoopSlider）
    ‧ 舊的各種樣式散在好幾個元件裡，所以這裡用 !important 蓋過去：以後要改只改這一份 */
-input[type=range] { --thumb-w: 15.2px !important; --thumb-h: 12px; --line: 2px; --line-bg: #333; --line-r: 0px; -webkit-appearance: none !important; appearance: none !important; background: transparent !important; }
+input[type=range] { --thumb-w: 13.5px !important; --thumb-h: 13.5px; --line: 2px; --line-bg: #333; --line-r: 0px; -webkit-appearance: none !important; appearance: none !important; background: transparent !important; }
 input[type=range].beauty-range { --line-bg: rgba(255,255,255,.2); --line-r: 2px; }
 input[type=range].designer-color-slider { --line: 6px; --line-bg: var(--bar, #333); --line-r: 3px; }
 input[type=range].loop-slider { --thumb-w: 19px !important; --thumb-h: 15px; --line: 3.6667px; --line-r: 1.8333px; --line-bg: linear-gradient(to right, #fff calc(9.5px + (100% - 19px) * var(--fill, 0)), rgba(255,255,255,.2) calc(9.5px + (100% - 19px) * var(--fill, 0))); }

@@ -103,7 +103,6 @@ const SEL_CSS = `
 @keyframes cg-check { from { transform: translate(-50%,-50%) scale(.6); opacity: 0 } to { transform: translate(-50%,-50%) scale(1); opacity: 1 } }
 .cg-cell .chk { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; color: #fff;
   display: flex; align-items: center; justify-content: center; transform: translate(-50%,-50%);
-  filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)) drop-shadow(0 0 6px rgba(0,0,0,.25));
   animation: cg-check .2s cubic-bezier(0.32,0.72,0,1); pointer-events: none; }
 `;
 

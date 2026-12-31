@@ -9,7 +9,7 @@ import { nativePlugin } from './nativeBridge';
 import { isNative } from './isNative';
 
 interface OverApi {
-  over(o: { group: string; strip: boolean; items?: unknown[]; box?: number[]; font?: number; select?: string; icons?: Record<string, unknown> }): Promise<{ ok: boolean; why?: string }>;
+  over(o: { group: string; strip: boolean; center?: boolean; items?: unknown[]; box?: number[]; font?: number; select?: string; icons?: Record<string, unknown> }): Promise<{ ok: boolean; why?: string }>;
   hide(o: { group: string; animate?: boolean }): Promise<void>;
   addListener(ev: 'tap', cb: (d: { group: string; id: string }) => void): Promise<{ remove: () => void }>;
 }
@@ -28,6 +28,8 @@ function iconOf(e: HTMLElement): { key: string; make: () => { data: string; w: n
     const o = document.createElement('canvas'), pad = k; o.width = r - l + 1 + pad * 2; o.height = b - t + 1 + pad * 2; o.getContext('2d')!.drawImage(c, pad - l, pad - t); const out = { data: o.toDataURL('image/png').split(',')[1], w: o.width / k, h: o.height / k }; c.width = c.height = o.width = o.height = 0; icons.set(key, out); return out;
   } };
 }
+/** 相機的圖示會跟著手機轉正（styles.css 的 .cam-rot）：告訴原生要轉到幾度、花多久，由原生自己轉 */
+const turnOf = (e: HTMLElement) => { const i = e.querySelector<HTMLElement>('.cam-rot'); if (!i) return {}; const cs = getComputedStyle(i); return { turn: parseFloat(cs.getPropertyValue('--cam-rot')) || 0, turnMs: parseFloat(cs.getPropertyValue('--cam-rot-ms')) || 460 }; };
 const failed = new Set<string>();
 export const overStat: Record<string, { shown: boolean; sends: number; taps: number; why: string; sel: string }> = {};
 
@@ -54,7 +56,7 @@ export function useNativeOver(group: string, strip: boolean, active: boolean, ro
       if (dead) return; raf = requestAnimationFrame(tick); if (!api || document.visibilityState === 'hidden') return;
       const all = buttons(); if (!all.length || !all.every(seen)) { hide(); return; }
       const items = all.map(e => { const r = e.getBoundingClientRect(), d = e.dataset, a = getComputedStyle(e).color.match(/[\d.]+/g)?.map(Number);
-        return { id: d.overId!, x: q(r.left), y: q(r.top), w: q(r.width), h: q(r.height), icon: strip ? undefined : iconOf(e)?.key, title: d.overTitle, label: e.getAttribute('aria-label') ?? d.overTitle, ink: d.overOn === '1' ? 1 : a?.[3] ?? 1, ...(strip ? {} : { on: d.overOn === '1' }) }; });
+        return { id: d.overId!, x: q(r.left), y: q(r.top), w: q(r.width), h: q(r.height), icon: strip ? undefined : iconOf(e)?.key, ...(strip ? {} : turnOf(e)), title: d.overTitle, label: e.getAttribute('aria-label') ?? d.overTitle, ink: d.overOn === '1' ? 1 : a?.[3] ?? 1, ...(strip ? {} : { on: d.overOn === '1' }) }; });
       const now = strip ? all.find(e => e.dataset.overOn === '1')?.dataset.overId ?? '' : '';
       const key = JSON.stringify(items), first = !shown;
       if (first && key !== prev) { prev = key; return; }   // 進場動畫中：停穩了才放上去
@@ -66,7 +68,7 @@ export function useNativeOver(group: string, strip: boolean, active: boolean, ro
       const nowIds = items.map(i => i.id).join(); ids = nowIds;
       sent = key; if (tell !== undefined) { sel = tell; off = 0; } shown = true; st.shown = true; st.sends++; st.sel = sel; const mine = turn;
       const l = Math.min(...items.map(i => i.x)), t = Math.min(...items.map(i => i.y)), r = Math.max(...items.map(i => i.x + i.w)), b = Math.max(...items.map(i => i.y + i.h));
-      void api.over({ group, strip, items, icons: art, box: [l, t, r - l, b - t], font: parseFloat(getComputedStyle(all[0]).fontSize) || 11, ...(tell !== undefined ? { select: tell } : {}) })
+      void api.over({ group, strip, center: !!rootRef.current()?.hasAttribute('data-over-center'), items, icons: art, box: [l, t, r - l, b - t], font: parseFloat(getComputedStyle(all[0]).fontSize) || 11, ...(tell !== undefined ? { select: tell } : {}) })
         .then(o => { if (!o?.ok && mine === turn && !dead) give(o?.why ?? '沒有原生'); }).catch(e => { if (mine === turn && !dead) give(String(e?.message ?? e).slice(0, 80)); });
     };
     void nativePlugin<OverApi>('NativeGlass').then(async p => {
