@@ -16,6 +16,6 @@ test('both collage editors use identical shared export controls and actual encod
  for(const source of [creative,grid]){assert.match(source,/<CollageExportOptions/);assert.match(source,/collageVideoMime\(videoExportFormat\)/);assert.match(source,/videoBitsPerSecond: videoBitrateFor\(/);assert.match(source,/videoScaleFor\(videoExportQuality/);assert.match(source,/videoExportFps\|\|preferredVideoFrameRate|videoExportFps\|\|preferredVideoFrameRate|videoExportFps \|\| preferredVideoFrameRate/);}
  for(const text of ['圖片格式','影片格式','影片幀率','影片畫質'])assert.ok(panel.includes(text));
  assert.doesNotMatch(panel,/\['mov','MOV'\]/);assert.match(panel,/\['24','24'\]/);assert.doesNotMatch(panel,/\['120','120'\]/);
- assert.match(grid,/format=silent\?'png':imageExportFormat/);
+ assert.match(grid,/format=opts\?\.onPage\?'jpg':silent\?'png':imageExportFormat/);
  assert.match(grid,/format==='heic'\?await exportHeic/);
 });

@@ -1172,3 +1172,13 @@
 | 其他 App 正在用相機 | Camera in use by another app |
 | 相機無法使用 | Camera unavailable |
 | 儲存失敗 | Couldn’t save |
+| 匯出 | Export |
+| 相機膠卷 | Camera Roll |
+| 複製範本 | Copy template |
+| 尚未安裝 Instagram | Instagram isn't installed |
+| 尚未安裝 Threads | Threads isn't installed |
+| 無法打開 Instagram | Couldn't open Instagram |
+| 無法分享 | Couldn't share |
+| 匯出失敗 | Export failed |
+| 這一份已經存過了 | Already saved |
+| 圖片大小 | Image size |

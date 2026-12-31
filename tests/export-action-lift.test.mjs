@@ -23,6 +23,6 @@ test('cross-page name is consistent and empty save remains visible but disabled 
  for(const path of ['App.tsx','components/HomePage.tsx','locales/copy.tsv','utils/translations.json'])assert.match(read(path),/跨頁拼圖/);
  const s=read('components/GridLayoutTool.tsx');
  const header=s.slice(s.indexOf("disabled={exportState === 'processing'"),s.indexOf("disabled={exportState === 'processing'")+900);
- assert.match(header,/disabled=\{exportState === 'processing' \|\| !\(pages\.some/);
+ assert.match(header,/disabled=\{exportState === 'processing' \|\| !crossHasContent\}/);assert.match(s,/const crossHasContent = pages\.some/);
  assert.match(header,/opacity:.*\? 1 : \.45/);
 });

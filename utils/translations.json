@@ -7006,5 +7006,65 @@
     "ja": "保存できませんでした",
     "ko": "저장 실패",
     "en": "Couldn’t save"
+  },
+  "匯出": {
+    "zh-Hans": "汇出",
+    "ja": "書き出し",
+    "ko": "내보내기",
+    "en": "Export"
+  },
+  "相機膠卷": {
+    "zh-Hans": "相机胶卷",
+    "ja": "カメラロール",
+    "ko": "카메라 롤",
+    "en": "Camera Roll"
+  },
+  "複製範本": {
+    "zh-Hans": "复制范本",
+    "ja": "テンプレートをコピー",
+    "ko": "템플릿 복사",
+    "en": "Copy template"
+  },
+  "尚未安裝 Instagram": {
+    "zh-Hans": "尚未安装 Instagram",
+    "ja": "Instagramが未インストール",
+    "ko": "Instagram 미설치",
+    "en": "Instagram isn't installed"
+  },
+  "尚未安裝 Threads": {
+    "zh-Hans": "尚未安装 Threads",
+    "ja": "Threadsが未インストール",
+    "ko": "Threads 미설치",
+    "en": "Threads isn't installed"
+  },
+  "無法打開 Instagram": {
+    "zh-Hans": "无法打开 Instagram",
+    "ja": "Instagramを開けません",
+    "ko": "Instagram을 열 수 없음",
+    "en": "Couldn't open Instagram"
+  },
+  "無法分享": {
+    "zh-Hans": "无法分享",
+    "ja": "共有できません",
+    "ko": "공유할 수 없음",
+    "en": "Couldn't share"
+  },
+  "匯出失敗": {
+    "zh-Hans": "汇出失败",
+    "ja": "書き出しに失敗しました",
+    "ko": "내보내기 실패",
+    "en": "Export failed"
+  },
+  "這一份已經存過了": {
+    "zh-Hans": "这一份已经存过了",
+    "ja": "保存済みです",
+    "ko": "이미 저장됨",
+    "en": "Already saved"
+  },
+  "圖片大小": {
+    "zh-Hans": "图片大小",
+    "ja": "画像サイズ",
+    "ko": "이미지 크기",
+    "en": "Image size"
   }
 }

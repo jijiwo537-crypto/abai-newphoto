@@ -42,10 +42,13 @@ import { useKeyboardRecovery } from '../utils/useKeyboardRecovery';
 import { KeyboardSafeInput } from './KeyboardSafeInput';
 import {CollageExportOptions,openCollageExportMenu} from './CollageExportOptions';
 import { openGlassMenu, useNativeGlass } from '../utils/nativeGlass';
+import { useCrossHeader } from '../utils/crossHeader';
+import { openExportPage, exportPageProgress, exportPageRefresh, type ExportOptions } from '../utils/exportPage';
+import { noteExportForReview } from '../utils/nativePhotos';
 import { FileImage, Layers, X, Undo2, Redo2, MoreHorizontal, Share, ChevronDown, ArrowUp, ArrowDown, Lock, Sticker, Images, Minus, ImagePlus, Paintbrush, ArrowUpToLine, ArrowDownToLine } from 'lucide-react';
 import './CrosspageChrome.css';
 import { PAGE_MORPH_MS, captureLayoutGhosts, mountLayoutGhosts, fitLayoutGhosts, clearPageMorph, layoutLook, morphPageSize, pageObjectScale, paintPageMorph, type PageMorph } from '../utils/crosspagePageMorph';
-import { previewRect, useCrosspageGlass } from '../utils/crosspageGlass';
+import { previewRect, workRect, useCrosspageGlass } from '../utils/crosspageGlass';
 import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon, PhotoReplaceIcon, PhotoEditIcon, PhotoStyleIcon, PhotoCutoutIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls, followPageControls, controlCentres, slidePageControls, refreshPageControls } from '../utils/crosspageNativeControls';
@@ -56,7 +59,8 @@ import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
 import { isWebPickerOpen, mediaPickerExit, watchMediaPicker, beginMediaPicker } from '../utils/pickerVisibility';
 import { useDockReturnReady } from '../utils/dockReturnTiming';
-import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor} from '../utils/collageVideoFormat';
+import {collageVideoMime,type CollageVideoFormat,videoScaleFor,videoBitrateFor,VIDEO_RES_CHOICES} from '../utils/collageVideoFormat';
+import {canExportHeic} from '../utils/heicExport';
 import {exportHeic} from '../utils/heicExport';
 import { isMobileDevice, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { exportTiled, lastTiledFailure, tiledEmulated } from '../utils/tiledExport';
@@ -4272,6 +4276,8 @@ const PAGE_BTN_ROOM = 49;
 
 /** 預先建立文字頁用的假文字（只在看不見的地方用一次） */
 const WARM_TEXT = { id: 'warm-text', src: '', x: 0, y: 0, width: 200, height: 96, scale: 1, rotation: 0, text: 'Aa', fontFamily: DEFAULT_FONT, fontSize: 20, color: '#1C1C1C', bold: false, italic: false, letterSpacing: 0, strokeColor: '#000000', glow: 0, glowColor: '#FFFFFF' } as unknown as FloatingImage;
+/** 工作區往上多伸多少：標題列 56 點＋狀態列 */
+const CROSS_TOP_LIFT = '(56px + env(safe-area-inset-top, 0px))';
 export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome, onRequestExit, onImportNew, initialFiles, initialTemplate, initialState, lutList = [] }) => {
   useEffect(() => () => shrinkSeamShared(), []);   // 12/15：離開工具時共用無縫 GPU 畫布縮回（不然一直佔 15MB）
   useEffect(() => () => releasePreviewVideos(), []);
@@ -6202,7 +6208,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     if (!host) return;
     let armed: { id: number; x: number; y: number; t: number } | null = null;
     const pageCovers = () => {
-      const vr = previewRect(host);
+      const vr = workRect(host);
       const tol = 6;
       return Array.from(host.querySelectorAll<HTMLElement>('[data-page-id]')).some((pg: HTMLElement) => {
         const r = pg.getBoundingClientRect();
@@ -6298,6 +6304,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const [exportOptionsOpen,setExportOptionsOpen]=useState(false);
   const [imageExportFormat,setImageExportFormat]=useState<'png'|'jpg'|'heic'>('png');
   const [videoExportFormat,setVideoExportFormat]=useState<CollageVideoFormat>('auto');
+  /** 圖片成品多寬：0＝照原圖能給的最大，其他＝寬幾像素 */
+  const [imageExportWidth,setImageExportWidth]=useState(0);
+  const [exportPageOpen,setExportPageOpen]=useState(false);
   const [videoExportFps,setVideoExportFps]=useState(0);
   /** 影片畫質＝短邊解析度（720／1080／1440／2160）；預設 1080p */
   const [videoExportQuality,setVideoExportQuality]=useState(1080);
@@ -6323,6 +6332,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      所以取消一次不會順手把背景的工作也殺掉。 */
   const exportRunRef = useRef(0);
   const [videoLabel, setVideoLabel] = useState('正在匯出成品');
+  useEffect(() => exportPageProgress(videoProg), [videoProg]);
+  /* 匯出頁上會播成品影片：後面編輯畫面的聲音先關掉 */
+  useEffect(() => { if (!exportPageOpen) return; suspendPreviewAudio(); return () => resumePreviewAudio(); }, [exportPageOpen]);
   // 每頁存一個檔。物件網址同步存一份到 ref，收掉時才不必讓每個使用的地方都依賴這個 state
   const [finalImages, setFinalImages] = useState<string[]>([]);
   /** 每一頁匯出的是圖片還是影片（有影片圖層的那一頁會輸出影片） */
@@ -12066,7 +12078,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
    */
   /* 開發模式探針：分塊存檔比對（tests/native-parity/scene/layout-tiled.cjs）直接叫匯出拿每一頁的網址 */
   const handleExport = async (
-    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean; signal?: AbortSignal },
+    opts?: { silent?: boolean; previewWidth?: number; stillOnly?: boolean; live?: boolean; noTile?: boolean; signal?: AbortSignal;
+      /** 匯出頁：做完交回成品，不切到成品頁 */ page?: boolean; /** 每做好一頁就先交出來（網址由收的人放掉） */ onPage?: (i: number, url: string) => void },
   ): Promise<{ urls: string[]; kinds: ('image' | 'video')[]; live?: LivePage[] } | void> => {
     if (pages.length === 0) return;
     const silent = !!opts?.silent;
@@ -12867,13 +12880,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         /* 一定要走 canvasToUrl，不能直接叫 toBlob：畫布很大又碰上記憶體吃緊時，
            iOS 的 toBlob 有機會永遠不回來（見 utils/blobUrl 的看門狗）——
            那時候整個匯出就停在「正在匯出成品」，而那一層蓋著返回鍵。 */
-        const format=silent?'png':imageExportFormat;
-        const url = format==='heic'?await exportHeic(canvas):await canvasToUrl(canvas,format==='jpg'?'image/jpeg':'image/png',1);
+        const format=opts?.onPage?'jpg':silent?'png':imageExportFormat;
+        const url = format==='heic'?await exportHeic(canvas):await canvasToUrl(canvas,format==='jpg'?'image/jpeg':'image/png',opts?.onPage?.92:1);
         if (!url) throw new Error('Blob creation failed');
+        if (opts?.onPage) { opts.onPage(pageIdx, url); continue; }
         urls.push(url);
         kinds.push('image');
       }
 
+      if (opts?.onPage) return;
       if (urls.length === 0) throw new Error('Blob creation failed');
       if (cancelled()) return;
       if (silent) {
@@ -12881,6 +12896,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         return { urls, kinds, live: live ? livePages : undefined };
       }
       setVideoProg(null);
+      if (opts?.page) {
+        published = true; dropUrls(Object.values(previewOf)); setExportState('idle');
+        const id = projectIdRef.current; archivedOutputRef.current = { output: urls[0], done: archiveLayoutProject(latestDraftRef.current, id), id };
+        setTimeout(() => trimMemory('background'), 400);   // 匯出是記憶體用最多的時候，做完先把可以重建的快取放掉
+        return { urls, kinds };
+      }
       finalImagesRef.current.forEach(u => URL.revokeObjectURL(u));
       Object.keys(finalPreviewsRef.current).map(k => finalPreviewsRef.current[k]).forEach(u => URL.revokeObjectURL(u));
       finalPreviewsRef.current = previewOf; setFinalPreviews(previewOf);
@@ -12902,6 +12923,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       console.error(err);
       if (silent) return;
       setVideoProg(null);
+      if (opts?.page) { setExportState('idle'); throw err; }
       alert('存檔失敗，請重試');
       setExportState('idle');
     } finally {
@@ -13094,6 +13116,43 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   const crossDockBack=useDockReturnReady(crossPickerOpen,crossPickerExit).ready;
   const crossScreenFree = draftReady && exportState === 'idle' && !igPreview && !composeState && !inlineEditId && !moreOpen && !exportOptionsOpen;
   const crossIsHeaderActive = !crossPickerOpen && crossScreenFree;
+  const crossHasContent = pages.some(p => p.layouts.some(l => l.images.some(img => img.url !== ''))) || floatingImages.length > 0;
+  const exportNow = useRef(handleExport); exportNow.current = handleExport;
+  const exportHasVideo = pages.some((_p, i) => igPageHasVideoRef.current(i)) || anyClassicMotion;
+  const exportOptionsNow = useRef<() => ExportOptions>(null!);
+  exportOptionsNow.current = () => {
+    const pick = (key: string, title: string, now: string, list: readonly (readonly [string, string, boolean?])[]) => ({ key, title, options: list.map(([value, label, enabled]) => ({ value, label, on: value === now, enabled: enabled !== false })) });
+    const size = pick('size', '圖片大小', String(imageExportWidth), [['0', '最高'], ['2160', '2x'], ['1080', '1x']]), image = pick('image', '圖片格式', imageExportFormat, [['png', 'PNG'], ['jpg', 'JPG'], ['heic', 'HEIC', canExportHeic()]]);
+    const allVideo = exportHasVideo && pages.every((_p, i) => igPageHasVideoRef.current(i));
+    const film = exportHasVideo ? [pick('quality', '影片畫質', String(videoExportQuality), VIDEO_RES_CHOICES), pick('fps', '影片幀率', String(videoExportFps), [['0', '自動'], ['24', '24'], ['30', '30'], ['50', '50'], ['60', '60']]), pick('video', '影片格式', videoExportFormat, [['auto', '自動'], ['mp4', 'MP4', !!collageVideoMime('mp4')]])] : [];
+    const sections = [...film, ...(allVideo ? [] : [size, image])];
+    return { label: sections[0].options.find(o => o.on)?.label ?? '', sections };
+  };
+  useEffect(() => { if (exportPageOpen) exportPageRefresh(); }, [exportPageOpen, imageExportWidth, imageExportFormat, videoExportFormat, videoExportFps, videoExportQuality]);
+  /** 按「儲存」：App 裡打開匯出頁；電腦測試照舊直接匯出 */
+  const startExport = () => {
+    /* 舊的整輪測試是按網頁那顆、等網頁成品頁；匯出頁有自己的測試（crossExport） */
+    if (!isNative() || (window as any).__abaiQAOldSave) { void handleExport(); return; }
+    if (exportPageOpen || !crossHasContent) return; setExportPageOpen(true); setTextSheetId(null);
+    void openExportPage({
+      count: pages.length, ratio: previewW / previewH, options: () => exportOptionsNow.current(),
+      setOption: (key, value) => { if (key === 'size') setImageExportWidth(Number(value)); else if (key === 'image') setImageExportFormat(value as typeof imageExportFormat); else if (key === 'quality') setVideoExportQuality(Number(value)); else if (key === 'fps') setVideoExportFps(Number(value)); else if (key === 'video') setVideoExportFormat(value as CollageVideoFormat); },
+      preview: (signal, onPage) => exportNow.current({ signal, silent: true, stillOnly: true, previewWidth: Math.min(1440, Math.round(innerWidth * devicePixelRatio)), onPage }),
+      render: async () => { const r = await exportNow.current({ page: true, previewWidth: imageExportWidthRef.current || undefined }); return r && r.urls.length ? { urls: r.urls, kinds: r.kinds } : null; },
+      cancel: () => { exportRunRef.current++; videoAbortRef.current = true; setVideoProg(null); setExportState('idle'); },
+      onSaved: () => { const a = archivedOutputRef.current; if (a) void markArchivedLayoutOutput(a); noteExportForReview(); },
+      onClose: () => setExportPageOpen(false),
+    }).then(ok => { if (!ok) { setExportPageOpen(false); void exportNow.current(); } });
+  };
+  const imageExportWidthRef = useRef(0); imageExportWidthRef.current = imageExportWidth;
+  const crossHeadRef = useRef<HTMLElement>(null);
+  const crossHeadNative = useCrossHeader(() => crossHeadRef.current, {
+    show: draftReady && !igPreview && !crossPickerOpen && (exportState === 'idle' || exportPageOpen), full: !composeState,
+    undo: historyState.index > 0, redo: historyState.index !== -1 && historyState.index < historyState.history.length - 1, save: crossHasContent,
+    menu: [...(igPreviewSupported ? [{ id: 'menu-preview', title: '預覽' }] : []), { title: '對齊', children: [{ id: 'menu-snap-on', title: '開啟', on: enableSnapping }, { id: 'menu-snap-off', title: '關閉', on: !enableSnapping }] }],
+  }, { back: '返回', undo: '復原', redo: '重做', more: '更多', save: '儲存' }, id => {
+    if (id === 'back') { if (composeState) setComposeState(null); else handleLeave(); } else if (id === 'undo') undo(); else if (id === 'redo') redo(); else if (id === 'save') startExport(); else crossClick(id);
+  });
   const crossIdle = crossPanel === 'none' && !crossHasSelection && !composeState;
   /* 欄位一開始降下去，工具列就從下面滑上來接（不等欄位完全收完）；選中東西時工具列不變，要做的事都在物件旁邊的白色膠囊 */
   const crossDockActive = crossDockBack && crossScreenFree && !composeState && (crossPanel === 'none' || crossClosing);
@@ -13330,7 +13389,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     return activeTab === id || id === 'layout' && layoutEditMode ? make(activeTab, addSub) : null;
   };
   return (
-    <div ref={gridRootRef} data-cross-sheet-open={crossPanel!=='none'?'true':undefined} style={{'--cross-sheet-duration':`${CROSS_SHEET_MS}ms`,'--cross-sheet-ease':CROSS_SHEET_EASE} as React.CSSProperties} className={`safe-top crosspage-v3 ${nativeSheetReady?'cross-native-sheet-ready':''} flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans overflow-hidden ${crossNativePageReady?'cross-native-page-ready':''}`}>
+    <div ref={gridRootRef} data-cross-sheet-open={crossPanel!=='none'?'true':undefined} style={{'--cross-sheet-duration':`${CROSS_SHEET_MS}ms`,'--cross-sheet-ease':CROSS_SHEET_EASE} as React.CSSProperties} className={`safe-top crosspage-v3 ${nativeSheetReady?'cross-native-sheet-ready':''} flex flex-col w-full h-[100dvh] bg-black text-white relative font-sans cross-root ${crossNativePageReady?'cross-native-page-ready':''}`}>
       <style>{`
         /* 圓球跟「佈局調整」的滑桿一致：沿用原生 thumb + accent-color，不自己畫 */
         /* 顏色滑桿：回到原本那一版 —— 漸層畫在元件上、圓點用瀏覽器原生的
@@ -13452,7 +13511,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       `}</style>
       {/* 構圖：跟「編輯」同一個介面，套用後 bake 回這個圖層 */}
       {composeState && crossSheetSettled && (
-        <div className="cross-compose-shell" style={{'--cross-photo-height':crossPhotoPanelHeight,'--cross-workspace-top':`${containerRef.current&&gridRootRef.current?containerRef.current.getBoundingClientRect().top-gridRootRef.current.getBoundingClientRect().top:56}px`} as React.CSSProperties}>
+        <div className="cross-compose-shell" style={{'--cross-photo-height':crossPhotoPanelHeight,'--cross-workspace-top':`${containerRef.current&&gridRootRef.current?workRect(containerRef.current).top-gridRootRef.current.getBoundingClientRect().top:56}px`} as React.CSSProperties}>
         <ComposeStudio
           image={composeState.img}
           /* 影片不給梯形（見 ComposeStudio 的 hideKeystone），其餘完全一樣 */
@@ -13460,7 +13519,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           footerHeight={71}
           stageInset={16}
           stageLimit={{width:previewW*pagesScale,height:previewH*pagesScale}}
-          alignCenter={{x:innerWidth/2,y:(containerRef.current?.getBoundingClientRect().top??56)+8+crossTargetTop+previewH*pagesScale/2}}
+          alignCenter={{x:innerWidth/2,y:(containerRef.current?workRect(containerRef.current).top:56)+8+crossTargetTop+previewH*pagesScale/2}}
           geo={composeState.geo}
           onChange={g => setComposeState(st => (st ? { ...st, geo: g } : st))}
           onCancel={() => setComposeState(null)}
@@ -13608,7 +13667,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
       {/* 頂部標題列 */}
       <header
-        className={`relative h-14 border-b border-[#1a1a1a] flex items-center justify-between px-4 z-50 bg-black/90 backdrop-blur-md ${igPreview ? 'vis-off' : ''}`}
+        ref={crossHeadRef} data-native={crossHeadNative ? '1' : undefined}
+        className={`cross-topbar relative h-14 flex items-center justify-between px-4 z-50 ${igPreview ? 'vis-off' : ''}`}
         /* IG 預覽期間只隱藏、不移出版面。display:none 會讓工作區突然增高，
            關閉預覽時 ResizeObserver 再把畫布推回去，正是回來時那一下抖動。
            用 vis-off 藏：裡面每一顆按鈕同一幀消失（不會有誰的過場拖慢一拍） */
@@ -13634,7 +13694,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               onClick={(e) => { e.stopPropagation(); undo(); }} 
               disabled={historyState.index <= 0} 
               className={`p-2 text-white transition-[opacity,transform] ${historyState.index <= 0 ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}
-              title="復原"
+              title="復原" data-head-icon="undo"
             >
               <Icon name="undo" className="text-xl" />
             </button>
@@ -13642,7 +13702,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
               onClick={(e) => { e.stopPropagation(); redo(); }} 
               disabled={historyState.index >= historyState.history.length - 1 || historyState.index === -1} 
               className={`p-2 text-white transition-[opacity,transform] ${historyState.index >= historyState.history.length - 1 || historyState.index === -1 ? 'opacity-20 pointer-events-none' : 'opacity-100 active:scale-90'}`}
-              title="重做"
+              title="重做" data-head-icon="redo"
             >
               <Icon name="redo" className="text-xl" />
             </button>
@@ -13673,7 +13733,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                 className={`w-9 h-9 flex items-center justify-center transition-colors active:scale-90 ${
                   moreOpen ? 'text-white' : 'text-white/70'
                 }`}
-                title="更多"
+                title="更多" data-head-icon="more"
               >
                 <Icon name="more_horiz" className="text-xl" />
               </button>
@@ -13733,8 +13793,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             </div>
               <div className="h-7 rounded-full bg-white text-black shadow-lg flex items-center overflow-hidden">
               <button
-                onClick={() => {setExportOptionsOpen(false);setMoreOpen(false);handleExport();}}
-                disabled={exportState === 'processing' || !(pages.some(p => p.layouts.some(l => l.images.some(img => img.url !== ''))) || floatingImages.length > 0)}
+                onClick={() => {setExportOptionsOpen(false);setMoreOpen(false);startExport();}}
+                disabled={exportState === 'processing' || !crossHasContent}
                 style={{ opacity: pages.some(p => p.layouts.some(l => l.images.some(img => img.url !== ''))) || floatingImages.length > 0 ? 1 : .45 }}
                 className="h-full pl-4 pr-2 text-[11px] font-black whitespace-nowrap"
               >
@@ -13788,7 +13848,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       {/* 這一層往下延伸到工具列／欄位後面：玻璃欄位透得到後面的畫面，升降途中也不會先切掉一截。
           裡面預覽區的下內距跟著多一樣多，排版用的高度（containerSize）完全不變；看得到的範圍用 previewRect */}
       <div
-        style={{ marginBottom: `calc(-1 * ${crossClosing?crossIdleHeight:crossHeight})` }}
+        /* 往上也延伸到螢幕最頂（標題列、狀態列後面）：放大時預覽不會被切掉，上內距跟著多一樣多，排版完全不變 */
+        style={{ marginTop: `calc(-1 * ${CROSS_TOP_LIFT})`, marginBottom: `calc(-1 * ${crossClosing?crossIdleHeight:crossHeight})` }}
         className={`flex-1 flex flex-col md:flex-row overflow-hidden relative z-0 ${igPreview ? 'vis-off' : ''}`}
         /* IG 淡入時不能透出底下的原預覽圖片；visibility 不會改變任何幾何，
            因此關閉後畫布直接就在原位。 */
@@ -13840,7 +13901,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
           className={`flex-1 flex items-start ${activeTab === 'motion' ? 'touch-pan-x' : 'touch-none'} justify-start py-2 bg-[#070707] relative overflow-x-auto overflow-y-hidden select-none no-scrollbar overscroll-x-contain`}
           /* 拖起的頁面必須位於螢幕座標分割線之上；平時不建立額外層級。 */
           style={{ zIndex: pageDragIdx !== null ? 50 : undefined, overflowAnchor: 'none',
-            paddingBottom: `calc(8px + ${crossClosing?crossIdleHeight:crossHeight})` }}
+            paddingTop: `calc(8px + ${CROSS_TOP_LIFT})`, paddingBottom: `calc(8px + ${crossClosing?crossIdleHeight:crossHeight})` }}
           ref={containerRef}
           data-grid-preview-viewport="1"
           data-sys-scroll={sysScroll ? '1' : undefined}

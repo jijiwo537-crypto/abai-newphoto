@@ -1,4 +1,59 @@
-# 【最新・12/31　第 T 輪】點陣文字改版、「我的」頁拿掉方案
+# 【最新・12/31　第 AA 輪】跨頁拼圖頂部大改＋原生匯出頁（**做到一半，三個點選單打不開**）
+
+> 只在 Mac 的 `~/Developer/abai-v134-claude`、分支 `claude/v134-fixes` 做。`main` 沒更新（問過兩次，使用者還沒回答）。
+> 前一個完整做好的版本是 `91dc47c6`；本輪的提交是「進行中」，不能當正式版。
+
+## 使用者原話（本輪需求）
+「玻璃條的樣子看起來還行 等等截一個正式的圖給我確認就好／方案詳情現在先改成 點擊不會出現頁面 而是出現一個 原生玻璃欄位 上面寫 敬請期待／我的頁中 版本應該要在最下面吧／跨頁拼圖的頂部我想要大改 首先刪除那個會擋到預覽畫面的黑色遮罩 然後吧按鈕改成像我的影片這樣（都是原生液態玻璃）尤其要特別注意看三個點點開來的動畫 但是圖標都要維持現在的 然後儲存按鈕按下去也要跟他一樣 直接顯示一個待導出頁面 然後這邊可以調整導出品質 以及要導出到哪裡 我希望那排導出選項的順序是 相機膠卷 Instagram threads 複製範本（可以直接用連結的方式分享你的完整專案） 然後最後一個是 更多 點開後就是系統原生的分享。」
+之後使用者回報：「真的打不開」（前後文是三個點的選單）。
+
+影片裡三個點的動畫：膠囊〔復原、重做、⋯〕整條縮起來、變成水滴往左下流、展開成玻璃選單（約 0.35 秒，稍微過頭再回來），關掉時流回膠囊。
+
+## 第一件事：修好三個點
+- 程式：`ios/App/App/ABAICrossHeader.swift`。獨立的 `UINavigationBar`（沒有 `UINavigationController`），`more = UIBarButtonItem(image:menu:)`，選單在 `apply()` 換（內容沒變不會重設）。
+- 證據：真螢幕錄影，呼叫 `performPrimaryAction()` 後 ⋯ 變暗，但選單沒出現（前後畫面差 0.0）；使用者也說打不開。
+- **原因還沒查出來**。`crossHeader` 測試裡「三個點打開再收起來：按鈕都還在」只看按鈕沒消失，**沒有證明選單打得開**，不要當成通過。
+- 還沒驗證的猜測：(1) 導覽列沒有控制器，系統找不到從哪裡展開；(2) `ABAICrossHeader.hitTest` 影響了長按／選單手勢。
+- 建議先試：把它改成真的 `UINavigationController` 子控制器（透明、同樣的穿透規則），膠囊變選單的動畫才會是系統的。不行再退到玻璃膠囊裡放 `UIButton`＋`showsMenuAsPrimaryAction`；頁面下方的「⋯」就是這種而且打得開（`crossMenu`、`QAPlugin.pageMenu`），但動畫可能不像影片。
+- 中斷前剛寫、**還沒編譯驗證、沒測過**：測試版的 `menu-open` 改走 `_presentMenuAtLocation:`（在 `#if DEBUG` 裡）；匯出頁提示字改放到預覽圖上緣裡面（`tipY`）。
+- 驗收：`crossMenuFilm`（真螢幕錄影，畫格存 `Documents/qa-film/rec-menu-*`）要過，再請使用者用手指按一次、跟影片比。
+
+## 已做好的
+- **我的頁**（`HomePage.tsx`）：方案詳情只出「敬請期待」玻璃欄位（`plansSoon`；開賣時換回 `setPlanOpen(true)`）；版本在最下面。
+- **頂部**：網頁那排照常排版但透明（`.cross-topbar[data-native]`），原生由 `utils/crossHeader.ts` 接手；沒有液態玻璃的系統用網頁按鈕。左右各留 16 點。「儲存」維持文字。構圖時只留返回。
+- **黑色遮罩拿掉**：工作區往上伸到螢幕最頂（`CROSS_TOP_LIFT`，上內距同量增加，排版不變）；系統在狀態列後面自動加的漸層用 `topShade` 關掉，離開時還原。`previewRect`＝看得到的整塊，`workRect`＝標題列以下排版用的那塊，不要混用。
+- **匯出頁**：`ABAIExportPage.swift`（畫面）＋`utils/exportPage.ts`（流程）＋`GridLayoutTool.tsx` 的 `startExport`、`handleExport({ page | onPage })`。同一組設定只算一次、相簿不重複存。
+  - Instagram：存相簿後開 `instagram://library?LocalIdentifier=`（非官方網址）。**沒有真的按過，未驗證**。
+  - Threads：官方沒有直接帶圖的方法，改開系統分享。**未實際按過**。「更多」＝系統分享，**在新頁面也未實際按過**。
+  - 複製範本：目前只提示「敬請期待」。需要雲端（儲存空間、資料表、連結頁），會上傳使用者照片、有費用，要使用者決定。
+- 翻譯加在 `locales/copy.tsv`，已重新產生。
+
+## 手機測試結果（iPhone 13 Pro，0 閃退）
+- 過：`crossHeader`（除了上面說的選單）、`crossExport`、`crossExportVideo`、`dotPages`、`crossSheetGlide`、`crossPanelZoom`、`crossPhotoDock`、`crossDelete120`、`crossLift`、`crossMixLift`、`crossRatioRide`、`crossMenu`、`crossPanels`、`crossMotion`、`crossZoomCenter`、`crossKeepPick`、`crossParts`、`crossGlass`、`crossReal`。
+- 沒過：`crossMenuFilm`。
+- `crossPlusGlue`：有一輪 12 次開關裡 5 次加號第一格沒跟上（最多 47.6 點），之後連續三輪全過。那一輪還沒關系統漸層，但**沒證明是它造成的**，修完選單請再跑兩次。
+- 單元測試：改完後三個受影響的檔案沒有失敗，**整套還沒重跑**。`QA_RULES_VERSION` 維持 21。
+- 舊測試按網頁的「儲存」走舊成品頁，靠 `__abaiQAOldSave`（只有測試會設）。
+
+## 接下來依序
+1. 修三個點 → 編譯 → `crossMenuFilm,crossHeader,crossExport,crossExportVideo,crossPlusGlue`。
+2. 整套單元測試、`npx tsc --noEmit`、`node scripts/build-native-core.mjs` 後提交，推工作分支。
+3. 給使用者看相機玻璃條的正式圖：Mac `/tmp/abai-tap/y/camera-pill.png`（真手機畫面，後面是測試圖，重開機可能會不見；`crossMenuFilm` 會重拍）。截圖經 GitHub 傳出 Mac 被系統擋過，要傳先問使用者。
+4. 裝正式版：上一次 `91dc47c6` 的正式版安裝被自動審核擋下，使用者還沒回答。手機現在是**測試版**（會攔系統提示框），交給使用者前要換正式版。
+5. 回報時列出跑了哪幾項、為什麼，並問：要不要更新 `main`、複製範本要不要做雲端。
+
+## 指令
+- 編譯：`/tmp/abai-tap/build.sh Debug <8碼>`（不見了就照下面 12/30 段落「正式版做法」，測試版改 `-configuration Debug`）。
+- 安裝：`xcrun devicectl device install app --device 00008110-000119E23C82801E ~/Library/Caches/abai-official-94234f6a/dd-debug/Build/Products/Debug-iphoneos/App.app`
+- 跑測試：`xcrun devicectl device process launch --device 00008110-000119E23C82801E --terminate-existing com.abai.photo.quality -- -abaiQA pro-1-qa<新數字>-over-nat:<項目,項目>`（上一個試圖用的是 qa12310264，中斷了，從 265 開始）。
+- 紀錄：`xcrun devicectl device copy from --device <同上> --domain-type appDataContainer --domain-identifier com.abai.photo.quality --source Documents/abaiqa.log --destination <檔案>`
+
+## 使用者定過的範圍（仍有效）
+- 只做 ABAI 修圖，手機上其他 App 不碰；正式代號 `com.abai.photo.quality`，不卸載。不看、不複製使用者相簿內容；測試只寫合成圖，不批量刪相簿。
+- 不讀簽章描述檔與憑證內容。開發階段可以直接更新手機上的 ABAI，不在乎草稿。
+- 被自動審核擋下的動作：不換寫法繞過，告訴使用者並請他決定。
+
+# 【12/31　第 T 輪】點陣文字改版、「我的」頁拿掉方案
 - 點陣文字的排法全部在 `utils/dotLayout.ts`（畫面、放大、光暈、存檔、手指畫點共用）。使用者改名：**密度**＝以前的數量（幾個字，內部 id 還是 `width`）、**數量**＝以前的間距（幾個點一組，`group`）、**間距**＝新的（點跟點空隙的倍率 0～3，`spacing`，1＝原本、每個像素都一樣）。間距只改畫面和圖片，複製的文字不可能帶間距。
 - 擦除併進筆刷頁：滑桿左邊 `data-dot-brush-toggle`，圖示用創意拼圖同一個 lucide `Paintbrush`／`Eraser`。
 - 光暈三層大小減半（0.15／0.3／0.6 個字寬）、`GLOW_GAIN` 8：往外的距離剛好一半、點旁邊的亮度不變；格子跟著細一倍，有總數上限。

@@ -3,6 +3,7 @@ import { keepShot } from './nativeQAOver';
 import { SPACE_MIN, SPACE_MAX, layoutFor, CH } from './dotLayout';
 import { overStat } from './nativeOver';
 import { nativePlugin } from './nativeBridge';
+import { closeNativeDialog } from './nativeGlass';
 
 type Out = { ok: boolean; detail: string };
 type Kit = { sleep(ms: number): Promise<unknown>; settle(): Promise<unknown>; photos(n: number, opt?: { w?: number; h?: number }): Promise<File[]>; enter(tool: string): void; backHome(): Promise<unknown> };
@@ -38,7 +39,8 @@ export function dotSteps(k: Kit): { id: string; name: string; run: () => Promise
       /* 「我的」頁 */
       const page = q<HTMLElement>('[data-profile-page]')!, groups = [...page.querySelectorAll<HTMLElement>('[data-profile-group]')], heads = groups.map(g => g.querySelector('h2')?.textContent || '');
       const gaps = groups.slice(1).map((g, i) => Math.round(g.getBoundingClientRect().top - groups[i].getBoundingClientRect().bottom));
-      say(page.textContent!.includes('目前方案') && page.textContent!.includes('方案詳情') && groups.length === 6 && heads[1] === '方案', `我的：方案那兩格在，${heads.join('、')}`); say(new Set(gaps).size === 1, `我的：每一塊之間都是 ${gaps.join('／')}`);
+      say(page.textContent!.includes('目前方案') && page.textContent!.includes('方案詳情') && groups.length === 6 && heads[1] === '方案' && heads[5] === '應用程式詳情' && groups[5].textContent!.includes('版本'), `我的：方案那兩格在、版本在最下面，${heads.join('、')}`);
+      { const row = [...page.querySelectorAll<HTMLElement>('button')].find(b => b.textContent?.includes('方案詳情')); row?.click(); await k.sleep(900); const gone = !document.querySelector('[role=dialog][aria-label="方案詳情"]') && !document.querySelector('#abai-plan-title'); say(!!row && gone, '方案詳情：不開頁面，只出「敬請期待」玻璃欄位'); await closeNativeDialog(); await k.sleep(500); } say(new Set(gaps).size === 1, `我的：每一塊之間都是 ${gaps.join('／')}`);
       await k.backHome();
 
       const f = await k.photos(1); (window as any).__abaiQAFiles = () => f; k.enter('dot');

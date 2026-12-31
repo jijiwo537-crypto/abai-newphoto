@@ -17,7 +17,7 @@ import { sec as motionSec, ms as motionMs } from '../utils/motionTimings';
 import { Icon } from './Icon';
 import { LOCALES, changeLocale, getLocale, t } from '../utils/locale';
 import { isNative } from '../utils/native';
-import { nativeDialog, closeNativeDialog, systemAlert, closeSystemAlert, openGlassMenu, closeNativeProjectMenu, nativeSheet, closeNativeSheet, onNativeSheet, useNativeHomeTabs, type NativeSheetPage } from '../utils/nativeGlass';
+import { tell, nativeDialog, closeNativeDialog, systemAlert, closeSystemAlert, openGlassMenu, closeNativeProjectMenu, nativeSheet, closeNativeSheet, onNativeSheet, useNativeHomeTabs, type NativeSheetPage } from '../utils/nativeGlass';
 import { haptic } from '../utils/haptics';
 import {
   type AuthUser, isAuthReady, authErrText, getUser, onAuthChange,
@@ -505,6 +505,8 @@ export const HomePage: React.FC<HomePageProps> = ({
     return () => document.removeEventListener('keydown', escape);
   }, [projectMenu]);
   const [planOpen, setPlanOpen] = useState(false);
+  /* 方案還沒開賣：先只出一個原生玻璃欄位。方案頁（MembershipPlans）留著，開賣時把這裡換回 setPlanOpen(true) */
+  const plansSoon = () => { void nativeDialog({ title: '敬請期待', buttons: [], style: 'dark', bottom: true }).then(r => { if (r === null) void tell('敬請期待'); }); };
   const [lifetime, setLifetime] = useState(false);
   useEffect(() => {
     let current = true;
@@ -1172,7 +1174,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             </ProfileGroup>
             <ProfileGroup title="方案">
               <ProfileRow title="目前方案" value={t(lifetime ? '終身會員' : '免費')} />
-              <ProfileRow title="方案詳情" divider action={() => setPlanOpen(true)} />
+              <ProfileRow title="方案詳情" divider action={plansSoon} />
             </ProfileGroup>
             <ProfileGroup title="關於">
               <ProfileRow title="Instagram" href={CONTACT_IG_URL} />
@@ -1182,11 +1184,11 @@ export const HomePage: React.FC<HomePageProps> = ({
               <ProfileRow title="隱私權政策" action={() => openProfile('privacy')} />
               <ProfileRow title="使用條款" divider action={() => openProfile('terms')} />
             </ProfileGroup>
-            <ProfileGroup title="應用程式詳情">
-              <ProfileRow title="版本" value={appInfo?.version || "—"} />
-            </ProfileGroup>
             <ProfileGroup title="語言">
               <ProfileRow title="語言" value={LOCALES.find(l => l.id === getLocale())?.name} action={() => openProfile('language')} />
+            </ProfileGroup>
+            <ProfileGroup title="應用程式詳情">
+              <ProfileRow title="版本" value={appInfo?.version || "—"} />
             </ProfileGroup>
           </div>
         </div>

@@ -10,10 +10,10 @@ const live = (sel: string, root: ParentNode = document) => Array.from(root.query
 const wait = async (ok: () => unknown, ms = 4000) => { const t = performance.now(); while (performance.now() - t < ms) { if (ok()) return true; await frame(); } return !!ok(); };
 
 /** 把畫面上一小塊存成圖（只有合成測試照片），之後拿來看樣子 */
-export async function keepShot(name: string, r: { left: number; top: number; width: number; height: number }) {
+export async function keepShot(name: string, r: { left: number; top: number; width: number; height: number }, real = false) {
   try {
     const qa: any = await nativePlugin<any>('ABAIQA'); if (!qa?.screenGrab) return;
-    const o = await qa.screenGrab({ key: 'shot-' + name, x: r.left, y: r.top, w: r.width, h: r.height, pixels: true, hd: true }), s = atob(o.px), c = document.createElement('canvas'); c.width = o.w; c.height = o.h;
+    const o = await qa.screenGrab({ key: 'shot-' + name, x: r.left, y: r.top, w: r.width, h: r.height, pixels: true, hd: true, real }), s = atob(o.px), c = document.createElement('canvas'); c.width = o.w; c.height = o.h;
     const g = c.getContext('2d')!, im = g.createImageData(o.w, o.h); for (let i = 0; i < s.length; i++) im.data[i] = i % 4 === 3 ? 255 : s.charCodeAt(i); g.putImageData(im, 0, 0);
     const blob = await new Promise<Blob>(k => c.toBlob(b => k(b!), 'image/png')); c.width = c.height = 0; await qa.keepFile({ path: await (await import('./nativeImage')).blobToNativeFile(blob, 'png'), name: `qa-${name}.png` });
   } catch { /* 存不了圖不影響判定 */ }

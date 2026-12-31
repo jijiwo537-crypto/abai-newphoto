@@ -16,7 +16,7 @@ interface OverApi {
 /** 網頁按鈕上的圖示（字型圖示）照原樣畫成圖交給原生：跟最初的圖示同一個字型、同樣粗細、同樣大小。
     只留看得見的筆畫，原生才能放在按鈕的正中間 */
 const icons = new Map<string, { data: string; w: number; h: number }>();
-function iconOf(e: HTMLElement): { key: string; make: () => { data: string; w: number; h: number } | null } | null {
+export function iconOf(e: HTMLElement): { key: string; make: () => { data: string; w: number; h: number } | null } | null {
   const i = e.querySelector<HTMLElement>('.material-symbols-outlined'); if (!i) return null;
   const cs = getComputedStyle(i), size = parseFloat(cs.fontSize) || 20, name = (i.textContent || '').trim(), turn = i.classList.contains('rotate-90') ? 1 : 0, key = `${name}|${size}|${turn}`;
   return { key, make: () => {

@@ -445,3 +445,13 @@
 .crosspage-v3:has(.cross-compose-shell) .cross-expanded::after{content:'';position:absolute;z-index:0;inset:0 0 -60px;background:#000;pointer-events:none}
 /* 動畫、貼圖、符號裡的按鈕邊框：10% 幾乎看不到、24% 太搶眼，取中間。佈局的按鈕不要外框 */
 .crosspage-v3 .cross-expanded:is([data-cross-tab=motion],[data-cross-tab=add]) .cross-tool-body button[class*="border-white/10"]{border-color:rgba(255,255,255,.15)}
+
+/* 頂部那一排：沒有底色，只有按鈕接得到手指；原生接手時網頁的按鈕只留位置 */
+.cross-topbar{pointer-events:none}
+.cross-topbar>*{pointer-events:auto}
+.cross-topbar[data-native]{opacity:0}
+.cross-topbar[data-native] *{pointer-events:none!important}
+/* 工作區伸到狀態列後面：根層左右、下面就是螢幕邊緣，不用再裁 */
+.cross-root{overflow:visible}
+/* 構圖時標題列後面也是同一片黑 */
+.cross-compose-shell::before{content:'';position:absolute;left:0;right:0;top:calc(-1 * env(safe-area-inset-top,0px));height:calc(var(--cross-workspace-top,56px) + env(safe-area-inset-top,0px));background:#000}

@@ -1930,7 +1930,7 @@ async function scenarioPro(run: string) {
   };
   /* 12/22 真螢幕錄影的共用工具。系統要使用者在手機上按一次「錄製螢幕」：整輪一開始先問好，之後每一項直接用；沒問到就最多等 15 秒。
      __abaiRecKeep＝後面還有要錄影的項目，系統的錄影先不停（停了再開可能又跳詢問） */
-  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|collageSwitch|collageOneLayer|creativePinchFilm|editCollagePinchFilm|crossReal|crossRatioRide)$/;
+  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|collageSwitch|collageOneLayer|creativePinchFilm|editCollagePinchFilm|crossReal|crossRatioRide|crossMenuFilm)$/;
   const recKeep = () => !!(window as any).__abaiRecKeep || !!(window as any).__abaiReal;
   let recWhy = '';
   let recDenied = false;   // 這一輪開頭問「錄製螢幕」沒有等到允許
@@ -7143,7 +7143,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...rareSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...dotSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...rareSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...dotSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, backHomeQA: backHome, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   steps.splice(0, steps.length, ...protectOrder(steps, only.length ? steps.filter(x => only.some(o => x.id.startsWith(o))) : steps));
   const total = steps.length * rounds;
@@ -7165,6 +7165,7 @@ async function scenarioPro(run: string) {
       if (realAsked) { (window as any).__abaiReal = !!(await Promise.race([Promise.resolve(qr.recStart({ quiet: true, keepOld: true })).catch(() => null), sleep(8000).then(() => null)]))?.ok; note(`真螢幕模式：${(window as any).__abaiReal ? '開始（清晰度、位置用真螢幕量；跟手只記錄）' : '沒開成，照舊用系統快照'}`); } }
     else { recDenied = true; note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`); }
   }
+  (window as any).__abaiQAOldSave = true;
   for (; st.idx < total; st.idx++) {
     const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
     (window as any).__abaiRecKeep = steps.slice(st.idx % steps.length + 1).some(x => REC_ITEMS.test(x.id));

@@ -756,6 +756,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "closeSystemAlert", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "alertWords", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "tip", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "header", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "exportPage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offset", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sliderKnob", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sheetFast", returnType: CAPPluginReturnPromise),
@@ -1598,6 +1600,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /* 一行字的小膠囊（相機）：系統玻璃，自己出現、自己消失，不擋手指。tip({ text, x, y, angle, ms })：x、y 是中心；text 空的＝馬上收掉 */
     private var tipView: ABAITip?
+    /// 跨頁拼圖的頂部按鈕列、匯出頁（ABAICrossHeader.swift、ABAIExportPage.swift）
+    var crossHeader: ABAICrossHeader?, exportView: ABAIExportPage?
     @objc func tip(_ call: CAPPluginCall) {
         let text = call.getString("text") ?? "", x = call.getDouble("x") ?? 0, y = call.getDouble("y") ?? 0, angle = call.getDouble("angle") ?? 0, ms = call.getDouble("ms") ?? 2000
         #if DEBUG
@@ -2109,10 +2113,12 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         for v in [crosspageMenuView, menuPanel, dialogView, sheetView] as [UIView?] { v?.layer.removeAllAnimations(); v?.removeFromSuperview() }
         crosspageMenuView = nil; menuPanel = nil; projectMenuToken = nil; dialogView = nil; sheetView = nil
         removePlanCTA(); sliderKnobView.removeFromSuperview(); tipView?.removeFromSuperview(); tipView = nil
+        if crossHeader != nil, let web = bridge?.webView { Self.topShade(web, hidden: false) }
+        crossHeader?.removeFromSuperview(); crossHeader = nil; exportView?.stopFilms(); exportView?.removeFromSuperview(); exportView = nil
     }
     /// 測試用：這個外掛現在還有幾塊畫面掛在網頁旁邊
     static var qaLeft: Int { live?.qaLayers ?? -1 }
-    var qaLayers: Int { groups.count + [homeTabOverlay, crosspagePanelOverlay, crosspageGlassView, crosspageMenuView, menuPanel, dialogView, sheetView, planSubscribeButton].filter { ($0 as UIView?)?.superview != nil }.count }
+    var qaLayers: Int { groups.count + [homeTabOverlay, crosspagePanelOverlay, crosspageGlassView, crosspageMenuView, menuPanel, dialogView, sheetView, planSubscribeButton, crossHeader, exportView].filter { ($0 as UIView?)?.superview != nil }.count }
 
     @objc func closeMenu(_ call: CAPPluginCall) {
         let projectOnly = call.getBool("projectOnly") == true
