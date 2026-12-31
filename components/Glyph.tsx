@@ -7,6 +7,8 @@ const BODY: Record<string, string> = {
   size: '<circle cx="9" cy="15" r="4"/><circle cx="15.5" cy="8.5" r="2"/>',
   erase: '<path d="M8.5 19.5h11"/><path d="M5 15.5l8.5-8.5 5 5-6.5 6.5H8z"/><path d="M9.5 11l5 5"/>',
   invert: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="#fff" stroke="none"/>',
+  /* 點陣文字的數量（幾個點一組）：框起來的四個點 */
+  group: '<rect x="3" y="3" width="18" height="18" rx="5"/><g fill="#fff" stroke="none"><circle cx="9.2" cy="9.2" r="1.6"/><circle cx="14.8" cy="9.2" r="1.6"/><circle cx="9.2" cy="14.8" r="1.6"/><circle cx="14.8" cy="14.8" r="1.6"/></g>',
   /* 間距：跟多格拼圖描邊的「間距」同一個圖（左右雙箭頭） */
   gap: '<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4" stroke-width="1.8"/>',
 };

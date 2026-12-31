@@ -1,6 +1,4 @@
 import { qaExpose } from '../utils/qaExpose';
-import { MembershipPlans } from './MembershipPlans';
-import { lifetimeMembership } from '../utils/lifetimeMembership';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
 import type { HomeTemplate } from '../utils/homeTemplates';
 import { useDockReturnReady, type DockReturnCase, type DockExit } from '../utils/dockReturnTiming';
@@ -504,13 +502,6 @@ export const HomePage: React.FC<HomePageProps> = ({
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [projectMenu]);
-  const [planOpen, setPlanOpen] = useState(false);
-  const [lifetime, setLifetime] = useState(false);
-  useEffect(() => {
-    let current = true;
-    void lifetimeMembership().then(active => { if (current && active) setLifetime(true); }).catch(() => {});
-    return () => { current = false; };
-  }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<ProfileDestination>('language');
   const [appInfo, setAppInfo] = useState<{ version: string; build: string } | null>(null);
@@ -577,7 +568,7 @@ export const HomePage: React.FC<HomePageProps> = ({
      只存在這台裝置（localStorage），不會上傳雲端。換帳號就換一張。 */
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarErr, setAvatarErr] = useState('');
-  qaExpose({ homeNav: setNav, homeFilter: setProjectFilter, homeLogin: setLoginOpen, homeLoginErr: setLoginErr, homeLoginNote: setLoginNote, homeLoginStep: setStep, homeEmail: setEmailOpen, homeDelete: setDelOpen, homeDeleteBusy: setDelBusy, homeLogout: setOutOpen, homePlan: setPlanOpen, homeCopied: setCopied });
+  qaExpose({ homeNav: setNav, homeFilter: setProjectFilter, homeLogin: setLoginOpen, homeLoginErr: setLoginErr, homeLoginNote: setLoginNote, homeLoginStep: setStep, homeEmail: setEmailOpen, homeDelete: setDelOpen, homeDeleteBusy: setDelBusy, homeLogout: setOutOpen, homeCopied: setCopied });
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -835,7 +826,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const [tilesEnter] = useState(() => { const first = !homeTilesEntered; homeTilesEntered = true; return first; });
   const tileIn = (i: number) => tilesEnter ? { className: ' home-tile-in', style: { ['--i' as string]: i } as React.CSSProperties } : { className: '', style: undefined };
-  const tabBlocked = Boolean(navigationBlocked || planOpen || loginOpen || settingsOpen || acctOpen || outOpen || delOpen);
+  const tabBlocked = Boolean(navigationBlocked || loginOpen || settingsOpen || acctOpen || outOpen || delOpen);
   useLayoutEffect(() => {
     if (!tabBlocked) return;
     setProjectMenu(null);
@@ -1155,10 +1146,6 @@ export const HomePage: React.FC<HomePageProps> = ({
             <ProfileGroup title="帳號">
               <ProfileRow title={account ? '帳號設定' : '登入'} value={account ? displayName(account) : undefined}
                 action={() => { if (account) setAcctOpen(true); else openLogin(); }} />
-            </ProfileGroup>
-            <ProfileGroup title="方案">
-              <ProfileRow title="目前方案" value={t(lifetime ? '終身會員' : '免費')} />
-              <ProfileRow title="方案詳情" divider action={() => setPlanOpen(true)} />
             </ProfileGroup>
             <ProfileGroup title="關於">
               <ProfileRow title="Instagram" href={CONTACT_IG_URL} />
@@ -1551,7 +1538,6 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {previewInput}
 
-      {planOpen && <MembershipPlans lifetime={lifetime} onLifetimeChange={setLifetime} onDismiss={() => setPlanOpen(false)} reducedMotion={Boolean(reducedMotion)} />}
 
       {/* --- 登入 ---
            沒有後端可以驗，所以驗證碼收到就算過，帳號存在這台裝置上。

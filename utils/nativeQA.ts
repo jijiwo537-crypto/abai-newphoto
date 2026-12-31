@@ -1,6 +1,7 @@
 import { shellSteps } from "./nativeQAShell";
 import { zoomSteps } from "./nativeQAZoom";
 import { rareSteps } from "./nativeQARare";
+import { dotSteps } from "./nativeQADot";
 import { QA_BACKUP, isProtect, protectOrder } from "./qaProtect";
 import { IS_QA_APP } from "./appVariant";   // 獨立測試 App 裡沒有使用者的作品，留下的草稿都是測試自己的
 import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
@@ -779,7 +780,7 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(art|deepArt|artSameAsPreview)$/, [C + 'ArtStudio.tsx'], CORE],
   [/^zoomFeel-edit$/, [C + 'ImageEditor.tsx'], CORE], [/^zoomFeel-beauty$/, [C + 'BeautyStudio.tsx'], CORE], [/^zoomFeel-match$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^zoomFeel-art$/, [C + 'ArtStudio.tsx'], CORE], [/^zoomFeel-dot$/, [C + 'DotArtStudio.tsx'], CORE], [/^zoomHero$/, [C + 'ImageEditor.tsx', C + 'BeautyStudio.tsx', C + 'ColorMatchStudio.tsx'], CORE],
-  [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
+  [/^(dot|dotLine|dotSameAsPreview|dotPages)$/, [C + 'DotArtStudio.tsx', 'utils/dotLayout.ts'], CORE],
   [/^(camera|camGlass)/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
   /* 12/22：創意拼圖整張改由原生照片層畫 → 那一組原生程式改了也要重跑 */
@@ -2898,18 +2899,19 @@ async function scenarioPro(run: string) {
       return { ok, detail: out.join('；') };
     } },
     /* 12/25 點陣存檔跟預覽：點的位置、大小（濃淡）、光暈都要一樣。點很密的時候預覽曾經把點放大，存出來會比較淡 */
-    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、很長的直圖）', run: async (): Promise<StepOut> => {
+    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、間距 0～3、很長的直圖）', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true; const files = await photos(1); (window as any).__abaiQAFiles = () => files;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`點陣存檔 ${good ? '✓' : '✗'} ${text}`); };
       const q = <T extends Element>(s: string) => document.querySelector<T>(s), dots = () => q<HTMLCanvasElement>('canvas[data-dot-art-canvas]'), sum = () => { const t = q('[data-dot-art-text]')?.textContent || ''; return `${t.length}:${t.slice(-400)}`; };
       const stable = async () => { let last = '', same = 0; await waitFor(() => { const now = dots() && dots()!.width > 100 ? sum() + dots()!.width : ''; same = now && now === last ? same + 1 : 0; last = now; return same >= 6; }, 90000, '點陣畫好').catch(e => { const c = dots(); throw new Error(`${e.message}（畫布 ${c?.width}×${c?.height}、字 ${sum().length}、${[...document.querySelectorAll('p')].map(x => x.textContent).filter(x => /無法|處理/.test(x || '')).join()}、按鈕 ${buttons().slice(0, 8).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 8)).join('|')}）`); }); };
       const slide = async (label: RegExp, v: number) => { const b = buttons().find(x => label.test((x.textContent || '').trim())); if (!b) throw new Error(`找不到 ${label}`); click(b); await sleep(400); const r = [...document.querySelectorAll<HTMLInputElement>('input[type=range]')].filter(visible).at(-1)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); await sleep(700); await stable(); };
+      const spread = async (x: number, y: number) => { const b = buttons().find(e => /間距$/.test((e.textContent || '').trim()))!; click(b); await sleep(400); for (const [n, v] of [['橫向', x], ['直向', y]] as const) { const r = document.querySelector<HTMLInputElement>(`[data-dot-art-controls] input[aria-label="${n}"]`)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); await sleep(500); } await sleep(500); await stable(); };
       /* 兩張都先找出「點」的外框，再縮到同一個大小比：不用知道存檔留了多少邊 */
       const frame = (d: Uint8ClampedArray, w: number, h: number) => { let l = w, t = h, r = -1, b = -1, top = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > top) top = d[i]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > top * (top > 250 ? .8 : .3)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; } return { l, t, w: r - l + 1, h: b - t + 1 }; };
       try {
-        const reopen = async () => { await backHome(); await sleep(900); const tall = await photos(1, { w: 900, h: 3000 }); (window as any).__abaiQAFiles = () => tall; enterTool(TOOL_ENTRY.dot)(); await settle(); await stable(); await slide(/數量$/, 100); };
+        const reopen = async () => { await backHome(); await sleep(900); const tall = await photos(1, { w: 900, h: 3000 }); (window as any).__abaiQAFiles = () => tall; enterTool(TOOL_ENTRY.dot)(); await settle(); await stable(); await slide(/密度$/, 100); };
         enterTool(TOOL_ENTRY.dot)(); await settle(); await stable();
-        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/數量$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['很長的直圖', reopen]];
+        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/密度$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['間距 0（點貼著點）＋發光', async () => { await spread(0, 0); }], ['間距 3＋發光', async () => { await spread(3, 3); }], ['橫 0 直 3', async () => { await slide(/發光$/, 0); await spread(0, 3); }], ['很長的直圖', reopen], ['很長的直圖＋間距 3', async () => { await spread(3, 3); }]];
         for (const [name, set] of looks) {
           crumb(`點陣存檔：${name}`); await set();
           const c = dots()!, glow = q<HTMLCanvasElement>('canvas[data-dot-art-glow]'), pad = Math.round(c.width * .12), W = c.width + pad * 2, H = c.height + pad * 2;
@@ -2924,7 +2926,11 @@ async function scenarioPro(run: string) {
           /* 外框只量得到整數像素；點很疏的時候，對歪半個像素就會被當成不一樣。四個邊各微調最多一個像素，找最吻合的位置再比 */
           const at = { x: A.l - B.l * sx, y: A.t - B.t * sy, w: file.width * sx, h: file.height * sy }, put = (o: typeof at) => { g.clearRect(0, 0, W, H); g.drawImage(file, o.x, o.y, o.w, o.h); return compare(g.getImageData(0, 0, W, H).data); };
           const rough = put(at); let best = rough; for (const step of [.5, .25]) for (const k of ['x', 'y', 'w', 'h'] as const) for (const s of [step, -step]) for (let n = 0; n < 2; n++) { const o = { ...at, [k]: at[k] + s }, v = put(o); if (v >= best) break; best = v; at[k] = o[k]; } put(at);
-          sheet.width = sheet.height = 1; const ratio = a2 / a1;
+          /* 理論值：亮點數 × 點的面積，看預覽、存檔哪一邊畫多了、畫少了 */
+          const [gw] = (c.dataset.dotArtCanvas || '0').split(',').map(Number), lit = Array.from(q('[data-dot-art-text]')?.textContent || '').reduce((n, ch) => { let v = ch.charCodeAt(0) - 0x2800; if (v < 0 || v > 255) return n; for (; v; v >>= 1) n += v & 1; return n; }, 0), all = (d: Uint8ClampedArray) => { let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i]; return n / 255; };
+          let direct = 0;
+          if (!name.includes('發光') && gw) { const side = Math.sqrt(all(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data) / lit), t = document.createElement('canvas'); t.width = file.width; t.height = file.height; const tg = t.getContext('2d')!; tg.drawImage(file, 0, 0); const side2 = Math.sqrt(all(tg.getImageData(0, 0, t.width, t.height).data) / lit); t.width = 1; direct = side2 * side2 * sx * sy / (side * side); note(`點陣存檔 ・ ${name}：平均一點的邊長 預覽 ${side.toFixed(3)}（畫布 ${c.width}×${c.height}）、存檔 ${side2.toFixed(3)}（${file.width}×${file.height}）、外框比例 ${sx.toFixed(4)}×${sy.toFixed(4)} → 存檔縮到預覽 ${(side2 * Math.sqrt(sx * sy)).toFixed(3)}`); }
+          sheet.width = sheet.height = 1; const ratio = direct || a2 / a1;   // 點比一個像素還小時，系統把成品縮小來比會自己變濃；直接比兩邊點的面積才準
           judge(Math.abs(ratio - 1) < .06 && block / blocks < 8, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}（微調對齊前 ${rough.toFixed(2)}）`); file.close();
           click([...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || ''))!); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
         }
@@ -7136,7 +7142,7 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...rareSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...rareSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...dotSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
   steps.splice(0, steps.length, ...protectOrder(steps, only.length ? steps.filter(x => only.some(o => x.id.startsWith(o))) : steps));
   const total = steps.length * rounds;

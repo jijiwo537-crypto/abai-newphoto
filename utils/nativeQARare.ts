@@ -59,7 +59,7 @@ export function rareSteps(q: Kit): { id: string; name: string; run: () => Promis
       });
       await part('主頁', async () => {
         await q.backHome(); await q.sleep(800);
-        for (const [n, on, off] of [['20-登入錯誤', () => { x.homeLogin?.(true); x.homeLoginErr?.('驗證碼不正確或已過期'); }, () => { x.homeLoginErr?.(''); x.homeLogin?.(false); }], ['21-登入等待', () => { x.homeLogin?.(true); x.homeLoginStep?.('busy'); }, () => { x.homeLoginStep?.('id'); x.homeLogin?.(false); }], ['22-刪除帳號', () => x.homeDelete?.(true), () => x.homeDelete?.(false)], ['23-登出確認', () => x.homeLogout?.(true), () => x.homeLogout?.(false)], ['24-會員頁儲存失敗', () => { x.homePlan?.(true); setTimeout(() => x.planError?.(true), 900); }, () => { x.planError?.(false); x.homePlan?.(false); }]] as [string, () => void, () => void][]) { on(); await shot(n, 1800); off(); await q.sleep(700); }
+        for (const [n, on, off] of [['20-登入錯誤', () => { x.homeLogin?.(true); x.homeLoginErr?.('驗證碼不正確或已過期'); }, () => { x.homeLoginErr?.(''); x.homeLogin?.(false); }], ['21-登入等待', () => { x.homeLogin?.(true); x.homeLoginStep?.('busy'); }, () => { x.homeLoginStep?.('id'); x.homeLogin?.(false); }], ['22-刪除帳號', () => x.homeDelete?.(true), () => x.homeDelete?.(false)], ['23-登出確認', () => x.homeLogout?.(true), () => x.homeLogout?.(false)]] as [string, () => void, () => void][]) { on(); await shot(n, 1800); off(); await q.sleep(700); }
       });
       await part('專案空白頁', async () => { x.homeNav?.('projects'); for (const [k, n] of [['draft', '25-沒有草稿'], ['saved', '26-沒有已儲存的專案']] as const) { x.homeFilter?.(k); await q.sleep(900); if (seen('[data-project-empty-icon]').length) await full(n); } x.homeFilter?.('all'); x.homeNav?.('home'); });
       await part('相簿', async () => {

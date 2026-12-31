@@ -1,4 +1,12 @@
-# 【最新・12/31 深夜　第 N～S 輪】（main 還沒更新，等使用者看過）
+# 【最新・12/31　第 T 輪】點陣文字改版、「我的」頁拿掉方案
+- 點陣文字的排法全部在 `utils/dotLayout.ts`（畫面、放大、光暈、存檔、手指畫點共用）。使用者改名：**密度**＝以前的數量（幾個字，內部 id 還是 `width`）、**數量**＝以前的間距（幾個點一組，`group`）、**間距**＝新的（點跟點空隙的倍率 0～3，`spacing`，1＝原本、每個像素都一樣）。間距只改畫面和圖片，複製的文字不可能帶間距。
+- 擦除併進筆刷頁：滑桿左邊 `data-dot-brush-toggle`，圖示用創意拼圖同一個 lucide `Paintbrush`／`Eraser`。
+- 光暈三層大小減半（0.15／0.3／0.6 個字寬）、`GLOW_GAIN` 8：往外的距離剛好一半、點旁邊的亮度不變；格子跟著細一倍，有總數上限。
+- 間距接近 0 時手指畫點走「整塊重畫」（單擦一個點會擦到隔壁）。
+- 「我的」頁的「方案」已拿掉；`MembershipPlans.tsx` 檔案還在但沒有入口，也不會打包。
+- 測試：`dotPages`（`utils/nativeQADot.ts`）、`dotSameAsPreview`、`tests/dot-layout.test.mjs`。
+
+# 【12/31 深夜　第 N～S 輪】（main 還沒更新，等使用者看過）
 - **編輯進仿色照片變形**（使用者回報，手機重現過：最多歪 136%）：`studioAlign.ts` 的「撐滿」規則把帶濾鏡的那一層也撐成整個舞台。那一層（`canvas[data-studio-look]`）的大小由 `StudioLook.tsx` 的 `place()` 自己擺，任何「撐滿照片」的 CSS 都要排除它。測試 `matchRatio`：8 種比例＋有無濾鏡，每一格都量。
 - **套了濾鏡再進人像／仿色帶著濾鏡**：`StudioLook.tsx`＋`utils/studioLookGl.ts`。仿色直接用工具自己的顯示卡畫布接著畫（`share`／`live`），不要改回上傳整張（每格 18ms，只剩 37 格）。`renderOneCanvasNow` 不可以清掉呼叫者傳進來的圖。`maskShowOverlay` 不算「有套東西」。
 - **自動選取（主體、人物）先辨識、找到才新增**：`pickAutoMask`。以前先新增再退回，介面會閃、還多一步復原。照片上的即時提示一律用 `components/HintPill.tsx`（跟「修補」同款）。測試 `autoHint`。
