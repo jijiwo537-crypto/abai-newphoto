@@ -1,6 +1,6 @@
 import {usePictureOutput} from '../utils/pictureOutput';
 import { qaExpose } from '../utils/qaExpose';
-import type { Grip } from '../utils/objectGrip';
+import { gripSide, sideInk, lateFinger, type Grip, type SideGrip } from '../utils/objectGrip';
 import type { AdjustmentInput } from '../utils/layoutLogic';
 import type { CollageTemplate } from '../utils/homeTemplates';
 import { aperturePhoto, releaseQueue } from '../utils/collageHandoff';
@@ -3457,7 +3457,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     deferHeavyWork();
     // 動畫與靜態編輯共用手勢生命週期；命中位置使用當前動畫影格。
     const target = e.target as HTMLElement;
-    if (!target || target.closest('.no-pointer-events')) return;
+    if (objStretchRef.current) { e.stopPropagation(); return; }   // 正在拉把手：後來碰到的手指不可以又開始移動、縮放
+    /* 第二根手指剛好落在把手上：算捏合的第二根，不是擠壓 */
+    if (!target || target.closest('.no-pointer-events') && !(activePointers.current.size === 1 && target.closest('[data-stretch-handle]'))) return;
     
     // 檢查是不是已經有這個指標，避免瀏覽器的怪問題
     if (activePointers.current.has(e.pointerId)) {
@@ -3917,7 +3919,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   };
 
   const beginObjStretch = (e: React.PointerEvent, o: any, side: 't' | 'r' | 'b' | 'l', cssK: number) => {
-    if (activeTabRef.current === 'motion') return;   // 動畫頁：不能擠壓
+    if (activeTabRef.current === 'motion' || lateFinger(e)) return;   // 動畫頁：不能擠壓
     e.stopPropagation(); e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     objDragRef.current = null;
@@ -3935,8 +3937,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setObjStretching(true);
     /* 原生接手（每秒 120 格）：放手才寫回來；沒接到就照舊由這裡做 */
     { const d = objStretchRef.current, wide = side === 'l' || side === 'r', offs = getLayoutOffsetsRef.current?.(), seams = seamLinesRef.current();
-      if (offs) liftGrab({ kind: 'side', side, cx: o.x + o.w / 2, cy: o.y + o.h / 2, w: o.w, h: o.h, rot: o.rot || 0, min: wide ? d.minW : d.minH, cell: d.fancyKind ? fancyStretchSize(d.fancyKind, 0, d.tbw, d.tbh, wide) : 0, square: d.completeRings,
-        fx: 0, fy: 0, xs: [0, offs.cw, ...seams.xs], ys: [0, offs.ch, ...seams.ys], reach: 4 / Math.max(.001, cssK) }); }
+      const look = d.fancyKind || d.completeRings || o.sym ? null : o.type === 'image' && isImgShaped(o.imgShape) ? { round: wide ? o.h : o.w } : sideInk(side, o.w, o.h, (w, h) => objectSelectionInk(stretched(o, { cx: 0, cy: 0, w, h }), 1, 0));
+      d.grip = { kind: 'side', side, cx: o.x + o.w / 2, cy: o.y + o.h / 2, w: o.w, h: o.h, rot: o.rot || 0, min: wide ? d.minW : d.minH, cell: d.fancyKind ? fancyStretchSize(d.fancyKind, 0, d.tbw, d.tbh, wide) : 0, square: d.completeRings,
+        fx: 0, fy: 0, xs: offs ? [0, offs.cw, ...seams.xs] : [], ys: offs ? [0, offs.ch, ...seams.ys] : [], reach: 4 / Math.max(.001, cssK), ...look } as SideGrip;
+      if (offs) liftGrab(d.grip); }
     if (liftOwn.current) return;
     if (o.type === 'shape' && (!o.textureBaseW || !o.textureBaseH)) {
       setObjects(prev => prev.map(z => z.id === o.id ? { ...z, textureBaseW: o.w, textureBaseH: o.h } : z));
@@ -3948,69 +3952,15 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   const moveObjStretch = (e: React.PointerEvent) => {
     const d = objStretchRef.current; if (!d || d.pointerId !== e.pointerId) return;
     e.stopPropagation(); if (liftOwn.current) return;
-    const sx = (e.clientX - d.startX) / Math.max(0.001, d.k);
-    const sy = (e.clientY - d.startY) / Math.max(0.001, d.k);
-    const lx = sx * Math.cos(d.rot) + sy * Math.sin(d.rot);
-    const ly = -sx * Math.sin(d.rot) + sy * Math.cos(d.rot);
-    const horizontal = d.side === 'l' || d.side === 'r';
-    const signed = horizontal ? (d.side === 'r' ? lx : -lx) : (d.side === 'b' ? ly : -ly);
-    const oldCx = d.x + d.w / 2, oldCy = d.y + d.h / 2;
-    const geometryAt = (size0: number) => {
-      const size = d.fancyKind ? fancyStretchSize(d.fancyKind, size0, d.tbw, d.tbh, horizontal) : size0;
-      if (horizontal) {
-        const w = Math.max(d.minW ?? 24, size);
-        const shift = (w - d.w) / 2 * (d.side === 'r' ? 1 : -1);
-        const cx = oldCx + shift * Math.cos(d.rot), cy = oldCy + shift * Math.sin(d.rot);
-        const h = d.completeRings ? w : d.h;
-        return { w, h, x: cx - w / 2, y: cy - h / 2 };
-      }
-      const h = Math.max(d.minH ?? 24, size);
-      const shift = (h - d.h) / 2 * (d.side === 'b' ? 1 : -1);
-      const cx = oldCx - shift * Math.sin(d.rot), cy = oldCy + shift * Math.cos(d.rot);
-      const w = d.completeRings ? h : d.w;
-      return { w, h, x: cx - w / 2, y: cy - h / 2 };
-    };
-    let next: any = geometryAt(horizontal ? d.w + signed : d.h + signed);
-    let nextGuides: any[] = [];
-    /* 擠壓只吸附最外框與圖片／遮罩交界，不跟其他物件互吸。用「尺寸再加 1」
-       算邊界的導數，再反解剛好貼線的尺寸；因此被拖的邊會吸過去，對邊支點
-       完全不動，旋轉過的物件也使用同一套精確幾何。 */
-    const offs = getLayoutOffsetsRef.current?.();
-    if (offs && enableSnappingRef.current && !movingFast()) {
-      const bounds = (g: any) => {
-        const a = aabbOf(g.w, g.h, d.rot * 180 / Math.PI);
-        const cx = g.x + g.w / 2, cy = g.y + g.h / 2;
-        return { l: cx - a.bw / 2, r: cx + a.bw / 2, t: cy - a.bh / 2, b: cy + a.bh / 2 };
-      };
-      const q = horizontal ? next.w : next.h;
-      const b0 = bounds(next), b1 = bounds(geometryAt(q + 1));
-      const choices = [
-        { axis: 'x', at: b0.l, dv: b1.l - b0.l }, { axis: 'x', at: b0.r, dv: b1.r - b0.r },
-        { axis: 'y', at: b0.t, dv: b1.t - b0.t }, { axis: 'y', at: b0.b, dv: b1.b - b0.b },
-      ].filter(z => Math.abs(z.dv) > 1e-5)
-        .sort((a, b) => Math.abs(b.dv) - Math.abs(a.dv));
-      const moving = choices[0];
-      if (moving) {
-        const seams = seamLinesRef.current();
-        const lines = moving.axis === 'x' ? [0, offs.cw, ...seams.xs] : [0, offs.ch, ...seams.ys];
-        const threshold = 4 / Math.max(0.001, d.k);
-        const line = lines.slice().sort((a, b) => Math.abs(a - moving.at) - Math.abs(b - moving.at))[0];
-        if (line !== undefined && Math.abs(line - moving.at) < threshold) {
-          const snapQ = q + (line - moving.at) / moving.dv;
-          if (snapQ >= 24) {
-            next = geometryAt(snapQ);
-            nextGuides = [moving.axis === 'x' ? { x: line } : { y: line }];
-          }
-        }
-      }
-    }
+    /* 跟原生同一份把手資料、同一套算式 */
+    const next = gripSide(d.grip, (e.clientX - d.startX) / Math.max(0.001, d.k), (e.clientY - d.startY) / Math.max(0.001, d.k), enableSnappingRef.current && !movingFast()), nextGuides: any[] = next.guides;
     // 高更新率觸控一個畫面幀可能送數筆事件；只提交該幀最後的位置，避免
     // React 排隊重畫過期的中間尺寸而造成物件與固定邊來回抖動。
     snapHaptic(guidesRef.current.length, nextGuides.length);
     guidesRef.current = nextGuides;
     queueMove(() => {
       setGuides(nextGuides);
-      setObjects(prev => prev.map(o => o.id === d.id ? stretched({ ...o, w: d.w, h: d.h }, { cx: next.x + next.w / 2, cy: next.y + next.h / 2, w: next.w, h: next.h }) : o));
+      setObjects(prev => prev.map(o => o.id === d.id ? stretched({ ...o, w: d.w, h: d.h }, next) : o));
     });
   };
   const endObjStretch = (e: React.PointerEvent) => {
@@ -4316,7 +4266,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
   /** 手指按在（或正在拖）選中的物件：請原生接手。原生沒接就照舊由這裡移動 */
   const liftGrab = (grip?: Grip) => {
     const l = liftRef.current, L = nativeLayerRef.current; liftOwn.current = null; liftAwait.current = false;
-    if (!l || !L || l.id !== selectedObjRef.current || ovSideRef.current !== 'native' || overlayAckRef.current !== paintSeqRef.current || shapeSelUndoRef.current || liftWhyNot(l.id)) { liftNote({ grab: '不接' }); return; }
+    if (!l || !L || l.id !== selectedObjRef.current || ovSideRef.current !== 'native' || overlayAckRef.current !== paintSeqRef.current || shapeSelUndoRef.current || liftWhyNot(l.id) || (window as any).__abaiNoLift/* 專業測試：只走網頁那段 */) { liftNote({ grab: '不接' }); return; }
     const own: { id: string; on: boolean } = { id: l.id, on: false }; liftOwn.current = own;
     void L.liftGrab(l.id, l.gen, grip).then(ok => { liftTrace(`接手 ${ok}`); if (liftOwn.current !== own) return; if (ok) own.on = true; else liftOwn.current = null; liftNote({ grab: ok ? '接了' : '原生沒接' }); });
   };

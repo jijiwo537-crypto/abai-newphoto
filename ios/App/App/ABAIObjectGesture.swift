@@ -83,6 +83,8 @@ enum ABAIObjectGesture {
         var cx = 0.0, cy = 0.0, w = 0.0, h = 0.0, rot = 0.0, min = 24.0, cell = 0.0, square = false
         /// 手指按下去的地方
         var fx = 0.0, fy = 0.0
+        /// 看得見的範圍離外框多遠，跟 utils/objectGrip.ts 的 SideInk 同一份
+        var near = 0.0, far = 0.0, lean = 0.0, out = 0.0, round = 0.0
         var xs: [Double] = [], ys: [Double] = [], reach = 0.0
     }
     /// 網頁送來的把手資料
@@ -94,6 +96,7 @@ enum ABAIObjectGesture {
         if kind == "corner" { g.px = n("px"); g.py = n("py"); g.kx = n("kx"); g.ky = n("ky"); g.d0 = n("d0"); g.kMin = n("kMin"); g.kMax = n("kMax"); return g }
         guard let side = (o["side"] as? String)?.first else { return nil }
         g.side = side; g.cx = n("cx"); g.cy = n("cy"); g.w = n("w"); g.h = n("h"); g.rot = n("rot"); g.min = n("min"); g.cell = n("cell"); g.square = (o["square"] as? Bool) ?? false
+        g.near = n("near"); g.far = n("far"); g.lean = n("lean"); g.out = n("out"); g.round = n("round")
         return g
     }
     static func corner(_ g: Grip, x: Double, y: Double, snap: Bool) -> (k: Double, guides: [Guide]) {
@@ -116,13 +119,21 @@ enum ABAIObjectGesture {
     static func side(_ g: Grip, x: Double, y: Double, snap: Bool) -> (cx: Double, cy: Double, w: Double, h: Double, guides: [Guide]) {
         typealias Box = (cx: Double, cy: Double, w: Double, h: Double)
         let r = g.rot * .pi / 180, c = cos(r), s = sin(r), dx = x - g.fx, dy = y - g.fy, wide = g.side == "l" || g.side == "r", dir = g.side == "r" || g.side == "b" ? 1.0 : -1.0, from = wide ? g.w : g.h
+        let gain = g.round > 0 ? 1 : 1 / Swift.max(0.3, 1 - g.lean - g.out)
+        func blank(_ q: Double, _ b: Double, _ k: Double) -> Double { g.round > 0 ? Swift.max(0, (q - g.round) / 2) : b + k * (q - from) }
         func at(_ q0: Double) -> Box {
-            let q = Swift.max(g.min, g.cell > 0 ? Swift.max(g.cell, (q0 / g.cell + 0.5).rounded(.down) * g.cell) : q0), move = (q - from) / 2 * dir
+            let q = Swift.max(g.min, g.cell > 0 ? Swift.max(g.cell, (q0 / g.cell + 0.5).rounded(.down) * g.cell) : q0), move = ((q - from) / 2 - blank(q, g.near, g.lean) + blank(from, g.near, g.lean)) * dir
             return wide ? (g.cx + move * c, g.cy + move * s, q, g.square ? q : g.h) : (g.cx - move * s, g.cy + move * c, g.square ? q : g.w, q)
         }
-        let now = at(from + dir * (wide ? dx * c + dy * s : -dx * s + dy * c)), plain = (now.cx, now.cy, now.w, now.h, [Guide]())
+        let now = at(from + dir * (wide ? dx * c + dy * s : -dx * s + dy * c) * gain), plain = (now.cx, now.cy, now.w, now.h, [Guide]())
         guard snap, g.cell <= 0 else { return plain }
-        func box(_ o: Box) -> [Double] { let hw = (o.w * abs(c) + o.h * abs(s)) / 2, hh = (o.w * abs(s) + o.h * abs(c)) / 2; return [o.cx - hw, o.cx + hw, o.cy - hh, o.cy + hh] }
+        /* 對齊線比的是看得見的那塊 */
+        func box(_ o: Box) -> [Double] {
+            let q = wide ? o.w : o.h, n = blank(q, g.near, g.lean), f = blank(q, g.far, g.out), off = (n - f) / 2 * dir
+            let w = wide ? q - n - f : o.w, h = wide ? o.h : q - n - f, x = o.cx + (wide ? off * c : -off * s), y = o.cy + (wide ? off * s : off * c)
+            let hw = (w * abs(c) + h * abs(s)) / 2, hh = (w * abs(s) + h * abs(c)) / 2
+            return [x - hw, x + hw, y - hh, y + hh]
+        }
         let q = wide ? now.w : now.h, b0 = box(now), b1 = box(at(q + 1)); var e = -1, most = 1e-5
         for i in 0..<4 { let d = abs(b1[i] - b0[i]); if d > most + 1e-9 { most = d; e = i } }
         guard e >= 0 else { return plain }

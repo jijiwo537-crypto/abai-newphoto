@@ -25,6 +25,8 @@ const speeds = Array.from({ length: 200 }, () => { const s = new m.DragSpeed(), 
 const grips = Array.from({ length: 12000 }, (_, i) => { const o = lines(), xs = [0, o.cw, ...o.xs], ys = [0, o.ch, ...o.ys], a = R(0, 6.3), len = R(40, 900), reach = R(1, 14), snap = rnd() < .85;
   const g = i % 2 ? { kind: 'corner', px: R(0, o.cw), py: R(0, o.ch), kx: Math.cos(a) * len, ky: Math.sin(a) * len, d0: rnd() < .2 ? R(20, 600) : 0, kMin: R(.05, .8), kMax: R(1, 6), xs, ys, reach }
     : { kind: 'side', side: 'trbl'[Math.floor(R(0, 4))], cx: R(0, o.cw), cy: R(0, o.ch), w: R(30, 900), h: R(30, 900), rot: rnd() < .5 ? 0 : R(-180, 180), min: R(10, 60), cell: rnd() < .15 ? R(8, 60) : 0, square: rnd() < .1, fx: R(0, o.cw), fy: R(0, o.ch), xs, ys, reach };
+  /* 看得見的範圍比外框小（愛心、六角形、套了形狀的照片）：留白跟著拉長 */
+  if (i % 2 === 0 && rnd() < .5) Object.assign(g, rnd() < .25 ? { round: R(30, 500) } : { near: R(-6, 60), far: R(-6, 60), lean: R(-.05, .4), out: R(-.05, .4) });
   const x = i % 2 ? (rnd() < .5 ? xs[1] : g.px + g.kx) + R(-20, 20) : g.fx + R(-300, 300), y = i % 2 ? g.py + g.ky + R(-20, 20) : g.fy + R(-300, 300); const run = () => i % 2 ? m.gripCorner(g, x, y, snap) : m.gripSide(g, x, y, snap);
   if (rnd() < .6) { const q = i % 2 ? m.gripCorner(g, x, y, false) : m.gripSide(g, x, y, false), off = () => R(-1.4, 1.4) * reach; xs.push((i % 2 ? g.px + q.k * g.kx : q.cx + (g.side === 'l' ? -1 : 1) * q.w / 2) + off()); ys.push((i % 2 ? g.py + q.k * g.ky : q.cy + (g.side === 't' ? -1 : 1) * q.h / 2) + off()); }
   return { g, x, y, snap, out: run() }; });

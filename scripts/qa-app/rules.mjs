@@ -8,9 +8,9 @@ export const DEVICE_SHA256 = '749ef7ada8797a0ca1eb02e7b8e224a57f80d21f40ae08a89d
 export const ACTIONS = ['check', 'compile', 'build', 'install', 'run', 'results'];
 /* 全部只用現場產生的合成照片；不開相簿、相機、檔案選擇器。tap＝要錄真螢幕，手機上需要有人按一次「錄製螢幕」 */
 export const ITEMS = {
-  collageLift120: {}, collageSwapLift: {}, collageHoldThrough: {}, collageMotionToggle: {},
+  collageLift120: {}, collageHandleOnly: {}, collageSwapLift: {}, collageHoldThrough: {}, collageMotionToggle: {},
   collageMotionLeave: { tap: true }, collageSwitch: { tap: true }, collageOneLayer: { tap: true },
-  crossMixLift: {}, crossLift: {}, crossLayoutLift: {}, crossSwapLift: {}, crossGrip: {}, crossParts: {}, crossCellParts: {}, crossCellLift: {},
+  crossMixLift: {}, crossLift: {}, crossLayoutLift: {}, crossSwapLift: {}, crossGrip: {}, crossHandleOnly: {}, crossParts: {}, crossCellParts: {}, crossCellLift: {},
   crossMotion: {}, crossRatioRide: { tap: true }, crossRatioEdge: {}, crossStageZoom: {}, crossZoomLayout: {}, crossZoomJitter: {}, crossZoomCenter: {}, crossPanelZoom: {},
   crossPan120: {}, crossDelete120: {}, crossSort120: {}, crossGlide120: {}, crossShuffle: {}, crossTidy: {}, crossMenu: {}, crossSeam: {}, crossSeamGuide: {},
   crossFastNoSnap: {}, crossPageCopy: {}, crossManyPages: {}, crossStyleMove: {}, crossGlass: {}, crossStagePicture: {}, crossKeepPick: {},

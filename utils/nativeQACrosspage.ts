@@ -962,6 +962,44 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       } finally { Element.prototype.setPointerCapture = real; Element.prototype.releasePointerCapture = realOff; await qa.whitePause?.({ on: false }); await sg.qaFingers({ off: true }); }
       return r.out();
     } },
+    /* 1/2 使用者：「我明明只是要擠壓變形圖片，卻變成同時觸發移動」。原因：畫面上有影片、或原生還沒備好時，走網頁那段，它漏乘物件自己的倍率。
+       crossGrip 沒抓到，是因為它只測原生、而且倍率都是 1 */
+    { id: 'crossHandleOnly', limitSec: 200, name: '跨頁拼圖：拉長條只擠壓、拉圓點只縮放，對面那邊釘住不移動（縮小過、轉過角度的照片、愛心、六角形、文字、佈局；原生和網頁兩條路；中途多碰一根手指）', run: async () => {
+      const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!sg?.drive) return { ok: false, detail: '這台沒有測試手指' };
+      await start(2); const W = api().previewW, H = api().previewH, { pick } = liftRig(r, qa, sg), real = Element.prototype.setPointerCapture, realOff = Element.prototype.releasePointerCapture, stage = api().stage(), own = stage.grab;
+      const bars = () => { const m: Record<string, { e: HTMLElement; x: number; y: number }> = {}; for (const e of all<HTMLElement>('[data-grab-pad]')) { const b = e.parentElement!.getBoundingClientRect(); if (b.width > 0) m[e.dataset.grabPad!] = { e: e.parentElement!, x: b.left + b.width / 2, y: b.top + b.height / 2 }; } return m; };
+      const other: Record<string, string> = { l: 'r', r: 'l', t: 'b', b: 't', tl: 'br', br: 'tl', tr: 'bl', bl: 'tr' };
+      const pull = async (name: string, id: string, which: string, far: number, web: boolean, extra = false) => {
+        if (await pick(id) < 0 && !web) { r.say(false, `${name}：原生沒準備好（${stage.liftWhy}）`); return; }
+        const was = bars(), h = was[which], o = was[other[which]]; if (!h || !o) { r.say(false, `${name}：找不到把手 ${which}（有 ${Object.keys(was).join('、')}）`); return; }
+        const L = Math.hypot(h.x - o.x, h.y - o.y) || 1, dx = (h.x - o.x) / L * far, dy = (h.y - o.y) / L * far, fire = (type: string, x: number, y: number, n = 77, first = true) => h.e.dispatchEvent(new PointerEvent(type, { pointerId: n, pointerType: 'touch', bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, isPrimary: first }));
+        const el = h.e, touch = (type: string, pts: number[][], c = 0) => { const e = pts.map((p, i) => new Touch({ identifier: i + 1, target: el, clientX: p[0], clientY: p[1], pageX: p[0], pageY: p[1] })); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: e, targetTouches: e, changedTouches: e[c] ? [e[c]] : [] })); };
+        if (web) stage.grab = () => false; else await sg.qaFingers({ pts: [[h.x, h.y]] });
+        try {
+          fire('pointerdown', h.x, h.y); touch('touchstart', [[h.x, h.y]]); if (!web && !await wait(() => stage.holding, 600)) { r.say(false, `${name}：原生沒接手（${stage.liftWhy}）`); fire('pointerup', h.x, h.y); touch('touchend', []); return; }
+          const aside = [h.x - 90, h.y + 110];
+          if (web) for (let i = 1; i <= 24; i++) { const at = [h.x + dx * i / 24, h.y + dy * i / 24]; if (extra && i === 8) touch('touchstart', [at, aside], 1); fire('pointermove', at[0], at[1]); touch('touchmove', extra && i >= 8 ? [at, [aside[0] - i * 3, aside[1] + i * 2]] : [at]); await frame(); }
+          else await sg.drive({ from: [[h.x, h.y]], to: [[h.x + dx, h.y + dy]], ms: 500 });
+          await k.sleep(200); if (!web) await sg.qaFingers({ off: true }); fire('pointerup', h.x + dx, h.y + dy); touch('touchend', []); await k.sleep(700);
+        } finally { stage.grab = own; }
+        if (!bars()[which]) { await pick(id); } const now = bars(), a = now[which], b = now[other[which]]; if (!a || !b) { r.say(false, `${name}：放手後找不到把手`); return; }
+        const still = Math.hypot(b.x - o.x, b.y - o.y), off = Math.hypot(a.x - h.x - dx, a.y - h.y - dy);
+        r.say(still < 1.2 && off < 2.5, `${name}${web ? '（網頁）' : '（原生）'}${extra ? '＋第二根手指' : ''} 拉 ${which}：對面動了 ${still.toFixed(2)} 點（要 <1.2）、拉的這邊離手指 ${off.toFixed(2)} 點`);
+      };
+      Element.prototype.setPointerCapture = function () {}; Element.prototype.releasePointerCapture = function () {};
+      try {
+        const put = async (patch: any) => { api().deselect(); api().placeFloats([]); await k.sleep(200); await api().importMedia((window as any).__abaiQAFiles().slice(0, 1)); if (!await wait(() => api().floats().length === 1)) throw Error('測試照片放不進來'); await k.sleep(900); api().deselect(); api().placeFloats([{ i: 0, x: W * .5 - 150, y: H * .45 - 120, width: 300, height: 240 }]); api().styleFloat(0, { scale: .4, ...patch }); await k.sleep(700); return api().floats()[0].id as string; };
+        for (const web of [true, false]) {
+          let id = await put({}); for (const w of ['b', 't', 'r', 'l']) await pull('縮小 0.4 倍的照片', id, w, w === 'b' || w === 'r' ? 31 : -23, web);
+          id = await put({}); for (const w of ['br', 'tl', 'tr', 'bl']) await pull('縮小 0.4 倍的照片', id, w, 27, web);
+          id = await put({ rotation: 27, scale: .45 }); await pull('轉 27 度的照片', id, 'b', 29, web); await pull('轉 27 度的照片', id, 'l', 26, web); await pull('轉 27 度的照片', id, 'tr', 24, web);
+          for (const [name, shape] of [['經典愛心', 'heart-classic'], ['六角形', 'hexagon'], ['星形', 'star']]) { api().deselect(); api().placeFloats([]); api().addText({ text: undefined, shape, shapeFilled: true, x: W * .3, y: H * .3, width: 130, height: 130, scale: .8, rotation: 0 } as any); await k.sleep(900); id = api().floats()[0].id; for (const w of ['r', 't', 'b', 'l']) await pull(name, id, w, 26, web); }
+          api().deselect(); api().placeFloats([]); api().addText({ text: '擠壓測試', fontSize: 30, x: W * .3, y: H * .4, scale: 1.3 } as any); await k.sleep(700); await close(); id = api().floats()[0].id; await pull('放大 1.3 倍的文字', id, 'r', 28, web); await pull('放大 1.3 倍的文字', id, 'l', 24, web);
+        }
+        let id = await put({}); await pull('縮小 0.4 倍的照片', id, 'b', 31, true, true); await pull('縮小 0.4 倍的照片', id, 'br', 27, true, true);
+      } finally { stage.grab = own; Element.prototype.setPointerCapture = real; Element.prototype.releasePointerCapture = realOff; await sg.qaFingers({ off: true }); }
+      return r.out();
+    } },
     { id: 'crossGrabSharp', limitSec: 150, name: '跨頁拼圖：四角圓點、四邊長條好不好按到（中間仍拖得動）；擠壓過的字邊緣跟直接畫的一樣清楚；佈局、動畫、貼圖、符號按鈕的邊框看得到、選中只有框變亮', run: async () => {
       const r = report(); await start(2); const W = api().previewW, H = api().previewH;
       /* 照片：每個控制點往外、往裡都按得到，中間不會被吃掉 */

@@ -1099,7 +1099,7 @@ export interface FloatingImageComponentProps {
   onDragMove?: (rawX: number, rawY: number) => void;
   onDragEnd?: () => void;
   /** 拉角落、拉四邊：請原生接手；taken＝原生答應了 */
-  onGrip?: (grip: Record<string, unknown>, taken: () => void) => void;
+  onGrip?: (grip: Record<string, unknown>, taken: () => void) => unknown;
   onScaleStart?: () => void;
   onScaleMove?: (
     newX: number,
@@ -1113,12 +1113,8 @@ export interface FloatingImageComponentProps {
     oppositeLocalX?: number,
     oppositeLocalY?: number
   ) => void;
-  /** 四邊擠壓的候選幾何；外層負責吸附並回寫，固定對邊的基準一併傳出。 */
-  onStretchMove?: (
-    next: Partial<FloatingImage>,
-    side: 't' | 'r' | 'b' | 'l',
-    base: { x: number; y: number; width: number; height: number; rotationRad: number }
-  ) => void;
+  /** 原生沒接手時的四邊擠壓：把手資料、手指現在在哪（作品座標） */
+  onStretchMove?: (grip: import('../utils/objectGrip').SideGrip, x: number, y: number) => void;
   onScaleEnd?: () => void;
   isSwapTarget?: boolean;
   isSwapSource?: boolean;

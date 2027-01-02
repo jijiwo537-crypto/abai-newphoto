@@ -37,6 +37,7 @@ for c in j["grips"] as! [[String: Any]] {
         let m = G.corner(g, x: x, y: y, snap: snap); check(near(m.k, d(r["k"])) && same(m.guides, r["guides"]), "角落 \(c) 原生 \(m)")
     } else {
         g.side = Character(v["side"] as! String); g.cx = d(v["cx"]); g.cy = d(v["cy"]); g.w = d(v["w"]); g.h = d(v["h"]); g.rot = d(v["rot"]); g.min = d(v["min"]); g.cell = d(v["cell"]); g.square = v["square"] as! Bool; g.fx = d(v["fx"]); g.fy = d(v["fy"])
+        func n(_ k: String) -> Double { (v[k] as? NSNumber)?.doubleValue ?? 0 }; g.near = n("near"); g.far = n("far"); g.lean = n("lean"); g.out = n("out"); g.round = n("round")
         let m = G.side(g, x: x, y: y, snap: snap); check(near(m.cx, d(r["cx"])) && near(m.cy, d(r["cy"])) && near(m.w, d(r["w"])) && near(m.h, d(r["h"])) && same(m.guides, r["guides"]), "四邊 \(c) 原生 \(m)")
     }
 }

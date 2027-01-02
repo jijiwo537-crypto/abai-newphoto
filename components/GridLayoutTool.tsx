@@ -26,6 +26,7 @@ import { onScreenRevive } from '../utils/screenRevive';
 import { grabPad } from './grabPad';
 import { warmFontLabels } from './layoutPanels';
 import { EditBar, EditBarTab, EDIT_BAR_PAD } from './EditBar';
+import { gripSide, sideInk, lateFinger, HANDLE, type SideGrip, type SideInk } from '../utils/objectGrip';
 import { snapHaptic, haptic } from '../utils/haptics';
 import { useSelectHaptic } from '../utils/selectHaptic';
 import { chooseSnap, snapCandidate, type SnapCandidate } from '../utils/dragSnap';
@@ -1799,8 +1800,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
     rotationRad: number;
   } | null>(null);
   const stretchStart = useRef<{
-    pointerId: number; side: 't' | 'r' | 'b' | 'l'; startX: number; startY: number;
-    width: number; height: number; x: number; y: number; rotationRad: number;
+    pointerId: number; startX: number; startY: number; grip: SideGrip | null;
   } | null>(null);
 
   /* iOS 偶爾會把最後一個 pointerup/touchend 送到被重新合成後的祖先，而不是
@@ -2777,6 +2777,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
 
   const handleScalePointerDown = (e: React.PointerEvent, corner: 'tl' | 'tr' | 'bl' | 'br') => {
     if (motionLock) { e.stopPropagation(); return; }   // 動畫頁：不能縮放、旋轉、擠壓
+    if (lateFinger(e)) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     // 拉角落縮放時工具列也先收起來，不然框一長一縮它就會上下換邊
@@ -2954,17 +2955,17 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
 
   const handleStretchPointerDown = (e: React.PointerEvent, side: 't' | 'r' | 'b' | 'l') => {
     if (motionLock) { e.stopPropagation(); return; }   // 動畫頁：不能縮放、旋轉、擠壓
+    if (lateFinger(e)) return;
     e.stopPropagation(); e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
     dragStart.current = null;
-    stretchStart.current = { pointerId: e.pointerId, side, startX: e.clientX, startY: e.clientY,
-      width: image.width, height: image.height, x: image.x, y: image.y,
-      rotationRad: image.rotation * Math.PI / 180 };
     nativeGrip.current = false;
-    { const box = pagesContainerRef.current?.getBoundingClientRect(), k = canvasK(), sc = image.scale || 1, wide = side === 'l' || side === 'r', still = NO_SHRINK_KINDS.has(image.shape || '');
-      if (box) onGrip?.({ kind: 'side', side, cx: image.x + image.width / 2, cy: image.y + image.height / 2, w: image.width * sc, h: image.height * sc, rot: image.rotation || 0,
+    /* 原生和這裡用同一份把手資料、同一套算式（utils/objectGrip）：原生沒接到（畫面上有影片、圖還在準備）也一模一樣 */
+    { const box = pagesContainerRef.current?.getBoundingClientRect(), k = canvasK(), sc = image.scale || 1, wide = side === 'l' || side === 'r', still = NO_SHRINK_KINDS.has(image.shape || ''), mine = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, grip: null as SideGrip | null };
+      stretchStart.current = mine;
+      if (box) mine.grip = (onGrip?.({ kind: 'side', side, cx: image.x + image.width / 2, cy: image.y + image.height / 2, w: image.width * sc, h: image.height * sc, rot: image.rotation || 0,
         min: sc * (still ? (wide ? image.shapeTextureBaseW || image.width : image.shapeTextureBaseH || image.height) : 24), square: image.shape === 'grid-orbits',
         cell: isFancyKind(image.shape) ? sc * fancyStretchSize(scoreKindOf(image.shape!, (image as any).scoreSeed), 0, image.shapeTextureBaseW || image.width, image.shapeTextureBaseH || image.height, wide) : 0,
-        fx: (e.clientX - box.left) / k, fy: (e.clientY - box.top) / k }, () => { if (stretchStart.current) nativeGrip.current = true; }); }
+        fx: (e.clientX - box.left) / k, fy: (e.clientY - box.top) / k }, () => { if (stretchStart.current === mine) nativeGrip.current = true; }) as SideGrip | undefined) ?? null; }
     if (image.shape && !image.shapeLineBase) onChange({ shapeLineBase: Math.max(image.width, image.height) });
     if (image.shape && (!image.shapeTextureBaseW || !image.shapeTextureBaseH)) {
       onChange({ shapeTextureBaseW: image.width, shapeTextureBaseH: image.height });
@@ -2977,38 +2978,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
   const handleStretchPointerMove = (e: React.PointerEvent) => {
     const d = stretchStart.current; if (!d || d.pointerId !== e.pointerId) return;
     e.stopPropagation(); if (nativeGrip.current) return;
-    const k = canvasK() * Math.max(0.01, image.scale || 1);
-    const sx = (e.clientX - d.startX) / k, sy = (e.clientY - d.startY) / k;
-    const lx = sx * Math.cos(d.rotationRad) + sy * Math.sin(d.rotationRad);
-    const ly = -sx * Math.sin(d.rotationRad) + sy * Math.cos(d.rotationRad);
-    const horizontal = d.side === 'l' || d.side === 'r';
-    const signed = horizontal ? (d.side === 'r' ? lx : -lx) : (d.side === 'b' ? ly : -ly);
-    const oldCx = d.x + d.width / 2, oldCy = d.y + d.height / 2;
-    // 膠囊、圓角方對話框：不能擠壓到比原本的寬、高還小（可以拉大）
-    const noShrink = NO_SHRINK_KINDS.has(image.shape || '');
-    const minW = noShrink ? (image.shapeTextureBaseW || d.width) : 24, minH = noShrink ? (image.shapeTextureBaseH || d.height) : 24;
-    const fq = (v: number, hz: boolean) => isFancyKind(image.shape) ? fancyStretchSize(scoreKindOf(image.shape!, (image as any).scoreSeed), v, image.shapeTextureBaseW || d.width, image.shapeTextureBaseH || d.height, hz) : v;
-    if (horizontal) {
-      const width = Math.max(minW, fq(d.width + signed, true));
-      /* x/y 儲存的是未縮放物件盒的左上角；pointer 位移在上面也已經除過
-         image.scale。這裡若再乘一次 scale，固定的對邊便會在擠壓時被推走，
-         而且倍率愈大偏得愈遠。中心只移動基礎尺寸差的一半，顯示、框與文字
-         就會永遠共用同一個固定對邊。 */
-      const shift = (width - d.width) / 2 * (d.side === 'r' ? 1 : -1);
-      const cx = oldCx + shift * Math.cos(d.rotationRad), cy = oldCy + shift * Math.sin(d.rotationRad);
-      const height = image.shape === 'grid-orbits' ? width : d.height;
-      const next = { width, height, x: cx - width / 2, y: cy - height / 2 };
-      if (onStretchMove) onStretchMove(next, d.side, d);
-      else onChange(next);
-    } else {
-      const height = Math.max(minH, fq(d.height + signed, false));
-      const shift = (height - d.height) / 2 * (d.side === 'b' ? 1 : -1);
-      const cx = oldCx - shift * Math.sin(d.rotationRad), cy = oldCy + shift * Math.cos(d.rotationRad);
-      const width = image.shape === 'grid-orbits' ? height : d.width;
-      const next = { width, height, x: cx - width / 2, y: cy - height / 2 };
-      if (onStretchMove) onStretchMove(next, d.side, d);
-      else onChange(next);
-    }
+    if (d.grip) { const k = canvasK(); onStretchMove?.(d.grip, d.grip.fx + (e.clientX - d.startX) / k, d.grip.fy + (e.clientY - d.startY) / k); }
   };
   const handleStretchPointerUp = (e: React.PointerEvent) => {
     if (stretchStart.current?.pointerId !== e.pointerId) return;
@@ -4704,7 +4674,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
      同一份量法：圖形／圖案／遮罩用 measureShapeInk，符號用字形墨水，其他
      （照片、一般文字）就是整個框。圖案與符號不能拿整個外框算，框明明還沒
      碰到邊，對齊線就先亮了。回傳相對於框心的範圍（已含旋轉）。 */
-  const floatingInkOffsets = (item: FloatingImage | undefined, w: number, h: number, scale: number, rot: number) => {
+  /** 看得見的範圍佔外框的比例：左、上、右、下 */
+  const inkShare = (item: FloatingImage | undefined): number[] => {
     let fx0 = 0, fx1 = 1, fy0 = 0, fy1 = 1;
     if (item?.shape && !item.sym) {
       const ink = measureShapeInk({
@@ -4722,6 +4693,10 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       const iw = (ink.w * size + edge * 2) / Math.max(1e-6, item.width), ih = (ink.h * size + edge * 2) / Math.max(1e-6, item.height);
       fx0 = (1 - iw) / 2; fx1 = (1 + iw) / 2; fy0 = (1 - ih) / 2; fy1 = (1 + ih) / 2;
     }
+    return [fx0, fy0, fx1, fy1];
+  };
+  const floatingInkOffsets = (item: FloatingImage | undefined, w: number, h: number, scale: number, rot: number) => {
+    const [fx0, fy0, fx1, fy1] = inkShare(item);
     const W = w * scale, H = h * scale, r = (rot || 0) * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r);
     let l = Infinity, rr = -Infinity, t = Infinity, b = -Infinity;
     for (const fx of [fx0, fx1]) for (const fy of [fy0, fy1]) {
@@ -9836,12 +9811,21 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   } | null>(null);
 
   /** 拉四個角、四邊：請原生接手（每秒 120 格）；taken＝原生答應了，網頁這邊就不動。貼齊的線在這裡一起給 */
+  /** 擠壓：看得見的對邊要釘住（外框裡的留白會跟著拉長） */
+  const gripInk = (f: FloatingImage, g: SideGrip): SideInk => {
+    const s = f.scale || 1; if (g.cell > 0 || g.square || f.sym) return {};
+    if (!f.shape) return isImgShaped((f as any).imgShape) ? { round: (g.side === 'l' || g.side === 'r' ? f.height : f.width) * s } : {};
+    const base = { ...f, shapeLineBase: f.shapeLineBase || Math.max(f.width, f.height), shapeTextureBaseW: f.shapeTextureBaseW || f.width, shapeTextureBaseH: f.shapeTextureBaseH || f.height };
+    return sideInk(g.side, f.width * s, f.height * s, (w, h) => { const i = inkShare({ ...base, width: w / s, height: h / s } as FloatingImage); return { x: i[0] * w, y: i[1] * h, w: (i[2] - i[0]) * w, h: (i[3] - i[1]) * h }; });
+  };
   const crossGrip = (grip: any, taken: () => void, id?: string) => {
     const n = pages.length, xs = Array.from({ length: n + 1 }, (_, i) => i * previewW), ys = [0, previewH];
     if (grip.kind === 'corner' && !grip.d0) for (const o of floatingImages) if (o.id !== id) { const w = o.width * o.scale / 2, h = o.height * o.scale / 2, x = o.x + o.width / 2, y = o.y + o.height / 2; xs.push(x - w, x + w); ys.push(y - h, y + h); }
-    crossStageRef.current?.grab(taken, { ...grip, xs, ys, reach: 4 / Math.max(.001, kRef.current || 1) });
+    const f = grip.kind === 'side' ? floatingImages.find(o => o.id === id) : undefined, full = { ...grip, xs, ys, reach: 4 / Math.max(.001, kRef.current || 1), ...(f ? gripInk(f, grip) : null) };
+    crossStageRef.current?.grab(taken, full); return full;
   };
   const handleLayoutCornerDown = (e: React.PointerEvent, corner: 'tl' | 'tr' | 'bl' | 'br') => {
+    if (lateFinger(e)) return;
     e.stopPropagation();
     const wrapper = (e.currentTarget as HTMLElement).closest('[data-layout-wrapper]') as HTMLElement | null;
     if (!wrapper || !activeLayout) return;
@@ -10260,6 +10244,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     setSelectedBrushId(null);
   };
 
+  const onHandle = useRef(false);
   const handleWorkspaceTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     // 第二指可能落在另一個格子或背景，必須由整個工作區記住，直到下一次單指起手。
     wasZoomingRef.current = e.touches.length >= 2;
@@ -10296,6 +10281,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
             : { kind: 'canvas' };
     }
     if (isLongPressedRef.current || touchDragState.current) return;
+    /* 第一根手指按的是把手：後來碰到的手指一律不理，不然會一邊擠壓一邊縮放、移動（跟原生同一個規矩） */
+    if (e.touches.length === 1) onHandle.current = !!(e.target as Element).closest?.(HANDLE); else if (onHandle.current) return;
 
     /* 先算「這一下是不是按在選中那張圖的形狀裡面」——
        進出「選中形狀」都靠它，所以要在 gestureScope 判斷之前就算好。 */
@@ -15513,66 +15500,12 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                               : item)));
                           }
                         }}
-                        onStretchMove={(rawNext, side, base) => {
-                          const horizontal = side === 'l' || side === 'r';
-                          const oldCx = base.x + base.width / 2;
-                          const oldCy = base.y + base.height / 2;
-                          const geometryAt = (size0: number) => {
-                            const size = isFancyKind(fImg.shape) ? fancyStretchSize(scoreKindOf(fImg.shape!, (fImg as any).scoreSeed), size0, fImg.shapeTextureBaseW || base.width, fImg.shapeTextureBaseH || base.height, horizontal) : size0;
-                            if (horizontal) {
-                              const width = Math.max(24, size);
-                              const shift = (width - base.width) / 2 * (side === 'r' ? 1 : -1);
-                              const cx = oldCx + shift * Math.cos(base.rotationRad);
-                              const cy = oldCy + shift * Math.sin(base.rotationRad);
-                              return { width, height: base.height, x: cx - width / 2, y: cy - base.height / 2 };
-                            }
-                            const height = Math.max(24, size);
-                            const shift = (height - base.height) / 2 * (side === 'b' ? 1 : -1);
-                            const cx = oldCx - shift * Math.sin(base.rotationRad);
-                            const cy = oldCy + shift * Math.cos(base.rotationRad);
-                            return { width: base.width, height, x: cx - base.width / 2, y: cy - height / 2 };
-                          };
-                          let next = rawNext as { x: number; y: number; width: number; height: number };
-                          let nextGuidelines: AlignmentGuideline[] = [];
-                          if (snapNow()) {
-                            const bounds = (g: typeof next) => {
-                              const ext = rotExtent(g.width * fImg.scale, g.height * fImg.scale, fImg.rotation || 0);
-                              const cx = g.x + g.width / 2, cy = g.y + g.height / 2;
-                              return { l: cx - ext.bw / 2, r: cx + ext.bw / 2, t: cy - ext.bh / 2, b: cy + ext.bh / 2 };
-                            };
-                            const q = horizontal ? next.width : next.height;
-                            const b0 = bounds(next), b1 = bounds(geometryAt(q + 1));
-                            const moving = [
-                              { axis: 'x' as const, at: b0.l, dv: b1.l - b0.l },
-                              { axis: 'x' as const, at: b0.r, dv: b1.r - b0.r },
-                              { axis: 'y' as const, at: b0.t, dv: b1.t - b0.t },
-                              { axis: 'y' as const, at: b0.b, dv: b1.b - b0.b },
-                            ].filter(v => Math.abs(v.dv) > 1e-5)
-                              .sort((a, b) => Math.abs(b.dv) - Math.abs(a.dv))[0];
-                            if (moving) {
-                              /* 擠壓只認頁面的最外框，不跟其他物件互吸。多頁時每一頁
-                                 都是自己的畫布，因此取目前物件附近頁面的四邊。 */
-                              const nearby = getAllPageRects();
-                              const lines = moving.axis === 'x'
-                                ? nearby.flatMap(p => [p.left, p.right])
-                                : nearby.flatMap(p => [p.top, p.bottom]);
-                              const threshold = 4 / Math.max(0.001, kRef.current || 1);
-                              const line = lines.slice().sort((a, b) => Math.abs(a - moving.at) - Math.abs(b - moving.at))[0];
-                              if (line !== undefined && Math.abs(line - moving.at) < threshold) {
-                                const snapQ = q + (line - moving.at) / moving.dv;
-                                const minQ = NO_SHRINK_KINDS.has(fImg.shape || '') ? (horizontal ? (fImg.shapeTextureBaseW || base.width) : (fImg.shapeTextureBaseH || base.height)) : 24;
-                                if (snapQ >= minQ) {
-                                  next = geometryAt(snapQ);
-                                  nextGuidelines = [{ type: moving.axis === 'x' ? 'vertical' : 'horizontal', coord: line }];
-                                }
-                              }
-                            }
-                          }
+                        onStretchMove={(grip, x, y) => {
+                          const o = gripSide(grip, x, y, snapNow()), s = fImg.scale || 1, width = o.w / s, height = o.h / s;
+                          const lines: AlignmentGuideline[] = o.guides.map(g => 'x' in g ? { type: 'vertical', coord: g.x } : { type: 'horizontal', coord: g.y });
                           queueInteraction(() => {
-                            setActiveGuidelines(nextGuidelines);
-                            setFloatingImages(prev => prev.map(item => item.id === fImg.id
-                              ? { ...item, ...next }
-                              : item));
+                            setActiveGuidelines(lines);
+                            setFloatingImages(prev => prev.map(item => item.id === fImg.id ? { ...item, width, height, x: o.cx - width / 2, y: o.cy - height / 2 } : item));
                           });
                         }}
                         onScaleEnd={() => {
