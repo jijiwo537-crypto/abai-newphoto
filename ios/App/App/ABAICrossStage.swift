@@ -465,19 +465,20 @@ final class ABAICrossStageView: UIView {
 /// 選中的物件：畫面拆成「下面、物件、上面」，手指一動就只移動物件那一層（規則與手勢在 ABAIObjectLift，跟創意拼圖同一套）
 final class ABAICrossLiftView: UIView {
     let lift = ABAIObjectLift()
-    private let below = CALayer(), host = CALayer(), shade = ABAIStripShade()
+    /// guideHost：對齊線那一層，永遠在分割線上面
+    private let below = CALayer(), host = CALayer(), guideHost = CALayer(), shade = ABAIStripShade()
     private var seams: [CALayer] = []
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false; clipsToBounds = true; isHidden = true
-        layer.addSublayer(shade); below.contentsGravity = .resize; layer.addSublayer(below); layer.addSublayer(host); lift.attach(to: host)
+        layer.addSublayer(shade); below.contentsGravity = .resize; layer.addSublayer(below); layer.addSublayer(host); guideHost.zPosition = 1; layer.addSublayer(guideHost); lift.attach(to: host, guides: guideHost)
         lift.guideColor = UIColor(red: 0x3b / 255, green: 0x82 / 255, blue: 0xf6 / 255, alpha: 1)
     }
     required init?(coder: NSCoder) { nil }
     /// strip：整排頁面在這個畫面裡的位置；region：下面、上面那兩張圖蓋住的範圍（以整排左上角為準）
     func arrange(strip: CGRect, region: CGRect, below pic: ABAIStagePicture, seams xs: [CGFloat], seamWidth: CGFloat, seamColor: UIColor, back: UIColor, mix: ABAIMixLayer?) {
         ABAICrossStageView.quiet {
-            layer.backgroundColor = back.cgColor; host.frame = strip; shade.hug(strip)
+            layer.backgroundColor = back.cgColor; host.frame = strip; guideHost.frame = strip; shade.hug(strip)
             lift.blend(mix); below.isHidden = mix != nil; below.contents = mix == nil ? pic.levels[0].surface : nil; below.frame = region.offsetBy(dx: strip.minX, dy: strip.minY)
             while seams.count > xs.count { seams.removeLast().removeFromSuperlayer() }
             while seams.count < xs.count { let l = CALayer(); layer.addSublayer(l); seams.append(l) }

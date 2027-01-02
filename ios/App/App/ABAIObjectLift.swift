@@ -63,7 +63,7 @@ final class ABAIObjectLift {
     /// 跟 utils/seamGuide.ts 同一條算式
     static func guidePlace(_ at: CGFloat, seams: [CGFloat], center: CGFloat, seam: CGFloat, line: CGFloat, gap: CGFloat, near: CGFloat) -> CGFloat {
         guard let s = seams.first(where: { abs($0 - at) <= near }) else { return at }
-        return s + (center > s + near ? 1 : -1) * (seam / 2 + gap + line / 2)
+        return s + (center > s + near ? 1 : center < s - near ? -1 : 0) * (seam / 2 + gap + line / 2)
     }
     /// 上面那層只蓋一部分時的範圍（宿主圖層的座標）；nil＝整張
     var aboveBox: CGRect? { didSet { if let r = aboveBox { above.frame = r } } }
@@ -120,9 +120,10 @@ final class ABAIObjectLift {
 
     // MARK: 圖層
 
-    func attach(to layer: CALayer) {
+    /// guides：對齊線另外放在哪一層（跟 layer 同一個位置、大小）；沒給就放在物件上面
+    func attach(to layer: CALayer, guides top: CALayer? = nil) {
         host = layer
-        if clip.superlayer !== layer { for l in [clip, above, guideBox] { l.removeFromSuperlayer(); layer.addSublayer(l) } }
+        if clip.superlayer !== layer { for l in [clip, above, guideBox] { l.removeFromSuperlayer(); (l === guideBox ? top ?? layer : layer).addSublayer(l) } }
     }
     func detach() {
         stop(); mode = .idle; blend(nil)

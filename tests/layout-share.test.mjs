@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { packTemplate, readTemplate } from '../utils/layoutShare.ts';
+import fs from 'node:fs';
+import { packTemplate, readTemplate, EMPTY_CELL } from '../utils/layoutShare.ts';
 const photo = { id: 'p', src: 'blob:secret-1', origSrc: 'capacitor://localhost/_capacitor_file_/var/secret-2.heic', x: 10, y: 20, width: 120, height: 90, scale: 1.3, rotation: 15, imgRadius: 20, imgStrokeWidth: 3, fx: { lut: 'F1', contrast: 12 }, geo: { zoom: 2 }, mo: { kind: 'jelly' } };
 const draft = () => ({ coordinateVersion: 2, pageWidth: 375, selectedRatio: '3:4', isLandscape: false, brushStrokes: [{ id: 'b', points: [{ x: 1, y: 2 }] }],
   pages: [{ id: 'page-1', bgColor: '#abcdef', pattern: { kind: 'dot' }, layouts: [{ id: 'l', templateIndex: 1, t: { x: 0, y: 0, scale: 1 }, z: 0, gap: 4, radius: 8, images: [{ id: 'c', url: 'idb:secret-3', file: new File(['secret-4'], 'secret-5.jpg'), zoom: 2, offsetX: 9, offsetY: 9, rotation: 90, imgRadius: 30, naturalWidth: 4032 }] }] }],
@@ -24,4 +25,11 @@ test('壞掉、被改過的檔案：拒絕或清乾淨', () => {
   assert.throws(bad(c => { c.layout.floatingImages[0].width = -1; })); assert.throws(bad(c => { c.layout.floatingImages[0].x = null; })); assert.throws(bad(c => { c.layout.pages[0].layouts[0].t = null; })); assert.throws(bad(c => { c.layout.selectedRatio = '__proto__'; }));
   assert.throws(bad(c => { c.layout.floatingImages = Array(2001).fill(c.layout.floatingImages[0]); }), /too-big/);
   const d = bad(c => { c.layout.floatingImages[0].src = 'https://evil.example/track.png'; c.layout.pages[0].bgImage = 'https://evil.example/x'; })(); assert.doesNotMatch(JSON.stringify(d), /evil/);
+});
+test('空格子跟空的佈局格同一個顏色', () => { assert.ok(fs.readFileSync('components/LayoutPhotoSurface.tsx', 'utf8').includes(`if(!source){g.fillStyle='${EMPTY_CELL}'`)); });
+test('每一頁的背景色、底紋，每一種東西的動畫設定：打開範本後一字不差', () => {
+  const mo = { in: 'pop', dur: .8, delay: .3, idle: 'float', amp: 61, speed: 47, loop: 8 }, a = draft();
+  a.pages[0].layouts[0].mo = { ...mo, idle: 'breathe' }; a.pages.push({ id: 'page-2', bgColor: '#2a6f5b', pattern: { type: 'grid', color: '#112233', size: 12 }, layouts: [] }); a.floatingImages.forEach((f, i) => { f.mo = { ...mo, amp: 10 + i }; });
+  const d = readTemplate(packTemplate(a));
+  assert.deepEqual(d.pages.map(p => [p.bgColor, p.pattern]), a.pages.map(p => [p.bgColor, p.pattern])); assert.deepEqual(d.pages[0].layouts[0].mo, a.pages[0].layouts[0].mo); assert.deepEqual(d.floatingImages.map(f => f.mo), a.floatingImages.map(f => f.mo)); assert.deepEqual(d.floatingImages.map(f => f.id), a.floatingImages.map(f => f.id));
 });
