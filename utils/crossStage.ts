@@ -7,6 +7,7 @@ import type { Grip } from './objectGrip';
 import { isNative } from './isNative';
 import { nativePlugin } from './nativeBridge';
 import { liftWindow } from './objectLift';
+import { startFilmFeed, type FilmFeed } from './filmFeed';
 
 export type StageView = {
   ids: string[]; pw: number; ph: number;
@@ -16,8 +17,29 @@ export type StageView = {
   controls: Record<string, [page: number, dx: number, dy: number]>;
   /** 空佈局的虛線（粗細永遠一個點，所以由原生另外畫）：每段 x1 y1 x2 y2，再來是虛線一段多長（都是整排頁面的座標） */
   lines: number[][];
-  /** 畫面上有影片：縮放時影片停在那一格（圖才接得上），放手接著播 */ film?: boolean;
+  /** 畫面上有影片 */ film?: boolean;
+  /** 縮放時影片照播：影片跟疊在它上下的東西拆成幾層，影片那一層每一格都換。沒有這個（例如格子裡有影片）＝影片先停在那一格 */
+  films?: FilmGroup[];
 };
+/** 疊在一起的幾支影片。box＝這一塊在整排頁面的位置；mixed＝有玻璃、混合模式跟影片混在一起，整塊每一格重畫 */
+export type FilmGroup = { id: string; box: Box; mixed: boolean; films: FilmSpot[] };
+/** m＝影片自己的座標（w×h）→ 整排頁面；cut＝有裁切、圓角、外形 */
+export type FilmSpot = { id: string; el: HTMLVideoElement; m: number[]; w: number; h: number; alpha: number; cut: boolean; box: Box };
+/** 影片會碰到一起、或上面有玻璃／混合模式的併成一塊（由下往上疊） */
+export function groupFilms(films: (FilmSpot & { z: number; mixes: boolean })[], above: { z: number; box: Box }[], W: number, H: number): FilmGroup[] {
+  const meet = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  let list = films.map(f => ({ box: f.box, mixed: f.mixes, films: [f] }));
+  for (let again = true; again;) {
+    again = false;
+    for (const g of list) for (const o of above) if (meet(g.box, o.box) && g.films.some(f => f.z < o.z)) { const u = boxUnion(g.box, o.box); if (!g.mixed || u.w > g.box.w + .01 || u.h > g.box.h + .01) { g.mixed = true; g.box = u; again = true; } }
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (meet(list[i].box, list[j].box)) { const [a, b] = [list[i], list[j]]; list = list.filter((_, n) => n !== j); list[i] = { box: boxUnion(a.box, b.box), mixed: a.mixed || b.mixed, films: [...a.films, ...b.films] }; again = true; j = i; }
+  }
+  return list.flatMap(g => {
+    const x = Math.max(0, Math.floor(g.box.x)), y = Math.max(0, Math.floor(g.box.y)), r = Math.min(W, Math.ceil(g.box.x + g.box.w)), b = Math.min(H, Math.ceil(g.box.y + g.box.h)); if (r - x < 1 || b - y < 1) return [];
+    const mine = g.films.sort((p, q) => p.z - q.z).map(({ z: _z, mixes: _m, ...f }) => f); return [{ id: mine[0].id, box: { x, y, w: r - x, h: b - y }, mixed: g.mixed, films: mine }];
+  });
+}
+const filmsKey = (v: StageView) => !v.films?.length ? '' : JSON.stringify(v.films.map(g => [g.id, g.mixed, g.box, g.films.map(f => [f.id, f.cut, Math.round(f.alpha * 100), f.w, f.h, f.m.map((n, i) => i < 4 ? Math.round(n * 1000) : Math.round(n * 5))])]));
 /** 選中的物件要交給原生自己移動、縮放、旋轉時需要的東西（單位：整排頁面的座標） */
 export type LiftView = {
   id: string; key: string;
@@ -61,6 +83,12 @@ export type StageHost = {
   /** 現在的樣子；null＝這時候不能交給原生（影片在播、動畫頁、排頁面…） */
   view(): StageView | null;
   capture(x: number, y: number, w: number, h: number, density: number, copy?: boolean): HTMLCanvasElement | null;
+  /** 影片底下、之間、上面的東西（slot 由下往上）；沒有東西回 null */
+  filmSlab?(g: FilmGroup, slot: number, density: number): HTMLCanvasElement | null;
+  /** 影片看得到的形狀 */
+  filmShape?(f: FilmSpot, density: number): HTMLCanvasElement | null;
+  /** 這一塊現在的完整樣子，連影片 */
+  filmScene?(g: FilmGroup, density: number): HTMLCanvasElement | null;
   busy(): boolean;
   /** 影片先停在這一格／接著播 */
   film?(hold: boolean): void;
@@ -173,11 +201,11 @@ export class CrossStage {
     for (const t of ['touchend', 'touchcancel'] as const) window.addEventListener(t, this.handsUp, { capture: true, passive: true });
     void nativePlugin<any>('ABAICrossStage').then(async p => {
       if (!p || !this.live) return; await p.watch({ on: true }); this.api = p;
-      this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.close = null; this.readyContent = -1; this.held = null; this.dirty(1500); }),
+      this.subs.push(await p.addListener('end', (d: { seq: number; z: number }) => void this.ended(d)), await p.addListener('dropped', () => { this.sent.clear(); this.filmPics.clear(); this.filmDone = '-'; this.close = null; this.readyContent = -1; this.held = null; this.dirty(1500); }),
         await p.addListener('lifted', (d: any) => { if (d.seq === this.liftSeq) { this.moving = true; this.host.lifted(!!d.pinch); } }), await p.addListener('object', (d: any) => void this.objectEnd(d)), await p.addListener('redraw', (d: any) => void this.redraw(d)), await p.addListener('sorted', (d: any) => void this.sortEnded(d)));
       this.dirty();
     }).catch(() => { this.api = null; });
-    return () => { this.live = false; this.film(false); for (const t of ['touchend', 'touchcancel'] as const) window.removeEventListener(t, this.handsUp, { capture: true }); clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
+    return () => { this.live = false; this.film(false); this.feed?.stop(); this.feed = null; this.filmPics.clear(); this.filmDone = '-'; for (const t of ['touchend', 'touchcancel'] as const) window.removeEventListener(t, this.handsUp, { capture: true }); clearTimeout(this.timer); this.again.forEach(clearTimeout); this.subs.forEach(s => s.remove()); this.subs = []; this.sent.clear(); void this.api?.watch({ on: false })?.catch?.(() => {}); this.api = null; };
   }
   /** 內容可能變了：停手後重畫（真的有變的那幾頁才送） */
   /** view：只是看的方式變了（縮放、捲動、選取、欄位），作品內容沒動 —— 手上的圖還能用，不必等重送 */
@@ -189,7 +217,10 @@ export class CrossStage {
   }
   private print(page: number, v: StageView): Print | null {
     const c = this.host.capture(page * v.pw, 0, v.pw, v.ph, 160 / v.pw); if (!c) return null;
-    const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, h = pixelHash(px) + '|' + v.lines.length; traceDiff('頁 ' + v.ids[page].slice(-4), c.width, px); const w = c.width; c.width = c.height = 1; return { hash: h, px, w };
+    const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+    /* 玻璃蓋著影片的那一塊每一格都在變、縮放時本來就整塊重畫：不算進來，不然會一直以為內容變了 */
+    const s = c.width / v.pw; for (const f of v.films ?? []) if (f.mixed) { const x0 = Math.max(0, Math.floor((f.box.x - page * v.pw) * s) - 1), x1 = Math.min(c.width, Math.ceil((f.box.x + f.box.w - page * v.pw) * s) + 1), y0 = Math.max(0, Math.floor(f.box.y * s) - 1), y1 = Math.min(c.height, Math.ceil((f.box.y + f.box.h) * s) + 1); for (let y = y0; y < y1; y++) if (x1 > x0) px.fill(0, (y * c.width + x0) * 4, (y * c.width + x1) * 4); }
+    const h = pixelHash(px) + '|' + v.lines.length; traceDiff('頁 ' + v.ids[page].slice(-4), c.width, px); const w = c.width; c.width = c.height = 1; return { hash: h, px, w };
   }
   /** 正中央那張特寫還蓋得住：位置只差一點點（四周本來就多畫了 6 點），頁面順序、分割線一樣 */
   private closeFits(v: StageView) {
@@ -246,7 +277,8 @@ export class CrossStage {
         if (!small) { if (!await send('close', q.x, q.y, q.w, q.h, v.max * D, { from: STAGE_PAGE_ZOOM })) return this.later(); this.close = { q, key: JSON.stringify([v.ids, v.lines.length]) }; }
         this.closeOld = null; trace(`${small ? '補' : '送'}特寫（${fits ? '頁有變' : '位置有變'}）`);
       }
-      if (this.late) { if (at !== this.version) return this.later(); this.readyAt = at; this.readyContent = this.content; const l = this.late; this.late = null; trace('手勢途中接手'); l.join(); return this.later(); }
+      const filmIds = await this.syncFilms(v, D, send, () => at !== this.version || this.busy()); if (!filmIds) return this.later();
+      if (this.late) { if (at !== this.version) return this.later(); this.readyAt = at; this.readyContent = this.content; const l = this.late; this.late = null; trace('手勢途中接手'); void l.join(); return this.later(); }
       /* 已經不需要的頁先忘掉：拆開的圖有沒有過期是看旁邊幾頁的紀錄，太晚清會把剛畫好的誤判成過期 */
       for (const id of [...this.sent.keys()]) if (!/^[so]:/.test(id) && !want.some(p => v.ids[p.page] === id)) this.sent.delete(id);
       /* 有東西跨到隔壁頁：排頁面時要拆開的那幾頁也先畫好 */
@@ -259,10 +291,44 @@ export class CrossStage {
         }
       }
       const ids = [...want.map(p => v.ids[p.page]), ...split]; for (const id of [...this.sent.keys()]) if (!ids.includes(id)) this.sent.delete(id);
-      await this.api.keep({ ids });
+      await this.api.keep({ ids: [...ids, ...filmIds] });
       if (at === this.version) { this.readyAt = at; this.readyContent = this.content; trace(`準備好 v${at}`); } else this.later();
     } catch (e) { this.why = String((e as Error)?.message ?? e); this.readyAt = -1; } finally { this.working = false; }
   }
+  // ── 縮放時影片照播 ──
+  /** 影片那幾塊的圖：鑰匙 → 小圖的指紋；空字串＝那一層沒有東西 */
+  private filmPics = new Map<string, string>(); private filmDone = ''; private feed: (FilmFeed & { seq: number }) | null = null;
+  private filmsFit(v: StageView) { return filmsKey(v) === this.filmDone; }
+  /** 每一塊要多清楚：跟放到最大一樣，總共不超過 800 萬點 */
+  private filmDensity(v: StageView, D: number) { const area = (v.films ?? []).reduce((a, g) => a + (g.mixed ? 0 : g.box.w * g.box.h * (g.films.length + 1)), 0); return Math.min(v.max * D, Math.sqrt(8e6 / Math.max(1, area))); }
+  private async syncFilms(v: StageView, D: number, send: (id: string, x: number, y: number, w: number, h: number, density: number, more: object, draw: () => HTMLCanvasElement | null) => Promise<boolean>, stale: () => boolean): Promise<string[] | null> {
+    const keys: string[] = [], d = this.filmDensity(v, D), look = (c: HTMLCanvasElement | null, b: Box) => { if (!c) return ''; const px = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, any = px.some((n, i) => (i & 3) === 3 && n > 0), h = any ? pixelHash(px) + JSON.stringify([b, d]) : ''; c.width = c.height = 1; return h; };
+    for (const g of v.films ?? []) {
+      if (g.mixed) continue; const low = Math.min(D, 320 / Math.max(g.box.w, g.box.h)), jobs: [string, Box, (d: number) => HTMLCanvasElement | null][] = [];
+      for (let i = 0; i <= g.films.length; i++) jobs.push([`f:${g.id}:${i}`, g.box, d => this.host.filmSlab?.(g, i, d) ?? null]);
+      for (const f of g.films) if (f.cut) jobs.push([`m:${f.id}`, f.box, d => this.host.filmShape?.(f, d) ?? null]);
+      for (const [key, b, draw] of jobs) {
+        if (!this.late) await raf(); if (stale()) return null; const print = look(draw(low), b); if (print) keys.push(key);
+        if (this.filmPics.get(key) === print) continue; this.filmPics.delete(key); this.filmDone = '-';
+        if (print && !await send(key, b.x, b.y, b.w, b.h, d, { alpha: true, single: key.startsWith('m:') }, () => draw(d))) return null; this.filmPics.set(key, print);
+      }
+    }
+    for (const key of [...this.filmPics.keys()]) if (!keys.includes(key) && this.filmPics.get(key)) this.filmPics.delete(key);
+    this.filmDone = filmsKey(v); return keys;
+  }
+  private filmPlan(v: StageView) {
+    const has = (k: string) => this.filmPics.get(k) ? k : '';
+    return (v.films ?? []).map(g => ({ id: g.id, mixed: g.mixed, box: [g.box.x, g.box.y, g.box.w, g.box.h], slabs: g.mixed ? [] : Array.from({ length: g.films.length + 1 }, (_, i) => has(`f:${g.id}:${i}`)),
+      films: g.mixed ? [] : g.films.map(f => ({ id: f.id, w: f.w, h: f.h, m: f.m, alpha: f.cut ? 1 : f.alpha, mask: f.cut ? has(`m:${f.id}`) || '-' : '', box: [f.box.x, f.box.y, f.box.w, f.box.h] })) }));
+  }
+  private startFeed(v: StageView, seq: number) {
+    this.feed?.stop(); const D = Math.max(1, window.devicePixelRatio || 1);
+    this.feed = Object.assign(startFilmFeed(v.k, v.films!.filter(g => !g.mixed).flatMap(g => g.films), v.films!.filter(g => g.mixed).map(g => ({ id: 'g:' + g.id, els: g.films.map(f => f.el), draw: (z: number) => {
+      const c = this.host.filmScene?.(g, Math.min(z * D, Math.sqrt(1.2e6 / (g.box.w * g.box.h)))); if (!c) return null; const w = c.width, h = c.height, px = c.getContext('2d')!.getImageData(0, 0, w, h).data; c.width = c.height = 1; return { w, h, px, flip: false }; } }))), { seq });
+    return this.feed.first;
+  }
+  private stopFeed(seq: number) { if (this.feed?.seq === seq) { this.feed.stop(); this.feed = null; } }
+
   // ── 切換比例的動畫（ABAICrossRide.swift、utils/crossRatio.ts）──
   /** 正在由原生走比例動畫：這段時間不接手勢、不準備別的圖 */
   riding = false;
@@ -463,11 +529,12 @@ export class CrossStage {
     if (!this.api) { this.why = '沒有原生'; return; } if (this.riding) { this.why = '正在換比例'; return; }
     const v = this.host.view(); if (!v) { this.why = '這時候不交給原生'; return; }
     const seq = ++this.seq, need = stagePages(v).map(p => v.ids[p.page]); this.why = ''; this.late = null;
-    const join = () => { if (seq !== this.seq) return;
-      void this.api?.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), controls: v.controls, lines: v.lines })
-        .then((r: { ok: boolean; why?: string }) => { if (r?.ok) { this.showing = seq; this.why = ''; if (seq !== this.seq) void this.api?.finish({ seq, force: true }); } else { this.why = r?.why ?? '原生沒接'; this.film(false); } }).catch(() => this.film(false)); };
-    /* 有影片：停在這一格，只補影片那一塊（其他早就畫好了）再接 */
-    if (v.film) { this.film(true); this.content++; this.version++; } else if (this.ready() || this.same(v)) return join();
+    const join = async () => { if (seq !== this.seq) return;
+      if (v.films?.length && !await this.startFeed(v, seq)) { this.stopFeed(seq); this.why = '影片的畫面沒送到'; return; } if (seq !== this.seq) return this.stopFeed(seq);
+      void this.api?.begin({ seq, ids: v.ids, need, pw: v.pw, ph: v.ph, l: v.l, t: v.t, w: v.w, h: v.h, cy: v.cy, anchorC: v.anchorC, anchorPx: v.anchorPx, plus: v.plus, base: v.k, startDist, min: v.min, max: v.max, seam: 1.3, seamColor: stageHex(colors.seam), back: stageHex(colors.back), controls: v.controls, lines: v.lines, films: this.filmPlan(v) })
+        .then((r: { ok: boolean; why?: string }) => { if (r?.ok) { this.showing = seq; this.why = ''; if (seq !== this.seq) void this.api?.finish({ seq, force: true }); } else { this.why = r?.why ?? '原生沒接'; this.film(false); this.stopFeed(seq); } }).catch(() => { this.film(false); this.stopFeed(seq); }); };
+    /* 影片照播（v.films）；只有格子裡的影片：停在這一格，只補影片那一塊（其他早就畫好了）再接 */
+    if (v.film && !v.films) { this.film(true); this.content++; this.version++; } else if ((this.ready() || this.same(v)) && this.filmsFit(v)) return void join();
     this.why = '圖還沒準備好，途中再接'; trace(`縮放先由網頁跟 v${this.version}／準備好 v${this.readyAt}`); this.late = { v, join }; clearTimeout(this.timer); void this.sync();
   }
   private async ended(d: { seq: number; z: number }) {
@@ -475,6 +542,6 @@ export class CrossStage {
     const t0 = performance.now(); while (this.live && d.seq === this.seq && !this.host.still() && performance.now() - t0 < 1500) await raf();
     if (d.seq === this.seq) { if (this.host.still()) this.host.settle(d.z); await raf(); await raf(); await raf(); }
     if (this.showing === d.seq) this.showing = 0;
-    await this.api?.finish({ seq: d.seq }); if (!this.showing && !this.late) this.film(false); this.dirty(260, true);
+    await this.api?.finish({ seq: d.seq }); this.stopFeed(d.seq); if (!this.showing && !this.late) this.film(false); this.dirty(260, true);
   }
 }

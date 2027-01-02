@@ -27,6 +27,7 @@ import { TRACK_SQUARE_KINDS, trackSquaresD, shapePathD } from '../utils/shapePat
 import { isFrameShape, frameIconURL, SCATTER_KINDS_DEFAULT, POLAROID_FORMATS, POLAROID_DEFAULT_FORMAT, polaroidGeom, loadFramePhoto, polaroidPhotoRect, photoCellOf, switchPhotoCell, photoCellHit, type FrameOpts } from '../utils/frameShapes';
 import { isMistFrame } from '../utils/mistFrame';
 import { VideoGl } from '../utils/videoGl';
+import { filmFxSize, filmSink, onFilmAgain } from '../utils/filmFeed';
 import { ObjectMotionFrame } from '../utils/objectMotion';
 import { useSmoothSlider, snapToStep } from '../utils/smoothSlider';
 import { LiveRange } from './LiveRange';
@@ -1311,8 +1312,7 @@ export const useVideoFxGl = (
       const cw = el ? el.clientWidth : 0;
       const ch = el ? el.clientHeight : 0;
       if (cw > 0 && ch > 0) {
-        const w = Math.max(1, Math.round(cw * dpr));
-        const h = Math.max(1, Math.round(ch * dpr));
+        const { w, h, over } = filmFxSize(v, cw, ch, dpr);   // 螢幕需要多少就畫多少：縮很小時不再交給系統一次縮很多倍（鋸齒）
         /* 「畫出來了沒」要**每一格**都跟著走，不是只認第一次成功。
            特效剛打開的那幾格著色器還在編、材質還沒配好，drawFrame 會回 false
            而畫布是被清空的 —— 這時候一定要讓底下的 <video> 回來頂著，
@@ -1324,12 +1324,13 @@ export const useVideoFxGl = (
            讓它先在**看不見**的狀態下被畫上兩三格，合成器把這一層準備好之後
            才顯形，那一格黑就發生在沒人看得到的時候。
            反過來一失敗就立刻收回去，不必等。 */
-        const ok = gl.drawFrame(v, w, h);
+        const ok = gl.drawFrame(v, w, h, over);
         if (!ok) {
           glReadyRef.current = 0;
           if (glLiveRef.current) { glLiveRef.current = false; setGlLive(false); }
         } else {
           if (glReadyRef.current < 3) glReadyRef.current++;
+          const to = filmSink(v), shot = to && gl.read(); if (to && shot) to({ ...shot, flip: true });
           const show = glReadyRef.current >= 3;
           if (show !== glLiveRef.current) { glLiveRef.current = show; setGlLive(show); }
         }
@@ -1340,8 +1341,9 @@ export const useVideoFxGl = (
       handle = requestAnimationFrame(step);
     };
     step();
+    const offAgain = onFilmAgain(v, () => { if (!live || !gl || gl.lost) return; const to = filmSink(v), el = gl.canvas.parentElement; if (!to || !el?.clientWidth) return; const q = filmFxSize(v, el.clientWidth, el.clientHeight, dpr), shot = gl.drawFrame(v, q.w, q.h, q.over) ? gl.read() : null; if (shot) to({ ...shot, flip: true }); });
     return () => {
-      live = false;
+      live = false; offAgain();
       try {
         if (useRvfc) anyV.cancelVideoFrameCallback?.(handle);
         else cancelAnimationFrame(handle);

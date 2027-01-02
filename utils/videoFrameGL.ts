@@ -14,16 +14,24 @@ import { isNative } from './isNative';
  * 標準是「存檔的顏色」，不是網頁的 2D 畫布：iPhone 上 HDR 轉出來的預覽檔，2D 畫布跟顯示卡都差 9 階、檔案本身卻是對的（12/25 實機）。
  * 導入時原生解出來的第一格跟存檔同一套，所以剛開始播的那一格先跟它比（guideVideo），比不出來才跟 2D 畫布比。 */
 const VERT = '#version 300 es\nout vec2 u;void main(){vec2 a=vec2(gl_VertexID&1,gl_VertexID>>1);u=vec2(a.x,1.-a.y);gl_Position=vec4(a*2.-1.,0.,1.);}';
-/* taps：縮很小時每邊多取幾點再平均（只取一點會有鋸齒、播放時閃爍）；curve 0＝原樣、1＝BT.709 → sRGB、2＝反過來 */
+/* 縮小（1/2 使用者：影片縮很小會糊、有鋸齒）：
+   以前每邊最多取 6 點平均，縮得比 12 倍還小就漏掉像素（鋸齒、播放時閃），而且平均本身就偏軟。
+   現在先做一疊 1/2、1/4…的縮圖（mipmap），挑還有 2～4 倍細節的那一層，再用 Lanczos-2 取 12×12 點 ——
+   專業修圖軟體縮照片用的那一種：不管縮多小都不漏像素，細節也比平均清楚。lod：用哪一層；fine 0＝沒有縮小，照原樣取一點。
+   curve 0＝原樣、1＝BT.709 → sRGB、2＝反過來 */
 const FRAG = `#version 300 es
-precision highp float;uniform sampler2D t;uniform vec2 px;uniform int taps;uniform int curve;in vec2 u;out vec4 o;
+precision highp float;uniform sampler2D t;uniform vec2 px;uniform float lod;uniform int fine;uniform int curve;in vec2 u;out vec4 o;
+const float W[12]=float[12](-.0078,-.0637,-.0719,.1409,.5732,.9441,.9441,.5732,.1409,-.0719,-.0637,-.0078);
 vec3 enc(vec3 l){return mix(l*12.92,1.055*pow(l,vec3(1./2.4))-.055,step(.0031308,l));}
 vec3 dec(vec3 v){return mix(v/12.92,pow((v+.055)/1.055,vec3(2.4)),step(.04045,v));}
-void main(){vec3 s=vec3(0.);float n=float(taps);
-for(int y=0;y<taps;y++)for(int x=0;x<taps;x++)s+=texture(t,u+px*((vec2(x,y)+.5)/n-.5)).rgb;
-s/=n*n;s=max(s,vec3(0.));o=vec4(curve==1?enc(pow(s,vec3(1.961))):curve==2?pow(dec(s),vec3(1./1.961)):s,1.);}`;
+void main(){vec3 s=vec3(0.);
+if(fine==0)s=textureLod(t,u,0.).rgb;else{float n=0.;
+for(int y=0;y<12;y++)for(int x=0;x<12;x++){float w=W[x]*W[y];s+=textureLod(t,u+px*(vec2(x,y)-5.5)/3.,lod).rgb*w;n+=w;}s/=n;}
+s=clamp(s,0.,1.);o=vec4(curve==1?enc(pow(s,vec3(1.961))):curve==2?pow(dec(s),vec3(1./1.961)):s,1.);}`;
+/** 縮幾倍時用哪一層縮圖：那一層還留著 2～4 倍的細節，剩下的交給 Lanczos */
+export const shrinkLod = (ratio: number) => Math.max(0, Math.floor(Math.log2(Math.max(1, ratio)) + 1e-4) - 1);
 
-type Kit = { cv: HTMLCanvasElement; gl: WebGL2RenderingContext; tex: WebGLTexture; px: WebGLUniformLocation; taps: WebGLUniformLocation; curve: WebGLUniformLocation };
+type Kit = { cv: HTMLCanvasElement; gl: WebGL2RenderingContext; tex: WebGLTexture; px: WebGLUniformLocation; lod: WebGLUniformLocation; fine: WebGLUniformLocation; curve: WebGLUniformLocation };
 let kit: Kit | null | undefined, idle = 0;
 /** 這支影片走哪條：0／1／2＝顯示卡（哪一種曲線）、-1＝原本的 2D；還沒決定的記試過幾次 */
 type Way = -1 | 0 | 1 | 2;
@@ -46,7 +54,7 @@ const open = (): Kit | null => {
   /* 系統把環境收走（切到背景、記憶體吃緊）：丟掉，下一格重開 */
   cv.addEventListener('webglcontextlost', () => { if (kit?.cv === cv) kit = undefined; }, { once: true });
   const at = (n: string) => gl.getUniformLocation(p, n)!;
-  return kit = { cv, gl, tex, px: at('px'), taps: at('taps'), curve: at('curve') };
+  return kit = { cv, gl, tex, px: at('px'), lod: at('lod'), fine: at('fine'), curve: at('curve') };
 };
 /** 5 秒沒有影片在畫就整個關掉，記憶體還給系統 */
 let used = 0;
@@ -62,14 +70,17 @@ export const closeVideoGl = () => {
 };
 
 /** 畫好的這一塊在 kit.cv 的左上角 w×h */
-const paint = (k: Kit, el: HTMLVideoElement, w: number, h: number, curve: number): boolean => {
+const paint = (k: Kit, el: HTMLVideoElement | TexImageSource, w: number, h: number, curve: number, iw = (el as HTMLVideoElement).videoWidth, ih = (el as HTMLVideoElement).videoHeight, over = 1): boolean => {
   const { gl, cv } = k;
   if (gl.isContextLost()) { if (kit === k) kit = undefined; return false; }
   if (cv.width < w || cv.height < h) { cv.width = Math.max(cv.width, w); cv.height = Math.max(cv.height, h); }
   gl.viewport(0, cv.height - h, w, h);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
-  gl.uniform2f(k.px, 1 / w, 1 / h);
-  gl.uniform1i(k.taps, Math.max(1, Math.min(6, Math.ceil(Math.max(el.videoWidth / w, el.videoHeight / h) / 2 - .05))));
+  gl.uniform2f(k.px, over / w, over / h);
+  const rx = iw / w * over, ry = ih / h * over, small = Math.max(rx, ry) > 1.02, lod = small ? shrinkLod(Math.min(rx, ry)) : 0;
+  if (lod > 0) gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lod > 0 ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+  gl.uniform1i(k.fine, small ? 1 : 0); gl.uniform1f(k.lod, lod);
   gl.uniform1i(k.curve, curve);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   if (!idle) idle = window.setTimeout(rest, 5000);
@@ -128,16 +139,30 @@ export const markPreviewCopy = (el: HTMLVideoElement, on: boolean) => { if (on) 
 export const distrustGl = (el: HTMLVideoElement) => { path.set(el, { way: -1, tries: 0 }); };
 
 /** 把影片現在這一格畫滿 cell（呼叫端已經設好尺寸）。draw2d：原本的做法 */
-export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: CanvasRenderingContext2D, draw2d: () => void) => {
+export const drawVideoCell = (el: HTMLVideoElement, cell: HTMLCanvasElement, g: CanvasRenderingContext2D, draw2d: () => void, over = 1): boolean => {
   const on = (globalThis as any).__abaiVideoGL ?? isNative();
   let s = path.get(el); if (!s) path.set(el, s = { tries: 0 });
   const k = on && s.way !== -1 ? open() : null;
-  if (!k) { draw2d(); return; }
+  if (!k) { draw2d(); return false; }
   const guide = s.way === undefined ? guides.get(el) : undefined;
   if (guide && !el.seeking) { guides.delete(el); if (el.currentTime < .25) try { s.way = byGuide(k, el, guide, cell.width, cell.height); } catch { s.way = -1; } }
   if (copies.has(el)) { if (s.way === undefined) { s.way = copyWay; videoPathLog.push(`${el.videoWidth}×${el.videoHeight}→${cell.width}×${cell.height} 用顯示卡、預覽檔固定換算 ${copyWay}（第 ${el.currentTime.toFixed(2)} 秒才第一次畫）`); } else if (guide && s.way >= 0) copyWay = s.way as 0 | 1 | 2; }
-  if (s.way === undefined) { draw2d(); if (!el.paused && !el.seeking) try { decide(k, el, cell, s); } catch { s.way = -1; } return; }
-  let ok = false; try { ok = paint(k, el, cell.width, cell.height, s.way); } catch { s.way = -1; }
-  if (!ok) { draw2d(); return; }
+  if (s.way === undefined) { draw2d(); if (!el.paused && !el.seeking) try { decide(k, el, cell, s); } catch { s.way = -1; } return false; }
+  let ok = false; try { ok = paint(k, el, cell.width, cell.height, s.way, undefined, undefined, over); } catch { s.way = -1; }
+  if (!ok) { draw2d(); return false; }
   g.drawImage(k.cv, 0, 0, cell.width, cell.height, 0, 0, cell.width, cell.height);
+  return true;
+};
+
+/* 一張現成的圖（存影片時原生讀出來的那一格、套好濾鏡的影片畫布）縮到 w×h：跟預覽同一套 Lanczos，不換算顏色。
+   沒有縮小、或沒有顯示卡就回 false，呼叫端照舊用 2D */
+export const shrinkInto = (src: TexImageSource, sw: number, sh: number, cv: HTMLCanvasElement, g: CanvasRenderingContext2D, w: number, h: number): boolean => {
+  if (!((globalThis as any).__abaiVideoGL ?? isNative()) || Math.max(sw / w, sh / h) <= 1.02) return false;
+  const k = open(); if (!k) return false;
+  try { if (!paint(k, src, w, h, 0, sw, sh)) return false; g.drawImage(k.cv, 0, 0, w, h, 0, 0, w, h); return true; } catch { return false; }
+};
+/** 剛剛畫好的那一塊直接讀成像素（一列接一列、最下面那列在前）：縮放時送給原生用 */
+export const readVideoGl = (w: number, h: number): Uint8Array | null => {
+  const k = kit; if (!k || k.gl.isContextLost()) return null; const out = new Uint8Array(w * h * 4);
+  k.gl.pixelStorei(k.gl.PACK_ALIGNMENT, 1); k.gl.readPixels(0, k.cv.height - h, w, h, k.gl.RGBA, k.gl.UNSIGNED_BYTE, out); return out;
 };

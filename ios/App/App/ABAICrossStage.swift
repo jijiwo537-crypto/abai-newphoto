@@ -90,6 +90,71 @@ final class ABAIStripShade: CALayer {
     func hug(_ r: CGRect) { frame = Self.around(r) }
 }
 
+/// 縮放整個預覽時影片照播：網頁每畫好一格就把像素送過來（記憶體直接搬，不寫檔），換到影片那一層
+final class ABAILiveFilms {
+    static let shared = ABAILiveFilms()
+    private let work = DispatchQueue(label: "abai.live", qos: .userInteractive, autoreleaseFrequency: .workItem)
+    /// 每支影片輪流用的幾塊記憶體（只在 work 上碰）：還在螢幕上的那塊不會被改到
+    private var pool: [String: [IOSurface]] = [:]
+    // 以下只在主執行緒碰
+    private var now: [String: IOSurface] = [:], layers: [String: CALayer] = [:]
+    private(set) var frames: [String: Int] = [:], slowest = 0.0
+    /// 預覽現在幾倍（網頁照它決定下一格要多細）
+    var zoom: () -> CGFloat = { 0 }
+    func has(_ id: String) -> Bool { now[id] != nil }
+    func show(_ id: String, on layer: CALayer) { layers[id] = layer; layer.contents = now[id] }
+    func detach() { layers = [:] }
+    func clear() { layers = [:]; now = [:]; work.async { self.pool = [:] } }
+    func reset() { frames = [:]; slowest = 0 }
+    /// data：RGBA；flip＝最下面那列在前（顯示卡讀回來的順序）。done 在主執行緒
+    func take(_ id: String, _ data: Data, w: Int, h: Int, flip: Bool, done: @escaping ([String: Any]) -> Void) {
+        work.async {
+            let t0 = CACurrentMediaTime(); var out: IOSurface?
+            if !id.isEmpty, w > 0, h > 0, w <= 4096, h <= 4096, data.count >= w * h * 4 {
+                var mine = (self.pool[id] ?? []).filter { $0.width == w && $0.height == h }
+                let s = mine.first { !$0.isInUse } ?? ABAIStagePicture.surface(w, h)
+                if let s = s {
+                    mine.removeAll { $0 === s }; mine.append(s); if mine.count > 4 { mine.removeFirst() }; self.pool[id] = mine
+                    s.lock(options: [], seed: nil)
+                    data.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress else { return }
+                        var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: base), height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w * 4), dst = ABAIStagePicture.buffer(s), map: [UInt8] = [2, 1, 0, 3]
+                        var ok = vImagePermuteChannels_ARGB8888(&src, &dst, &map, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+                        if ok, flip {   // 上下對調：一次換兩列
+                            let n = w * 4, row = s.bytesPerRow, a = s.baseAddress; let spare = UnsafeMutableRawPointer.allocate(byteCount: n, alignment: 16); defer { spare.deallocate() }
+                            for y in 0..<(h / 2) { let p = a + y * row, q = a + (h - 1 - y) * row; memcpy(spare, p, n); memcpy(p, q, n); memcpy(q, spare, n) }
+                        }
+                        ok = ok && true; if ok { out = s }
+                    }
+                    s.unlock(options: [], seed: nil)
+                }
+            }
+            let ms = (CACurrentMediaTime() - t0) * 1000
+            DispatchQueue.main.async {
+                if let s = out { self.now[id] = s; self.frames[id, default: 0] += 1; self.slowest = max(self.slowest, ms); if let l = self.layers[id] { ABAICrossStageView.quiet { l.contents = s } } }
+                done(["ok": out != nil, "z": Double(self.zoom())])
+            }
+        }
+    }
+}
+/// 影片那一塊：底下的東西、影片、上面的東西一層一層疊好，蓋在頁面那張圖上
+struct ABAIFilmGroup {
+    struct Film { var id = "", size = CGSize.zero, m = CGAffineTransform.identity, alpha: Float = 1, mask = "", box = CGRect.zero }
+    var id = "", box = CGRect.zero, mixed = false, slabs: [String] = [], films: [Film] = []
+    init?(_ o: JSObject) {
+        func nums(_ v: Any?) -> [CGFloat] { (v as? [NSNumber])?.map { CGFloat($0.doubleValue) } ?? (v as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } } ?? [] }
+        func rect(_ v: Any?) -> CGRect? { let n = nums(v); return n.count == 4 && n[2] > 0 && n[3] > 0 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil }
+        guard let id = o["id"] as? String, let box = rect(o["box"]) else { return nil }
+        self.id = id; self.box = box; mixed = o["mixed"] as? Bool ?? false; slabs = (o["slabs"] as? [Any])?.compactMap { $0 as? String } ?? []
+        for f in (o["films"] as? [Any])?.compactMap({ $0 as? JSObject }) ?? [] {
+            let m = nums(f["m"]); guard let fid = f["id"] as? String, let b = rect(f["box"]), m.count == 6, let w = (f["w"] as? NSNumber)?.doubleValue, let h = (f["h"] as? NSNumber)?.doubleValue else { return nil }
+            films.append(Film(id: fid, size: CGSize(width: w, height: h), m: CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5]), alpha: (f["alpha"] as? NSNumber)?.floatValue ?? 1, mask: f["mask"] as? String ?? "", box: b))
+        }
+    }
+    var pictures: [String] { (slabs + films.map { $0.mask }).filter { !$0.isEmpty } }
+    var feeds: [String] { mixed ? ["g:" + id] : films.map { $0.id } }
+}
+
 final class ABAICrossStageView: UIView {
     struct Plan {
         var seq = 0, ids: [String] = [], pw: CGFloat = 1, ph: CGFloat = 1, width: CGFloat = 1
@@ -108,6 +173,7 @@ final class ABAICrossStageView: UIView {
     /// 放很大時才用的特寫：預覽正中央那一塊，比整頁的圖更密
     private let dashes = CALayer()
     private let closeUp = CALayer(); private var closeFrom: CGFloat = .infinity
+    private var filmBoxes: [CALayer] = [], filmSlabs: [(layer: CALayer, picture: ABAIStagePicture, shown: Int)] = []
     private(set) var plan = Plan(), z: CGFloat = 1
     var screenScale: CGFloat { window?.screen.scale ?? UIScreen.main.scale }
 
@@ -144,6 +210,32 @@ final class ABAICrossStageView: UIView {
             for l in seams { l.backgroundColor = seamColor.cgColor }
         }
     }
+    /// 影片那幾塊疊在特寫上面、虛線下面
+    func loadFilms(_ groups: [ABAIFilmGroup], pictures pics: @escaping (String) -> ABAIStagePicture?) {
+        let live = ABAILiveFilms.shared; live.detach()
+        Self.quiet {
+            filmBoxes.forEach { $0.removeFromSuperlayer() }; filmBoxes = []; filmSlabs = []
+            for g in groups {
+                let box = CALayer(); box.anchorPoint = .zero; box.position = g.box.origin; box.bounds = CGRect(origin: .zero, size: g.box.size); box.masksToBounds = true; box.zPosition = 1.5
+                let full = { () -> CALayer in let l = CALayer(); l.anchorPoint = .zero; l.bounds = CGRect(origin: .zero, size: g.box.size); l.contentsGravity = .resize; box.addSublayer(l); return l }
+                let slab = { (i: Int) in if g.slabs.indices.contains(i), let p = pics(g.slabs[i]) { let l = full(); l.contents = p.levels[0].surface; self.filmSlabs.append((l, p, 0)) } }
+                if g.mixed { live.show("g:" + g.id, on: full()) } else {
+                    slab(0)
+                    for (i, f) in g.films.enumerated() {
+                        let l = CALayer(); l.anchorPoint = .zero; l.bounds = CGRect(origin: .zero, size: f.size); l.contentsGravity = .resize; l.allowsEdgeAntialiasing = true
+                        var m = f.m; m.tx = 0; m.ty = 0; l.setAffineTransform(m); live.show(f.id, on: l)
+                        if let p = f.mask.isEmpty ? nil : pics(f.mask) {
+                            let hold = CALayer(), cut = CALayer(); hold.anchorPoint = .zero; hold.position = CGPoint(x: f.box.minX - g.box.minX, y: f.box.minY - g.box.minY); hold.bounds = CGRect(origin: .zero, size: f.box.size)
+                            cut.anchorPoint = .zero; cut.bounds = hold.bounds; cut.contentsGravity = .resize; cut.contents = p.levels[0].surface; hold.mask = cut
+                            l.position = CGPoint(x: f.m.tx - f.box.minX, y: f.m.ty - f.box.minY); hold.addSublayer(l); box.addSublayer(hold)
+                        } else { l.opacity = f.alpha; l.position = CGPoint(x: f.m.tx - g.box.minX, y: f.m.ty - g.box.minY); box.addSublayer(l) }
+                        slab(i + 1)
+                    }
+                }
+                strip.addSublayer(box); filmBoxes.append(box)
+            }
+        }
+    }
     /// 跟網頁同一條式子（applyStripGeometry＋zoomFrame）：預覽正中央對到的內容固定不動，左右不超出可以捲動的範圍
     func pose(_ z: CGFloat) -> Pose {
         let p = plan, n = CGFloat(p.ids.count), m = max(16, (p.width - p.pw * z) / 2), extra: CGFloat = p.plus ? 52 : 0
@@ -167,6 +259,7 @@ final class ABAICrossStageView: UIView {
                 guard let pic = pictures[i] else { continue }
                 let k = pic.pick(q.sx * d); if shown[i] != k { shown[i] = k; l.contents = pic.levels[k].surface }
             }
+            for i in filmSlabs.indices { let k = filmSlabs[i].picture.pick(q.sx * d); if filmSlabs[i].shown != k { filmSlabs[i].shown = k; filmSlabs[i].layer.contents = filmSlabs[i].picture.levels[k].surface } }
             dashes.sublayers?.forEach { ($0 as? CAShapeLayer)?.lineWidth = 1 / max(0.0001, q.sx) }
             let near = v < closeFrom; if closeUp.isHidden != near { closeUp.isHidden = near }
             for (i, l) in seams.enumerated() { l.frame = CGRect(x: q.x + CGFloat(i + 1) * plan.pw * q.sx - w / 2, y: q.y, width: w, height: plan.ph * q.sy) }
@@ -540,12 +633,12 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         return (p, need, box, UIColor(hexString: call.getString("seamColor") ?? "#2C2C2C"), UIColor(hexString: call.getString("back") ?? "#070707"))
     }
     /// 把那一層放到位、開始每秒 120 格
-    private func raise(_ p: ABAICrossStageView.Plan, _ box: CGRect, _ seam: UIColor, _ back: UIColor, _ web: UIView, _ parent: UIView) -> ABAICrossStageView {
+    private func raise(_ p: ABAICrossStageView.Plan, _ box: CGRect, _ seam: UIColor, _ back: UIColor, _ web: UIView, _ parent: UIView, films: [ABAIFilmGroup] = []) -> ABAICrossStageView {
         let v = stage ?? ABAICrossStageView(frame: .zero); stage = v; v.endSort()
         /* 每次都重排：頁面按鈕那一組重建後會插在網頁正上方，不重排就會被這一層蓋住（縮放時按鈕不見） */
         parent.insertSubview(v, aboveSubview: web)
         v.frame = web.convert(box, to: parent)
-        v.load(p, pictures: p.ids.map { self.pictures[$0] }, close: close, seamColor: seam, back: back)
+        v.load(p, pictures: p.ids.map { self.pictures[$0] }, close: close, seamColor: seam, back: back); v.loadFilms(films) { self.pictures[$0] }
         beganAt = CACurrentMediaTime(); ticks = 0; slowest = 0; hitches = []; last = 0; drawn = []; lasted = 0
         return v
     }
@@ -555,13 +648,15 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); link = l
     }
     @objc func begin(_ call: CAPPluginCall) {
-        let (p, need, box, seam, back) = readPlan(call)
+        let (p, need, box, seam, back) = readPlan(call), given = (call.getArray("films") ?? []).compactMap { $0 as? JSObject }, films = given.compactMap { ABAIFilmGroup($0) }
         DispatchQueue.main.async {
             if self.stage?.sort != nil { call.resolve(["ok": false, "why": "正在排頁面"]); return }
             guard let web = self.bridge?.webView, let parent = web.superview, p.pw > 0, p.ph > 0, p.base > 0, p.startDist > 0, box.width > 0, box.height > 0 else { call.resolve(["ok": false, "why": "參數"]); return }
             guard self.fingers.count >= 2 else { call.resolve(["ok": false, "why": "手指已經放開"]); return }
             guard need.allSatisfy({ self.pictures[$0] != nil }), self.close != nil else { call.resolve(["ok": false, "why": "還沒有圖"]); return }
-            let v = self.raise(p, box, seam, back, web, parent)
+            guard films.count == given.count, films.allSatisfy({ $0.pictures.allSatisfy { self.pictures[$0] != nil } && $0.feeds.allSatisfy { ABAILiveFilms.shared.has($0) } }) else { call.resolve(["ok": false, "why": "影片的圖還沒到"]); return }
+            ABAILiveFilms.shared.reset(); ABAILiveFilms.shared.zoom = { [weak self] in self?.stage?.z ?? 0 }
+            let v = self.raise(p, box, seam, back, web, parent, films: films)
             self.phase = .fingers; self.step(CACurrentMediaTime(), 1); v.isHidden = false; self.run()
             call.resolve(["ok": true])
         }
@@ -720,8 +815,12 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         if let v = stage, drawn.count < 2400 { drawn.append([now, Double(v.z), (CACurrentMediaTime() - s0) * 1000]) }
         if case .waiting = phase { link?.invalidate(); link = nil; watchStage() }
     }
+    private var filmIdle = 0
     private func stop() {
         link?.invalidate(); link = nil; phase = .off; stage?.isHidden = true; stage?.endSort(); NativeGlassPlugin.pinCrossControls(nil)
+        /* 影片那幾塊：馬上又縮放時還要用，停兩秒沒用才收掉記憶體 */
+        filmIdle += 1; let n = filmIdle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in guard let self = self, n == self.filmIdle, case .off = self.phase else { return }; self.stage?.loadFilms([]) { _ in nil }; ABAILiveFilms.shared.clear() }
     }
     /// 網頁也停在同一個位置、畫好了：收掉
     @objc func finish(_ call: CAPPluginCall) {
@@ -735,6 +834,7 @@ public class CrossStagePlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             var o: [String: Any] = ["ticks": self.ticks, "slowest": self.slowest * 1000, "ms": self.lasted * 1000, "maxHz": UIScreen.main.maximumFramesPerSecond, "lowPower": ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "showing": self.stage?.isHidden == false, "pages": self.pictures.count, "mb": Double(self.pictures.values.reduce(self.close?.picture.bytes ?? 0) { $0 + $1.bytes }) / 1_048_576, "hitches": self.hitches, "work": (self.drawn.map { $0[2] }.max() ?? 0)]
+            o["films"] = ABAILiveFilms.shared.frames; o["filmMs"] = ABAILiveFilms.shared.slowest
             o["rescued"] = self.rescued; o["follow"] = NativeGlassPlugin.qaFollow
             if let v = self.liftView { o["lift"] = ["shown": !v.isHidden, "active": v.lift.active, "gen": self.liftReady, "cx": v.lift.cfg.cx, "cy": v.lift.cfg.cy, "w": v.lift.cfg.w, "h": v.lift.cfg.h, "rot": v.lift.cfg.rot, "snaps": v.lift.snaps, "mixed": v.lift.mix?.frames ?? -1, "missed": v.lift.mix?.missed ?? 0] }
             if let s = self.stage?.sort { o["sort"] = ["from": s.from, "to": s.to, "scroll": Double(s.scroll), "x": Double(self.v0(self.stage)), "grip": NativeGlassPlugin.qaGripCentre.map { [Double($0.x), Double($0.y)] } ?? [], "off": s.off.map { Double($0) }, "released": s.letGo != nil, "scale": Double(self.stage?.heldScale ?? 1)] }

@@ -17,7 +17,7 @@ final class ABAISheetClock: NSObject {
     private(set) var tree: [String] = [], late: Double = -1
     private func dump(_ a: CAAnimation) -> String { "\(type(of: a))[b\(String(format: "%.3f", a.beginTime)) d\(a.duration > 1e6 ? -1 : a.duration) \((a as? CAPropertyAnimation)?.keyPath ?? "") \(a.preferredFrameRateRange.preferred)]" + (((a as? CAAnimationGroup)?.animations).map { "{" + $0.map(dump).joined(separator: ",") + "}" } ?? "") }
     /// base：加號的位置拿掉動畫位移之後在哪裡（整路都要等於網頁說的終點）
-    struct Sample { var at: CFTimeInterval; var page: CGFloat; var plus: CGFloat; var base: CGFloat; var zoom: CGFloat }
+    struct Sample { var at: CFTimeInterval; var page: CGFloat; var plus: CGFloat; var base: CGFloat; var zoom: CGFloat; /** 頁面那一層在畫面上真正的左邊和寬度（圖換成清楚的那張時，變換會改、看到的不變） */ var left: CGFloat = 0, wide: CGFloat = 0 }
     /// 頁面動畫還沒出現時加號的位移（要停在原地不動）
     private(set) var pre: [Double] = []
     private(set) var found = 0, wanted: Float = 0, kinds: [String] = [], samples: [Sample] = []
@@ -110,7 +110,7 @@ final class ABAISheetClock: NSObject {
         #if DEBUG
         if sampling {
             if pageLayer == nil, let q = plusLayer?.presentation(), let home = plusLayer { pre.append(Double(q.position.x - home.position.x)) }
-            if let p = pageLayer?.presentation(), let q = plusLayer?.presentation(), let home = plusLayer { samples.append(Sample(at: now, page: p.transform.m41 + p.transform.m42 + (p.transform.m11 - 1) * 300, plus: q.position.x - home.position.x, base: home.position.x, zoom: p.transform.m11 - 1)) }
+            if let p = pageLayer?.presentation(), let q = plusLayer?.presentation(), let home = plusLayer { let seen = (root?.presentation() ?? root).map { p.convert(p.bounds, to: $0) } ?? .zero; samples.append(Sample(at: now, page: p.transform.m41 + p.transform.m42 + (p.transform.m11 - 1) * 300, plus: q.position.x - home.position.x, base: home.position.x, zoom: p.transform.m11 - 1, left: seen.minX, wide: seen.width)) }
             if now < until + duration + 0.1 { return }
             sampling = false
         }

@@ -40,6 +40,7 @@
  */
 
 import { retireGl } from './glRetire';
+import { shrinkLod } from './videoFrameGL';
 import { videoStill } from './videoFirstFrame';
 import { FX_DEFS, fxActive, fxPassSource, FX_BLEND_FS, FX_VS, FX_REF, type FxDef } from './glEffects';
 import {bindLowfiLut} from './lowfiLut';
@@ -103,12 +104,18 @@ uniform bool uHasLut;
 uniform bool uHasMask;
 /* 影片在框裡的裁切（構圖）。xy＝左上角、zw＝寬高，都是 0～1 的比例。 */
 uniform vec4 uCrop;
+/* 縮小時跟沒有濾鏡的影片同一套（見 videoFrameGL）：uPx＝成品一個像素在原圖是多大（0＝沒有縮小，照原樣取） */
+uniform vec2 uPx;
+uniform float uLod;
 in vec2 vUv;
 out vec4 fragColor;
+const float W[12]=float[12](-.0078,-.0637,-.0719,.1409,.5732,.9441,.9441,.5732,.1409,-.0719,-.0637,-.0078);
 
 void main() {
   vec2 uv = uCrop.xy + vUv * uCrop.zw;
-  vec4 src = texture(uImage, uv);
+  vec4 src = vec4(0.);
+  if (uPx.x == 0.) src = textureLod(uImage, uv, 0.);
+  else { float n=0.; for(int y=0;y<12;y++)for(int x=0;x<12;x++){float w=W[x]*W[y];src+=textureLod(uImage,uv+uPx*(vec2(x,y)-5.5)/3.,uLod)*w;n+=w;} src=clamp(src/n,0.,1.); }
   vec3 c = src.rgb;
   if (uHasLut) {
     c = clamp(c, 0.0, 1.0) * uScale + uOffset;
@@ -167,7 +174,7 @@ export class VideoGl {
                       lutTex: WebGLTexture, maskTex: WebGLTexture) {
     this.canvas = canvas; this.gl = gl; this.prog = prog;
     this.imgTex = imgTex; this.lutTex = lutTex; this.maskTex = maskTex;
-    for (const n of ['uScale', 'uOffset', 'uHasLut', 'uHasMask', 'uCrop']) {
+    for (const n of ['uScale', 'uOffset', 'uHasLut', 'uHasMask', 'uCrop', 'uPx', 'uLod']) {
       this.u[n] = gl.getUniformLocation(prog, n);
     }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
@@ -543,7 +550,7 @@ export class VideoGl {
    * 一個多的像素都不算（1080p 顯示在 300px 寬的框裡時差 36 倍）。
    * @returns 有沒有真的畫出來；false 代表呼叫端該退回原本那條路
    */
-  drawFrame(video: HTMLVideoElement, w: number, h: number): boolean {
+  drawFrame(video: HTMLVideoElement, w: number, h: number, over = 1): boolean {
     if (this.lost) return false;
     const still = videoStill.get(video);
     if (!still && (!video.videoWidth || !video.videoHeight || video.readyState < 2)) return false;
@@ -572,6 +579,10 @@ export class VideoGl {
          被遮掉的透明區域，邊緣就髒了。照片那條路也是最後才裁形狀。 */
       gl.uniform1i(this.u.uHasMask, (!useFx && this.hasMask) ? 1 : 0);
       gl.uniform4f(this.u.uCrop, c.x, c.y, c.w, c.h);
+      const sw = (still?.naturalWidth || video.videoWidth) * c.w, sh = (still?.naturalHeight || video.videoHeight) * c.h, small = Math.max(sw / W, sh / H) * over > 1.02, lod = small ? shrinkLod(Math.min(sw / W, sh / H) * over) : 0;
+      if (lod > 0) gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lod > 0 ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+      gl.uniform2f(this.u.uPx, small ? c.w * over / W : 0, small ? c.h * over / H : 0); gl.uniform1f(this.u.uLod, lod);
       gl.viewport(0, 0, W, H);
       gl.clearColor(0, 0, 0, 0);
 
@@ -606,6 +617,7 @@ export class VideoGl {
         gl.uniform1i(this.u.uHasLut, 1);
         gl.uniform1i(this.u.uHasMask, 0);
         gl.uniform4f(this.u.uCrop, 0, 1, 1, -1);
+        gl.uniform2f(this.u.uPx, 0, 0);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, T[cur]);
         gl.viewport(0, 0, W, H);
@@ -632,6 +644,8 @@ export class VideoGl {
            但畫面不會是空的）。空畫布＝看到底色＝閃一下，那才是最糟的結果。 */
         gl.useProgram(this.prog);
         gl.uniform1i(this.u.uHasMask, this.hasMask ? 1 : 0);
+        gl.uniform2f(this.u.uPx, small ? c.w * over / W : 0, small ? c.h * over / H : 0);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.imgTex);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, W, H);
         gl.clear(gl.COLOR_BUFFER_BIT);
@@ -651,6 +665,12 @@ export class VideoGl {
     } catch {
       return false;
     }
+  }
+
+  /** 剛畫好的這一格讀成像素（最下面那列在前）：縮放整個預覽時送給原生 */
+  read(): { w: number; h: number; px: Uint8Array } | null {
+    if (this.lost) return null; const gl = this.gl, w = this.canvas.width, h = this.canvas.height, px = new Uint8Array(w * h * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.pixelStorei(gl.PACK_ALIGNMENT, 1); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return { w, h, px };
   }
 
   dispose(): void {

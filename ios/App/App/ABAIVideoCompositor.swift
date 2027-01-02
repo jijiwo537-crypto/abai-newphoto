@@ -161,7 +161,7 @@ final class ABAIVideoCompositor {
         if mipTexture?.width != source.width || mipTexture?.height != source.height || mipTexture?.pixelFormat != source.pixelFormat {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: source.pixelFormat, width: source.width, height: source.height, mipmapped: false)
             var w = source.width, h = source.height
-            while d.mipmapLevelCount < 6 && w >= 4 && h >= 4 {
+            while w >= 4 && h >= 4 {   // 一路縮到底：影片縮得再小也有剛好的那一層
                 d.mipmapLevelCount += 1
                 w /= 2
                 h /= 2
@@ -262,7 +262,18 @@ final class ABAIVideoCompositor {
         float2 q = map.read(uint2(p)).xy;
         if (q.x < 0) return INFINITY;
         float distance = length((q - uv) * size);
-        return distance > 16 ? INFINITY : distance;
+        /* 1/2 影片縮到 1/16 以下也要算對：門檻跟著影片大小走（相鄰兩點差超過畫面 1/8＝不是同一塊） */
+        return distance > max(16.0f, length(size) / 8) ? INFINITY : distance;
+    }
+
+    /* 往 d 走一個像素，影片走多少：兩邊都有就取平均（座標只存到 1/4096，平均比較準） */
+    float2 across(texture2d<float, access::read> map, int2 p, int2 d, float2 uv, float2 size) {
+        float2 sum = 0; int n = 0;
+        for (int k = 3; k >= 1; --k) for (int s = -1; s <= 1; s += 2) {
+            int2 q = p + d * k * s; if (!isfinite(stepAt(map, q, uv, size))) continue;
+            sum += (map.read(uint2(q)).xy - uv) * s / k; n++;
+        }
+        return n ? sum / n : float2(0);
     }
 
     kernel void composite(texture2d<float, access::read> a [[texture(0)]],
@@ -278,7 +289,7 @@ final class ABAIVideoCompositor {
         if (uv.x < 0) { uv = map2.read(p).xy; second = uv.x >= 0; }
         constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
         float2 size = float2(film.get_width(), film.get_height());
-        float fp;
+        float fp; float2 ux = 0, uy = 0;   // 成品往右、往下一個像素，影片走多少
         if (uv.x < 0) {
           if (!any(b.read(p).rgb - low > 2.5f / 255)) { result.write(float4(low, 1), p); return; }
           /* 第 0 秒沒露出、動畫後才露出的影片：用擬合的一次式補（不可用、或算出來在影片外面才算漏掉） */
@@ -289,7 +300,7 @@ final class ABAIVideoCompositor {
             result.write(float4(low, 1), p); return;
           }
           uv = clamp(e, 0.0f, 1.0f);
-          fp = max(length(float2(cu.y, cv.y) * size), length(float2(cu.z, cv.z) * size));
+          fp = max(length(float2(cu.y, cv.y) * size), length(float2(cu.z, cv.z) * size)); ux = float2(cu.y, cv.y); uy = float2(cu.z, cv.z);
         } else {
           int2 q = int2(p);
           float dx, dy;
@@ -301,9 +312,21 @@ final class ABAIVideoCompositor {
             dy = min(stepAt(map, q + int2(0, 1), uv, size), stepAt(map, q - int2(0, 1), uv, size));
           }
           fp = max(isfinite(dx) ? dx : 0, isfinite(dy) ? dy : 0);
+          ux = second ? across(map2, q, int2(1, 0), uv, size) : across(map, q, int2(1, 0), uv, size); uy = second ? across(map2, q, int2(0, 1), uv, size) : across(map, q, int2(0, 1), uv, size);
+          /* 影片只露出一條線那麼寬：另一個方向照這個方向轉 90 度推 */
+          if (!any(ux != 0) && any(uy != 0)) { float2 v = uy * size; ux = float2(v.y, -v.x) / size; }
+          if (!any(uy != 0) && any(ux != 0)) { float2 v = ux * size; uy = float2(-v.y, v.x) / size; }
         }
-        float lod = clamp(log2(max(1.0f, fp)), 0.0f, float(film.get_num_mip_levels() - 1));
-        float3 high = b.read(p).rgb, sample = film.sample(filtered, uv, level(lod)).rgb;
+        float3 high = b.read(p).rgb, sample;
+        if (fp > 1.02f && any(ux != 0)) {
+          /* 縮小：跟預覽同一套（utils/videoFrameGL）—— 留 2～4 倍細節的那一層，再用 Lanczos-2 取 12×12 點 */
+          constexpr sampler one(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::nearest);
+          const float W[12] = {-.0078f,-.0637f,-.0719f,.1409f,.5732f,.9441f,.9441f,.5732f,.1409f,-.0719f,-.0637f,-.0078f};
+          float small = max(1.0f, min(length(ux * size), length(uy * size))), at = clamp(floor(log2(small) + 1e-4f) - 1, 0.0f, float(film.get_num_mip_levels() - 1)), n = 0;
+          float3 sum = 0;
+          for (int y = 0; y < 12; ++y) for (int x = 0; x < 12; ++x) { float w = W[x] * W[y]; sum += film.sample(one, uv + (ux * (x - 5.5f) + uy * (y - 5.5f)) / 3.0f, level(at)).rgb * w; n += w; }
+          sample = clamp(sum / n, 0.0f, 1.0f);
+        } else sample = film.sample(filtered, uv, level(0)).rgb;
         result.write(float4(low + max(float3(0), high - low) * sample, 1), p);
     }
     """

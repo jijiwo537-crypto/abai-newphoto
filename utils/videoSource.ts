@@ -17,7 +17,7 @@
 import { nativePathOf, nativeFileOf, nativePlugin, fileSrc } from './nativeBridge';
 import { isNative } from './isNative';
 import { get2dWide } from './colorSpace';
-import { closeVideoGl, distrustGl, drawVideoCell, guideVideo, markPreviewCopy } from './videoFrameGL';
+import { closeVideoGl, distrustGl, drawVideoCell, guideVideo, markPreviewCopy, readVideoGl, shrinkInto } from './videoFrameGL';
 import { nativeFirstFrame } from './videoFirstFrame';
 import { offerPoster } from './videoPoster';
 import { bindLoop, dropLoop, loopOf, rawTime, setRawTime, takeLoop, videoSwap, type LoopFile } from './videoLoop';
@@ -540,10 +540,35 @@ export const videoFrame = (el: any, maxPx = 0, freeze = false): CanvasImageSourc
     const g = wide ? get2dWide(cv, { alpha: false }) : cv.getContext('2d', { alpha: false });
     if (!g) return el;
     g.imageSmoothingQuality = 'high';
-    try { if (ov) g.drawImage(ov.src, 0, 0, w, h); else { drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, w, h)); mend(el, cv, g); } } catch { return el; }
+    try { if (ov) { if (!shrinkInto(ov.src as TexImageSource, srcSide(ov.src, 'w') || vw, srcSide(ov.src, 'h') || vh, cv, g, w, h)) g.drawImage(ov.src, 0, 0, w, h); } else { drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, w, h)); mend(el, cv, g); } } catch { return el; }
     e.tok = tok;
   }
   return cv;
+};
+
+/** 一張圖自己的像素大小（影格覆蓋記的是影片的大小，實際交來的圖可能比較小） */
+const srcSide = (s: any, side: 'w' | 'h'): number => (side === 'w' ? s.naturalWidth || s.videoWidth || s.width : s.naturalHeight || s.videoHeight || s.height) | 0;
+
+/* 存影片時：一張來源（影片那一格）最後只會被畫成 long 像素長，先用 Lanczos 縮到剛好，再交給 2D 擺位置。
+   key：同一支影片重複用同一張畫布，不會每一格開新的 */
+const shrunk = new WeakMap<object, HTMLCanvasElement>();
+export const shrinkFrame = (src: any, long: number, key: object): any => {
+  if (!src || !(long > 0)) return src; const sw = srcSide(src, 'w'), sh = srcSide(src, 'h'), k = long / Math.max(1, sw, sh); if (!sw || !sh || k > .95) return src;
+  const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k)); let cv = shrunk.get(key); if (!cv) shrunk.set(key, cv = document.createElement('canvas'));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const g = cv.getContext('2d', { alpha: false }); if (!g) return src;
+  if (isVideoEl(src)) { g.imageSmoothingQuality = 'high'; drawVideoCell(src, cv, g, () => g.drawImage(src, 0, 0, w, h)); mend(src, cv, g); return cv; }
+  return shrinkInto(src, sw, sh, cv, g, w, h) ? cv : src;
+};
+
+/** 把影片現在這一格照 w×h 畫滿 cv（跨頁拼圖的預覽）。還沒有真的畫面、正在換檔：回 null，留著上一格。
+ *  over＝畫布比螢幕多幾倍（濾鏡照螢幕的細度算，系統再縮那一點時才不會冒出鋸齒）；read＝順便把像素讀出來（縮放時交給原生） */
+export const paintVideo = (el: HTMLVideoElement, cv: HTMLCanvasElement, w: number, h: number, read = false, over = 1): { px: Uint8Array | Uint8ClampedArray | null; flip: boolean } | null => {
+  if (waiting.has(el) || hopping.has(el) || el.readyState < 2 || !el.videoWidth) return null;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const g = cv.getContext('2d', { alpha: false }); if (!g) return null; g.imageSmoothingQuality = 'high';
+  const gpu = drawVideoCell(el, cv, g, () => g.drawImage(el, 0, 0, w, h), over); mend(el, cv, g);
+  if (!read) return { px: null, flip: false }; const fast = gpu ? readVideoGl(w, h) : null;
+  return fast ? { px: fast, flip: true } : { px: g.getImageData(0, 0, w, h).data, flip: false };
 };
 
 /** 這幾段影片裡最長的那一段有幾秒（讀不到就 0） */

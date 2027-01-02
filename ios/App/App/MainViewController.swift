@@ -161,6 +161,15 @@ final class ABAIIOSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "abai-io"
     static let shared = ABAIIOSchemeHandler()
     private let io = DispatchQueue(label: "abai.io", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    private let live = DispatchQueue(label: "abai.io.live", qos: .userInteractive, attributes: .concurrent, autoreleaseFrequency: .workItem)
+    /// 剛好 size 個位元組（多的不收）
+    private static func read(_ s: InputStream, _ size: Int) -> Data {
+        guard size > 0 else { return Data() }
+        var d = Data(count: size), got = 0; s.open(); defer { s.close() }
+        d.withUnsafeMutableBytes { raw in guard let p = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            while got < size { let n = s.read(p + got, maxLength: size - got); if n <= 0 { break }; got += n } }
+        return got == size ? d : Data()
+    }
     /// 已經被網頁取消的請求（只在主執行緒讀寫）
     private var stopped = Set<ObjectIdentifier>()
 
@@ -170,6 +179,16 @@ final class ABAIIOSchemeHandler: NSObject, WKURLSchemeHandler {
         guard let url = req.url else { respond(task, id, status: 400, json: ["error": "no url"]); return }
         let method = (req.httpMethod ?? "GET").uppercased()
         if method == "OPTIONS" { respond(task, id, status: 204, body: Data()); return }
+        /* 縮放中的影片：一格的像素直接進記憶體，不寫檔 */
+        if method == "POST", url.path == "/live" {
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [], get = { (k: String) in q.first { $0.name == k }?.value ?? "" }
+            let w = Int(get("w")) ?? 0, h = Int(get("h")) ?? 0, name = get("id"), flip = get("flip") == "1", size = w > 0 && h > 0 && w <= 4096 && h <= 4096 ? w * h * 4 : 0
+            let give = { [weak self] (d: Data) in ABAILiveFilms.shared.take(name, d, w: w, h: h, flip: flip) { self?.respond(task, id, status: 200, json: $0) } }
+            if let b = req.httpBody { give(b); return }
+            let stream = req.httpBodyStream
+            live.async { give(stream.map { Self.read($0, size) } ?? Data()) }
+            return
+        }
         guard method == "POST" || method == "PUT", url.path == "/put" else {
             respond(task, id, status: 404, json: ["error": "not found"]); return
         }

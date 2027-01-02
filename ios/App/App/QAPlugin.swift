@@ -1250,7 +1250,38 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 做一支 HDR 測試影片（10 位元 HLG、直拍轉 90 度，跟 iPhone 預設錄的同一種），放在暫存資料夾
+    /// 看縮小清不清楚用的影片（SDR、BT.709、1920×1080）：左半是 7 點一組的細條紋（縮小後理想是均勻的灰）、右半是 240 點一組的粗條紋（縮小後還要看得清楚）；
+    /// 最上面 60 列有一塊亮的往前走，看得出有沒有在播
+    private func stripeClip(_ secs: Double, _ call: CAPPluginCall) {
+        let W = 1920, H = 1080
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = ABAIImageCore.newFileURL(ext: "mp4")
+            guard let w = try? AVAssetWriter(outputURL: out, fileType: .mp4) else { call.reject("開不了檔"); return }
+            let v = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: W, AVVideoHeightKey: H,
+                AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 30_000_000]])
+            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                kCVPixelBufferWidthKey as String: W, kCVPixelBufferHeightKey as String: H, kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any]()])
+            w.add(v); guard w.startWriting() else { call.reject("寫不了"); return }; w.startSession(atSourceTime: .zero)
+            let row: [UInt8] = (0..<W).map { q in UInt8(125.0 + 80.0 * cos(2 * Double.pi * Double(q) / (q < W / 2 ? 7.0 : 240.0))) }, dark = [UInt8](repeating: 60, count: W), lit = [UInt8](repeating: 220, count: 200)
+            for i in 0..<Int(secs * 30) {
+                while !v.isReadyForMoreMediaData && w.status == .writing { usleep(500) }
+                var pb: CVPixelBuffer?
+                guard let pool = ad.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) == kCVReturnSuccess, let b = pb else { break }
+                CVPixelBufferLockBaseAddress(b, [])
+                if let y = CVPixelBufferGetBaseAddressOfPlane(b, 0), let c = CVPixelBufferGetBaseAddressOfPlane(b, 1) {
+                    let ys = CVPixelBufferGetBytesPerRowOfPlane(b, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(b, 1), x = (i * 23) % (W - 200)
+                    for r in 0..<H { memcpy(y + r * ys, r < 60 ? dark : row, W); if r < 60 { memcpy(y + r * ys + x, lit, 200) } }
+                    for r in 0..<H / 2 { memset(c + r * cs, 128, W) }
+                }
+                CVPixelBufferUnlockBaseAddress(b, [])
+                if !ad.append(b, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)) { break }
+            }
+            v.markAsFinished(); w.finishWriting { if w.status == .completed { call.resolve(["path": out.path]) } else { call.reject("條紋影片沒做好") } }
+        }
+    }
     @objc func hdrClip(_ call: CAPPluginCall) {
+        if call.getBool("stripes") == true { stripeClip(max(1, min(10, call.getDouble("seconds") ?? 3)), call); return }
         let secs = max(1, min(10, call.getDouble("seconds") ?? 5)), shift = call.getInt("shift") ?? 0, W = 1920, H = 1080
         DispatchQueue.global(qos: .userInitiated).async {
             let out = ABAIImageCore.newFileURL(ext: "mp4")

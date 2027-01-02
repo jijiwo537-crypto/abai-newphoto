@@ -549,6 +549,12 @@ export function geoAffine(srcW: number, srcH: number, g: GeoParams): GeoAffine {
   return { outW, outH, m };
 }
 
+/** 裁切、放大、轉角度之後，整格原始畫面要比成品長邊大幾倍才夠清楚（沒裁切＝1） */
+export function geoReach(srcW: number, srcH: number, g: GeoParams): number {
+  const a = geoAffine(srcW, srcH, g), m = Math.max(Math.hypot(a.m[0], a.m[1]), Math.hypot(a.m[2], a.m[3]));
+  return Math.max(1, Math.max(srcW, srcH) * m / Math.max(a.outW, a.outH));
+}
+
 /**
  * 影片的「這一格」套上構圖之後的畫布。
  *

@@ -4148,6 +4148,38 @@ async function scenarioPro(run: string) {
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
+        /* 1/2 使用者：動畫頁縮放也要原生。過場是原生圖層自己滑（slideOnePiece），這裡確認東西很多時也沒有退回網頁、按下去不會等 */
+        { id: 'collageFilmSmall', name: '創意拼圖：影片縮很小也清楚、沒有鋸齒（預覽、存檔都看）', run: async (): Promise<StepOut> => {
+      const out: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${t}`); note(`小影片 ${good ? '✓' : '✗'} ${t}`); };
+      const { nativePlugin } = await import('./nativeBridge'), qa = await nativePlugin<any>('ABAIQA').catch(() => null), F = await import('./nativeQAFilm'); if (!qa) return { ok: true, detail: '電腦上略過' };
+      try {
+        await creative(1); await g.__abaiCollageHeavy.photos([await F.stripeClip(qa)]); await sleep(2500); g.__abaiCollageHeavy.pick(null);
+        for (const k of [.3, .16, .09]) { g.__abaiCollageHeavy.shrink(k); await sleep(1200); const s = await F.grabStripes(qa, g.__abaiCollageHeavy.where()); say(F.goodStripes(s), `預覽，影片寬 ${(k * 100).toFixed(0)}%：${F.tellStripes(s)}`); }
+        for (const mode of ['product']) {
+          const audit = { mode, used: false }; g.__abaiNativeCompositionQA = audit; const b = g.__abaiCollageHeavy.shrink(.12) as number[]; await sleep(800);
+          click(await waitFor(() => findButton(/^儲存$/), 20000, '儲存按鈕')); await sleep(1200); click(await waitFor(() => findButton(/儲存影片/), 5000, '儲存影片'));
+          const v = await waitFor(() => document.querySelector('[data-export-media] video') as HTMLVideoElement | null, 300000, '影片成品'); await waitFor(() => v.readyState >= 2, 20000, '影片可以播');
+          const s = await F.fileStripes(v, b, sleep); say(!!s && F.goodStripes(s), `成品（${audit.used ? '原生一次合成' : '逐格合成'}）${v.videoWidth}×${v.videoHeight}：${s ? F.tellStripes(s) : '讀不到畫面'}`);
+          const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(1500); }
+        }
+      } catch (e: any) { say(false, `出錯：${String(e?.message ?? e)}`); } finally { delete g.__abaiNativeCompositionQA; const cont = findButton(/繼續編輯/); if (cont) { click(cont); await sleep(800); } await backHome(); await sleep(1200); }
+      return { ok, detail: out.join('；') };
+    } },
+    { id: 'collageMotionBusy', name: '創意拼圖：36 張照片＋60 個符號，進出動畫頁的縮放仍由原生每秒 120 格帶、按下就動', limitSec: 240, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          try {
+            const st = await creative(3), nat: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null), H = () => g.__abaiCollageHeavy, tab = (n: string) => document.querySelector(`[data-creative-tab="${n}"]`) as HTMLElement;
+            if (!nat) return { ok: true, detail: '電腦上沒有原生圖層，略過' };
+            let begun = -1, t0 = 0; const ear = await nat.addListener('slideBegin', (d: any) => { if (begun < 0) begun = (d.at ?? Date.now()) - t0; });
+            const go = async (to: string) => { await watchPause(true); begun = -1; t0 = Date.now(); click(tab(to)); await sleep(1500); await watchPause(false); return begun; };
+            const both = async (label: string) => { await nothing(st); await sleep(600); g.__abaiSlides = []; await nat.gestureStat?.().catch(() => null); const a = await go('motion'); await sleep(1800); const gaps: number[] = []; let last = performance.now(); for (let i = 0; i < 90; i++) { await raf(); const n = performance.now(); gaps.push(n - last); last = n; } gaps.sort((x, y) => x - y); const b = await go('setting'); await sleep(900);
+              const gs: any = await nat.gestureStat?.().catch(() => null), ran = (g.__abaiSlides ?? []) as string[]; say(ran.length === 2 && !ran.some(s => /：/.test(s)) && (gs?.slideRuns ?? 0) === 2 && (gs?.slideMidOff ?? 99) < 1.5, `${label}：過場 ${ran.join('、') || '沒有'}；原生自己滑 ${gs?.slideRuns ?? 0}/2 次、走到一半離該在的位置 ${(gs?.slideMidOff ?? -1).toFixed(2)} 點`);
+              lines.push(`${label}：按下後 進 ${a.toFixed(0)}／出 ${b.toFixed(0)} 毫秒開始動；動畫播放中網頁平均 ${(gaps.reduce((x, y) => x + y, 0) / gaps.length).toFixed(1)}、九成五 ${gaps[85].toFixed(0)} 毫秒`); return [a, b]; };
+            const few = await both('少量'); await H().photos([...await photos(20), ...await photos(16)]); H().spread(); await sleep(2500); for (let i = 0; i < 60; i++) { H().symbol('✦✿❀★♡'[i % 5], i); if (i % 6 === 5) await raf(); } await sleep(3000); say(H().count() === 96, `畫面上 ${H().count()} 個物件`);
+            const many = await both('96 個物件'); say(many[0] >= 0 && many[0] < Math.max(120, few[0] + 60), `進動畫頁：96 個物件比少量多等 ${(many[0] - few[0]).toFixed(0)} 毫秒`); ear?.remove?.();
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
         /* 1/1 使用者：同一個專案放很多照片、貼圖、符號，從編輯到存檔都要順。這裡不用手勢（電腦上也量得到）：整張重畫、連續新增、移動、復原各花多久，記憶體有沒有疊高 */
         { id: 'collageHeavy', name: '創意拼圖放 36 張照片＋60 個符號：重畫、連續新增、移動、復原都要順，記憶體不疊高', limitSec: 300, run: async (): Promise<StepOut> => {
           const lines: string[] = []; let ok = true; const g = window as any; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };

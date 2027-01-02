@@ -147,7 +147,7 @@ import {
 import { closeOnLeave } from '../utils/videoClose';
 /* IG 預覽跟經典拼圖共用同一顆元件 —— 同一份程式碼，兩邊不可能有差 */
 import { IgPreview } from './IgPreview';
-import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas } from '../utils/compose';
+import { DEFAULT_GEO, GeoParams, composeCanvas, isGeoIdentity, geoFrameCanvas, geoReach } from '../utils/compose';
 /* 圖片調整走跟「編輯」「經典拼圖」完全同一條像素管線 —— 同一份程式碼，
    所以濾鏡與調節的效果不可能有差。 */
 import { setBlurRebuildListener } from '../utils/blurShapes';
@@ -678,7 +678,9 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     /* 影片這一格要落成多大：就是它在畫布上實際佔的大小（多給 15% 餘裕）。
        一段 1080p 的影片顯示在 268px 的框裡，沒有任何理由去處理 1920px。 */
     const vidCap = isVideoEl(o.img) && onScreenPx > 0
-      ? Math.max(64, Math.ceil(onScreenPx * 1.15)) : 0;
+      ? Math.max(64, Math.ceil(onScreenPx * 1.15 * (isImgShaped(shape.k) ? clampImgZoom(shape.z) : 1))) : 0;
+    /* 裁切過的影片：框裡只看得到一部分，整格要照「裁切放大之後」的大小取，不然等於先縮小再放大（1/2 使用者：影片糊） */
+    const frameCap = vidCap && needGeo ? Math.ceil(vidCap * geoReach(o.img.videoWidth || 1, o.img.videoHeight || 1, o.geo)) : vidCap;
     /* 什麼都沒套的時候直接用來源本人。影片的「來源本人」是那一格的畫布
        （見 utils/videoSource 的 videoFrame）——**不能**把 <video> 直接交出去，
        那會讓畫布端每一格多付十幾毫秒（那正是導入影片後掉格數的原因）。 */
@@ -779,7 +781,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       }
     }
 
-    let srcEl: CanvasImageSource = videoFrame(o.img, vidCap);
+    let srcEl: CanvasImageSource = videoFrame(o.img, frameCap);
     let w0 = (srcEl as any).naturalWidth || (srcEl as any).width || o.img.videoWidth;
     let h0 = (srcEl as any).naturalHeight || (srcEl as any).height || o.img.videoHeight;
     /* ── 影片的構圖（裁切／角度／翻轉／縮放）───────────────────────────
@@ -6011,6 +6013,10 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       spread: () => { const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(); if (!offs) return; setObjects(prev => prev.map((o, i) => ({ ...o, x: offs.cw * ((i % 6) * .15 - .03), y: offs.ch * ((Math.floor(i / 6) % 6) * .15 - .02) }))); },
       symbol: (txt: string, i: number) => { const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(); if (!offs) return; const { size, w, h } = prepareCreativeSymbolPlacement(txt, offs.cw, offs.ch), key = 'qa-' + Math.random().toString(36).slice(2, 9);
         setObjects(prev => [...prev, { id: key, type: 'text', text: txt, sym: txt, color: '#ffffff', size, fontFamily: SYMBOL_FONT, bold: false, italic: false, letterSpacing: 0, strokeWidth: 0, strokeColor: '#000000', glow: 0, glowColor: '#ffffff', mo: startMotion({ type: 'text', sym: txt }, { in: 'bubble', idle: 'symbol-breathe2' }), x: offs.cw * (.1 + (i % 8) * .1) - w / 2, y: offs.ch * (.1 + (Math.floor(i / 8) % 8) * .1) - h / 2, w, h, rot: 0 } as any]); setSelectedObj(key); setSelectedTarget(null); },
+      /* 最後加的那一個縮成畫布寬的幾成；回傳它在畫布裡的比例位置 */
+      shrink: (k: number) => { const offs = (getLayoutOffsetsRef.current ?? getLayoutOffsets)(), o: any = objectsRef.current[objectsRef.current.length - 1]; if (!offs || !o) return null; const w = offs.cw * k, h = w * o.h / o.w, x = offs.cw * .4, y = offs.ch * .4; setObjects(prev => prev.map(p => p.id === o.id ? { ...p, x, y, w, h } as any : p)); return [x / offs.cw, y / offs.ch, w / offs.cw, h / offs.ch]; },
+      /* 最後加的那一個現在在螢幕的哪裡 */
+      where: () => { const c = canvasRef.current, o: any = objectsRef.current[objectsRef.current.length - 1]; if (!c || !o) return null; const r = c.getBoundingClientRect(), k = (drawnScaleRef.current || 1) * r.width / c.width; return { left: r.left + o.x * k, top: r.top + o.y * k, width: o.w * k, height: o.h * k }; },
       move: (i: number, dx: number) => setObjects(prev => prev.map((o, n) => n === i ? { ...o, x: o.x + dx } : o)),
       count: () => objectsRef.current.length, ids: () => objectsRef.current.map(o => o.id), pick: (i: number | null) => { setSelectedObj(i === null ? null : objectsRef.current[i]?.id ?? null); },
       imageMB: () => { const seen = new Set<any>(); let n = 0; for (const o of objectsRef.current as any[]) if (o.img && !seen.has(o.img)) { seen.add(o.img); n += (o.img.naturalWidth || o.img.width || 0) * (o.img.naturalHeight || o.img.height || 0) * 4; } return Math.round(n / 1048576); }, pinOff: (v: boolean) => { pinQA.off = v; }, pinnedMB: () => Math.round(pinnedBytes() / 1048576),

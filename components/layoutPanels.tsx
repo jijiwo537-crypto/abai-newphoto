@@ -30,7 +30,8 @@ import { isFrameShape, frameRangeDefault, FRAME_ITEMS, frameIconURL, FRAME_SLIDE
 import { isMistFrame, MIST_RANGE_DEFAULT, MIST_FEATHER_DEFAULT, MIST_ROUND_DEFAULT, MIST_TEX_SIZE_DEFAULT, MIST_TEX_GAP_DEFAULT, mistGapToUi, mistGapFromUi, mistRangeToUi, mistRangeFromUi, mistSizeToUi, mistSizeFromUi } from '../utils/mistFrame';
 import { isStripeLikeTex, gingAngleUi, gingDirOf, GINGHAM_N_MAX, ginghamDefaultFor, polaGingFromUi, polaGingToUi, POLA_GING_DEFAULT, TEX_SWATCHES, STRIPE_DIRS, STRIPE_A, STRIPE_N_DEFAULT, STRIPE_N_MAX, isGridTex } from '../utils/pattern';
 import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTexture';
-import { enablePreviewAudio, releasePreviewAudio, whenFirstFrame } from '../utils/videoSource';
+import { enablePreviewAudio, paintVideo, releasePreviewAudio, whenFirstFrame } from '../utils/videoSource';
+import { filmSize, filmSink, onFilmAgain, filmPage, refilm, setFilmScale } from '../utils/filmFeed';
 import { closeWhenGone } from '../utils/videoClose';
 import { bindLoop, dropLoop, takeLoop, type LoopFile } from '../utils/videoLoop';
 import { nativeFirstFrame, videoStill } from '../utils/videoFirstFrame';
@@ -1161,9 +1162,11 @@ export const VideoLayer: React.FC<{
    * 所以「有沒有套濾鏡」不可能讓影片跑位。
    */
   glCanvas?: HTMLCanvasElement | null;
+  /** 這一層在整排頁面裡被放大幾倍（物件自己的縮放）：決定影片要畫幾個像素 */
+  onPage?: number;
   /** 動畫頁暫停時，真正顯示在畫面上的這個節點也必須停住。 */
   paused?: boolean;
-}> = ({ image, boxW, boxH, style, videoRef, onReady, hidden, glCanvas, paused = false }) => {
+}> = ({ image, boxW, boxH, style, videoRef, onReady, hidden, glCanvas, onPage = 1, paused = false }) => {
   const ref = useRef<HTMLVideoElement>(null);
   const readyRef = useRef(onReady); readyRef.current = onReady;
   /* App 裡播「同一段接很多次」的那一份，轉回開頭不停頓（見 videoLoop）。做好之前先不給網址，畫面是第一格那張 */
@@ -1397,7 +1400,29 @@ export const VideoLayer: React.FC<{
     />
   ) : null;
 
-  const innerRaw = glHost ? <>{vid}{glHost}</> : vid;
+  /* 沒有濾鏡的影片：每一格用 Lanczos 縮到螢幕真正的像素，畫在影片上面這張畫布（見 filmFeed）。<video> 留在底下負責解碼；
+     畫布還沒有畫面時看到的就是它，不會空一格 */
+  const crisp = useRef<HTMLCanvasElement>(null), inGl = !!glCanvas, filmW = box ? box.width : innerW, filmH = box ? box.height : innerH;
+  const boxK = box ? (() => { const m = /matrix\(([^)]+)\)/.exec(box.transform)?.[1].split(',').map(Number); return m ? Math.max(Math.hypot(m[0], m[1]), Math.hypot(m[2], m[3])) : 1; })() : 1;
+  const filmBox = useRef({ w: filmW, h: filmH }); filmBox.current = { w: filmW, h: filmH };
+  useLayoutEffect(() => { if (ref.current) setFilmScale(ref.current, onPage * boxK); }, [onPage, boxK]);
+  useEffect(() => {
+    const v = ref.current as any, cv = crisp.current; if (!v || !cv) return;
+    if (inGl) { cv.style.opacity = '0'; delete cv.dataset.live; return; }
+    let live = true, handle = 0; const timers: number[] = [], rvfc = typeof v.requestVideoFrameCallback === 'function';
+    const paint = () => { const q = filmSize(v, filmBox.current.w, filmBox.current.h), to = filmSink(v), got = paintVideo(v, cv, q.w, q.h, !!to, q.over); if (!got) return; if (cv.dataset.live !== '1') { cv.dataset.live = '1'; cv.style.opacity = '1'; } if (to && got.px) to({ w: q.w, h: q.h, px: got.px, flip: got.flip }); };
+    const next = () => { if (!live) return; paint(); handle = rvfc ? v.requestVideoFrameCallback(next) : requestAnimationFrame(next); };
+    /* 停著跳時間點：新的那一格會晚一點才真的換上，多看幾次 */
+    const hop = () => { for (const t of [0, 80, 240, 600]) timers.push(window.setTimeout(() => { if (live && v.paused) paint(); }, t)); };
+    next(); if (rvfc) paint(); const off = onFilmAgain(v, paint); v.addEventListener('seeked', hop);
+    return () => { live = false; off(); timers.forEach(clearTimeout); v.removeEventListener('seeked', hop); if (rvfc) v.cancelVideoFrameCallback?.(handle); else cancelAnimationFrame(handle); };
+  }, [inGl, playSrc]);
+  /* 停著的影片：大小變了要照新的大小重畫一次（播放中下一格自己會換） */
+  const zoomNow = filmPage();
+  useEffect(() => { if (!inGl && ref.current?.paused) refilm(ref.current); }, [filmW, filmH, onPage, boxK, zoomNow, inGl]);
+  useEffect(() => { const c = crisp.current; return () => { if (c) c.width = c.height = 1; }; }, []);
+  const film = <canvas ref={crisp} data-film-crisp="1" width={1} height={1} style={{ ...(vid.props.style as React.CSSProperties), opacity: crisp.current?.dataset.live === '1' && !inGl ? 1 : 0 }} />;
+  const innerRaw = <>{vid}{film}{glHost}</>;
   /* 形狀視窗。沒有形狀時（shaped=false）它剛好等於整個框，
      等同於直接放 inner，一個像素都沒有變。 */
   const inner = (

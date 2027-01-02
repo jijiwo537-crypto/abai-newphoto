@@ -48,7 +48,16 @@ const SCENE_MARGIN = 64;
 
 /** 一件東西整體怎麼疊：of＝同一件東西；mix＝混合模式；alpha＝整體透明度；fade＝這一塊要乘的透明度（併成一張時是 1）；whole＝自己一塊就要先畫成一張 */
 type SceneLook={of:object;mix:GlobalCompositeOperation|null;alpha:number;fade:number;whole?:boolean};
-type SceneJob={z:number;own?:string|null;line?:boolean;look?:SceneLook;paint:()=>void};
+type SceneJob={z:number;own?:string|null;line?:boolean;look?:SceneLook;/** 影片現在這一格 */film?:boolean;paint:()=>void};
+/** 一支影片現在顯示的是哪一個：縮到螢幕像素的那張、有濾鏡的那張、或影片本身 */
+const filmFace=(v:HTMLVideoElement):HTMLVideoElement|HTMLCanvasElement=>{
+  const crisp=v.parentElement?.querySelector<HTMLCanvasElement>(':scope > [data-film-crisp]');if(crisp?.dataset.live==='1')return crisp;
+  const gl=v.parentElement?.querySelector<HTMLCanvasElement>(':scope > div > canvas');return gl&&Number(getComputedStyle(gl.parentElement!).opacity)>0?gl:v;
+};
+/** 外形、羽化的影片是用 CSS 遮罩圖切的：要畫進圖裡時自己套 */
+const maskPics=new Map<string,HTMLImageElement>();
+const maskPic=(url:string)=>{let im=maskPics.get(url);if(!im){if(maskPics.size>12)maskPics.delete(maskPics.keys().next().value!);im=new Image();im.src=url;maskPics.set(url,im);}return im;};
+const maskUrlOf=(n:HTMLElement)=>/url\(["']?(.+?)["']?\)/.exec(n.style.maskImage||(n.style as any).webkitMaskImage||'')?.[1];
 
 type DrawnItem = { id: string; entry: SceneEntry; key: string | null };
 /** 這張畫布上次畫的跟這次要畫的比：只多了幾樣、而且上面沒有東西會蓋到它們 → 回那幾樣；完全一樣 → 空的；其他 → null（整張重畫） */
@@ -132,6 +141,32 @@ export class ClassicVectorScene {
     return canvas;
   }
 
+  private whiteFilm=false;private filmCut:{ids:string[];slot:number}|null=null;
+  /** 只畫這幾支影片之間的某一層（見 captureNow 的 filmCut） */
+  captureBetweenFilms(target:HTMLCanvasElement,region:SceneBounds,ids:string[],slot:number,skipLines?:Set<string>,whole?:Parameters<ClassicVectorScene['captureNow']>[5]){this.filmCut={ids,slot};try{return this.capture(target,region,400000,skipLines,undefined,whole);}finally{this.filmCut=null;}}
+  /** 一支影片看得到的形狀（白色）：裁切、圓角、外形、羽化、透明度都算在裡面 */
+  captureFilmShape(target:HTMLCanvasElement,region:SceneBounds,id:string){this.whiteFilm=true;try{return this.capture(target,region,400000,undefined,{only:(own,_l,film)=>!!film&&own===id} as any);}finally{this.whiteFilm=false;}}
+  /** 每支影片現在在整排頁面的哪裡 */
+  films():{id:string;el:HTMLVideoElement;m:number[];w:number;h:number;alpha:number;cut:boolean}[]{
+    const host=this.host;if(!host)return [];const g=(this.probe??=document.createElement('canvas')).getContext('2d')!,k=Math.max(.0001,this.scale()),c=this.collect(host,g,400000,1,new DOMMatrix(),k,host.getBoundingClientRect(),[]);
+    return [...host.querySelectorAll<HTMLElement>('[data-floating-id]')].flatMap(f=>{const el=f.querySelector<HTMLVideoElement>('video');if(!el||!f.getBoundingClientRect().width)return [];
+      const face=filmFace(el),at=c.cssMatrix(face),m=c.screenToScene.multiply(at.m);let cut=false;for(let n:HTMLElement|null=face.parentElement;n&&n!==f.parentElement;n=n.parentElement){const o=getComputedStyle(n).overflow;if(o==='hidden'||o==='clip'||maskUrlOf(n))cut=true;}
+      return [{id:f.dataset.floatingId!,el,m:[m.a,m.b,m.c,m.d,m.e,m.f],w:at.w,h:at.h,alpha:c.alpha(face),cut}];});
+  }
+  private probe:HTMLCanvasElement|null=null;
+  private maskUnder:HTMLCanvasElement|null=null;
+  /** 先單獨畫好、用遮罩切，再疊回去（外形、羽化的影片） */
+  private paintMasked(g:CanvasRenderingContext2D,draw:()=>void,mask:()=>void){
+    const c=g.canvas,mix=g.globalCompositeOperation,under=this.maskUnder??=document.createElement('canvas'),plain=()=>{g.setTransform(1,0,0,1,0,0);g.globalAlpha=1;g.globalCompositeOperation='source-over';g.filter='none';};
+    if(under.width!==c.width)under.width=c.width;if(under.height!==c.height)under.height=c.height;
+    const u=under.getContext('2d')!;u.setTransform(1,0,0,1,0,0);u.globalAlpha=1;u.globalCompositeOperation='source-over';u.clearRect(0,0,c.width,c.height);u.drawImage(c,0,0);
+    g.save();plain();g.clearRect(0,0,c.width,c.height);g.restore();
+    g.save();g.globalCompositeOperation='source-over';draw();g.restore();
+    g.save();g.globalAlpha=1;g.globalCompositeOperation='destination-in';mask();g.restore();
+    u.globalCompositeOperation=mix;u.drawImage(c,0,0);
+    g.save();plain();g.clearRect(0,0,c.width,c.height);g.drawImage(under,0,0);g.restore();under.width=under.height=1;
+  }
+
   /** 照疊放順序重播收集到的每一筆 */
   private replay(g:CanvasRenderingContext2D,jobs:SceneJob[]) {
     const active=this.activePhoto;this.activePhoto=null;this.capturingBackdrop=true;let under:HTMLCanvasElement|null=null;
@@ -159,7 +194,7 @@ export class ClassicVectorScene {
   /** part：只畫某個物件（object），或它下面（below）、上面（above）的東西。上面沒有東西時回 false */
   /** between：只畫疊在 between[0] 上面、between[1] 下面的東西（between[1] 沒有＝一直到最上面） */
   capture(...a: Parameters<ClassicVectorScene['captureNow']>) { return withTextDetail(SCENE_SUPERSAMPLE, () => this.captureNow(...a)); }
-  private captureNow(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { between: [string, string | null]; only?: undefined; own?: undefined; side?: undefined; self?: undefined } | { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined; between?: undefined } | { only: (own: string | null | undefined, line?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined; between?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
+  private captureNow(target: HTMLCanvasElement, region: SceneBounds, z = 400000, skipLines?: Set<string>, part?: { between: [string, string | null]; only?: undefined; own?: undefined; side?: undefined; self?: undefined } | { own: string; side: 'below' | 'object' | 'above'; /** 下面那張連它自己平常的樣子一起畫 */ self?: boolean; only?: undefined; between?: undefined } | { only: (own: string | null | undefined, line?: boolean, film?: boolean) => boolean; own?: undefined; side?: undefined; self?: undefined; between?: undefined }, /** 佈局的照片直接從原圖照這張的大小畫（unit：佈局的 0～1 → 像素），不抄畫面上那張：那張的清楚度跟著目前的倍率走 */ whole?: (layout: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) {
     const host=this.host; if(!host||this.capturingBackdrop)return false;
     const g=target.getContext('2d')!,hr=host.getBoundingClientRect(),k=Math.max(.0001,this.scale());
     const sx=target.width/region.width,sy=target.height/region.height,root=new DOMMatrix([sx,0,0,sy,-region.x*sx,-region.y*sy]);
@@ -179,7 +214,11 @@ export class ClassicVectorScene {
       const at=(id:string)=>jobs.filter(j=>j.own===id).map(j=>j.z),[a,b]=part.between,low=at(a),high=b===null?[Infinity]:at(b);if(!low.length||!high.length)return false;
       const lo=Math.min(...low),hi=Math.min(...high),want=jobs.filter(j=>j.z>lo&&j.z<hi&&j.own!==a&&j.own!==b);if(want.length)this.replay(g,want);return want.length>0;
     }
-    if(part?.only){const want=jobs.filter(j=>part.only(j.own,j.line));if(want.length)this.replay(g,want);return true;}
+    /* 影片之間的東西：slot 0＝最下面那支影片底下的全部、1＝第一支和第二支之間…最後＝最上面那支上面的 */
+    const cut=this.filmCut;
+    if(cut){const list=jobs.sort((a,b)=>a.z-b.z),at=cut.ids.map(id=>list.findIndex(j=>j.film&&j.own===id));if(at.some(v=>v<0))return false;at.sort((a,b)=>a-b);
+      const from=cut.slot?at[cut.slot-1]:-1,to=at[cut.slot]??list.length,want=list.filter((j,i)=>i>from&&i<to&&!j.film);if(want.length)this.replay(g,want);return want.length>0;}
+    if(part?.only){const want=jobs.filter(j=>part.only(j.own,j.line,j.film));if(want.length)this.replay(g,want);return true;}
     if(part){
       const mine=jobs.filter(j=>j.own===part.own);if(!mine.length)return false;
       const at=Math.min(...mine.map(j=>j.z)),want=part.side==='object'?mine:jobs.filter(j=>j.own===part.own?!!part.self&&part.side==='below':(part.side==='above')===(j.z>at));
@@ -255,8 +294,12 @@ export class ClassicVectorScene {
     for(const node of host.querySelectorAll<HTMLCanvasElement|HTMLImageElement|HTMLVideoElement>('[data-layout-wrapper] canvas, [data-floating-id] canvas, [data-floating-id] img, [data-floating-id] video')){
       if(owned(node)||level(node)>=z||!node.getBoundingClientRect().width||getComputedStyle(node).visibility==='hidden')continue;
       cacheable=false;
+      /* 同一支影片疊了好幾張（解碼用的、縮好的、有濾鏡的）：只畫真的在顯示的那一張 */
+      const film=node instanceof HTMLVideoElement?node:node.parentElement?.querySelector<HTMLVideoElement>(':scope > video')??node.parentElement?.parentElement?.querySelector<HTMLVideoElement>(':scope > video')??null;
+      if(film&&filmFace(film)!==node)continue;
       const float=node.closest<HTMLElement>('[data-floating-id]'),look:SceneLook|undefined=float?{of:float,mix:(float.style.mixBlendMode||null) as GlobalCompositeOperation|null,alpha:Number(getComputedStyle(float).opacity),fade:1}:undefined;
-      jobs.push({z:level(node),own:ownOf(node),look,paint:()=>{
+      jobs.push({z:level(node),own:ownOf(node),look,film:!!film,paint:()=>{
+        const put=()=>{
         if(node instanceof HTMLImageElement&&(!node.complete||!node.naturalWidth))return;
         if(node instanceof HTMLVideoElement&&node.readyState<2)return;
         for(let n:HTMLElement|null=node.parentElement;n&&n!==host;n=n.parentElement){const style=getComputedStyle(n);if(style.overflow==='hidden'||style.overflow==='clip'){const c=cssMatrix(n);setScreen(c.m);g.beginPath();const br=Math.min(parseFloat(style.borderRadius)||0,c.w/2,c.h/2);
@@ -271,7 +314,10 @@ export class ClassicVectorScene {
         /* 佈局的底圖四邊多畫了一圈、靠自己的 clip-path 裁掉：這裡也要照裁，不然沒有間距的佈局會大一圈 */
         const cut=/^polygon\((?:[a-z]+,)?(.+)\)$/.exec(getComputedStyle(node).clipPath)?.[1].split(',').map(p=>p.trim().split(/ +/).map(parseFloat));
         if(cut&&cut.length>2&&cut.every(p=>p.length===2&&p.every(Number.isFinite))){g.beginPath();cut.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.clip();}
-        g.globalAlpha=look?look.alpha>0?alpha(node)/look.alpha*look.fade:0:alpha(node);g.drawImage(node,0,0,w,h);
+        g.globalAlpha=look?look.alpha>0?alpha(node)/look.alpha*look.fade:0:alpha(node);if(film&&this.whiteFilm){g.fillStyle='#fff';g.fillRect(0,0,w,h);}else g.drawImage(node,0,0,w,h);
+        };
+        if(film){let n:HTMLElement|null=node.parentElement,url:string|undefined;for(;n&&n!==host&&!(url=maskUrlOf(n));n=n.parentElement);const im=url&&n&&n!==host?maskPic(url):null;if(im?.complete&&im.naturalWidth){const at=cssMatrix(n!);this.paintMasked(g,()=>put(),()=>{setScreen(at.m);g.drawImage(im,0,0,at.w,at.h);});return;}}
+        put();
       }});
     }
     for(const [entryId,entry] of this.entries)if(entry.z<z){
@@ -280,7 +326,7 @@ export class ClassicVectorScene {
       const see=typeof entry.opacity==='function'?entry.opacity():entry.opacity??1,look:SceneLook|undefined=entry.blend?{of:entry,mix:entry.blend as GlobalCompositeOperation,alpha:see,fade:1,whole:true}:undefined;
       jobs.push({z:entry.z,own:entryId,look,paint:()=>{g.setTransform(root);g.globalAlpha=look?look.fade:see;entry.paint(g,density);}});
     }
-    return {jobs,cacheable,setScreen,level};
+    return {jobs,cacheable,setScreen,level,cssMatrix,screenToScene,alpha};
   }
 
   /** 整個佈局的照片照這張圖的大小畫上去；一次畫一段，不必開很大的暫存。回 false＝畫不了（照舊抄畫面上那張） */

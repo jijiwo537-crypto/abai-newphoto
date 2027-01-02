@@ -55,7 +55,7 @@ import { restackCopiedLayouts } from '../utils/crosspageDuplicate';
 import { MediaPhotoIcon, MediaVideoIcon, MediaFileIcon, PhotoReplaceIcon, PhotoEditIcon, PhotoStyleIcon, PhotoCutoutIcon } from './CrossMediaIcons';
 import { useCrosspageNativeControls, followPageControls, controlCentres, slidePageControls, refreshPageControls } from '../utils/crosspageNativeControls';
 import { planCross, packCross, crossNow, CROSS_RIDE_CURVE, CROSS_RIDE_MS, type CrossLook, type CrossNode, type CrossPaint, type CrossPart, type CrossThing } from '../utils/crossRatio';
-import { CrossStage, sortPieces, stageHex, type LiftView, type SortThing, type Stretch } from '../utils/crossStage';
+import { CrossStage, sortPieces, stageHex, type LiftView, type SortThing, type Stretch, groupFilms, type FilmGroup, type FilmSpot } from '../utils/crossStage';
 import { liftWindow } from '../utils/objectLift';
 import { useCrosspageNativeSheet } from '../utils/crosspageNativeSheet';
 import { CROSS_DOCK_ENTER, CROSS_DOCK_EXIT, CROSS_SHEET_EASE, CROSS_SHEET_MS, crossEase } from '../utils/crosspageSheetMotion';
@@ -196,7 +196,7 @@ import { maskTextureSquashFromUi, maskTextureSquashToUi } from '../utils/maskTex
 import { PatternLayer } from './PatternLayer';
 import { ComposeStudio } from './ComposeStudio';
 import { closeOnLeave } from '../utils/videoClose';
-import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, releaseVideoEl, currentVideoSource, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
+import { VIDEO_ACCEPT, loadVideoEl, isVideoEl, releaseVideoEl, currentVideoSource, shrinkFrame, enablePreviewAudio, releasePreviewAudio, suspendPreviewAudio, resumePreviewAudio } from '../utils/videoSource';
 import { hydrateNativeFile, nativePathOf, fileSrc, nativePlugin, nativeVideoFile, rememberNativeFile } from '../utils/nativeBridge';
 import { VideoGl } from '../utils/videoGl';
 import { cutoutPhoto } from '../utils/photoCutout';
@@ -206,7 +206,7 @@ import { RAW_ACCEPT as RAW_ACCEPT_IMG, MEDIA_ACCEPT, PHOTO_EXTS, RAW_EXTS, VIDEO
 import { IgPreview } from './IgPreview';
 import { SaveButton } from './SaveButton';
 import type { RequestExit } from '../types';
-import { DEFAULT_GEO, GeoParams, composeCanvas, fitCropToAspect, isGeoIdentity, geoFrameCanvas, geoCssBox } from '../utils/compose';
+import { DEFAULT_GEO, GeoParams, composeCanvas, fitCropToAspect, isGeoIdentity, geoFrameCanvas, geoReach, geoCssBox } from '../utils/compose';
 import {
   ObjectMotionConfig, ObjectMotionFrame, CLASSIC_OBJECT_MOTION_DEFAULT, OBJECT_IN_KINDS,
   SYMBOL_OBJECT_IN_KINDS, OBJECT_IDLE_KINDS, GLINT_IDLE_KINDS, classicObjectMotionOf, objectMotionFrame,
@@ -1048,6 +1048,7 @@ import { boxBlurH, boxBlurV, featherBlurPixels } from '../utils/featherBlur';
 import { videoPlainSeam, isVideoFile, playableMediaUrl, pendingVideoPosters, getVideoDimensions, previewVideos, getPreviewVideo, releasePreviewVideos, getImageDimensions, alphaBySrc, alphaNow, droppedPreviewImgs, madePreviewImgs } from '../utils/layoutMedia';
 import { imageBreathAmpToUi, imageBreathAmpFromUi, imageBreathSpeedToUi, imageBreathSpeedFromUi, classicFxInputs, warmedFx, classicFxInput, TUNE_TOOLS, fxAmountId, FX_ON_AMOUNT, FX_ROOT_PARAM, FX_CARD_KEYS } from '../utils/layoutFx';
 import { TEXT_GLOW_MAX, GLOW_COLORS, SOFT_COLORS, TEXT_COLORS, SYMBOL_GLOW_MAX, LINE_GLOW_CAP, GRID_GLOW_CAP, shapeGlowToUi, shapeGlowFromUi, shadeHex, GLOW_BLUR_UNIT, GLOW_EXTENT, makeGlowCanvas } from '../utils/layoutGlow';
+import { setFilmPage } from '../utils/filmFeed';
 import { imgStrokePad, IMG_SHAPES, clampImgZoom, zoomAboutShapeCenter, imgShapePan, drawImgBase, makeShapeMask, previewMask, maskUrlCache, buildMaskUrl, maskWarmQueue } from '../utils/layoutImageShape';
 import { SHAPE_TOOLS, SHAPE_SUB_TOOLS, WAVE_LIKE_KINDS, stitchWidthForGap, lineOutlineW, strokeLineOutline, lineWFromUi, lineWToUi, SHAPE_DEFAULT_LINEW, shapeSupportsStretch, shapeTexOptions, NO_TEXTURE_SHAPE_IDS, texKey, PATTERN_NONE, strokeCapOf, shapeHasNoDash, arrowShaftUi, arrowResize, type ShapeItem, shapePickerSections, ADD_SHAPE_ITEMS, SCATTER_SECTION_LABELS, SHAPE_PATTERNS, shapePatternUrl, PATH_PATTERN_ICONS, pathPatternIconParts, PATH_PATTERN_ICON_FIT, scatterShapeItems, scatterIconCache } from '../utils/layoutShapes';
 import { releaseSprites, classicSymbolPlacementCache, prepareClassicSymbolPlacement, resolveLayoutRect, isInsetLayout, type ImageCell, EMPTY_CELLS, MIN_LAYOUT_SCALE, floatingAlphaKnown, classicPage, floatingScaleFloor, floatingScaleCeil, NEW_LAYOUT_SCALE, RATIOS, layoutBox, LONG_PRESS_MS, type LiveDraw, type LivePage, r3, polaScreenGeo, polaToLocal, polaToScreen, GLYPH_ZOOM, blurGlyphURL, preDecodeIcon, PATTERN_LINE_ICON_KINDS, GLYPH_ICON_BOX, glyphIconBox, centeredGlyphIcon, FONT_PREVIEW_ROW, spriteReady, prepareSprite, emptyPromptFit, applyLayoutOverlay, type TextTab, TEXT_LINE_HEIGHT, TEXT_ARRANGE, type ImageAdjustPanelProps, type AlignmentGuideline, TEXT_PLACEHOLDER, WORKSPACE_BG, PAGE_SEAM_INK, CARD_W, CARD_H, CARD_DPR, cardThumbCache, putCardThumb, cardSourceThumbCache, BLANK_CARD_SRC, type FloatingImage, classicVectorDraft, publishClassicVectorDraft, clearClassicVectorDraft, subscribeClassicVectorDraft, type ClassicBrushKind, type ClassicBrushPoint, type ClassicBrushStroke, type SwapSource, type SwapTarget, videoDeco, classicScoreKd, classicScenePathD, classicScenePath, makeShapeItem, makeSymbolItem, classicSpriteCache, spriteCache, markArchivedLayoutOutput } from '../utils/layoutLogic';
@@ -4141,6 +4142,7 @@ const FloatingImageComponentBase: React.FC<FloatingImageComponentProps> = ({
           onReady={() => setVidReady(true)}
           hidden={glLive}
           glCanvas={videoWantsGl ? glCanvas : null}
+          onPage={videoPlain ? 1 : image.scale}
           paused={videoPaused}
         />
         </div></div>
@@ -6762,6 +6764,25 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   /* 動畫頁頁面上、下各留 5 點（12/28 使用者：上下預留的空間減半再減半，原本各 20）；控制列離欄位 8 點 */
   const MOTION_PAGE_GAP = 5, MOTION_BAR_GAP = 8;
   const motionSheetActive = activeTab === 'motion' && !crossClosing;
+  /* 進動畫頁：每個物件「不能拖、只能點」這些設定晚兩格才換。東西很多時一起換要重畫上百個物件，
+     頁面縮小那段系統動畫就得等它做完才開始（96 個實測 140 毫秒）。先讓縮放動起來，重畫放在它底下做，畫面一樣。離開時照舊馬上換 */
+  const [motionItemsOn, setMotionItemsOn] = useState(activeTab === 'motion');
+  useEffect(() => {
+    if (activeTab !== 'motion') { setMotionItemsOn(false); return; }
+    let id = requestAnimationFrame(() => { id = requestAnimationFrame(() => setMotionItemsOn(true)); });
+    return () => cancelAnimationFrame(id);
+  }, [activeTab]);
+  const motionSettled = activeTab === 'motion' && motionItemsOn;
+  /* 進動畫頁要歸零、開始播、選好預設目標：跟進去的那次畫面一起定好。
+     以前畫完才在 effect 裡設，整個編輯頁會馬上再畫一次（35 毫秒），剛好擋在系統縮放動畫開始之前 */
+  const [motionShown, setMotionShown] = useState(motionSheetActive);
+  if (motionShown !== motionSheetActive) {
+    setMotionShown(motionSheetActive);
+    if (motionSheetActive) {
+      setMotionTime(0); setMotionRunSeq(n => n + 1); setMotionPlaying(true);
+      if (!motionTargetId || (!motionItems.some(f => f.id === motionTargetId) && !motionLayouts.some(l => l.id === motionTargetId))) setMotionTargetId(motionLayouts[0]?.id || motionItems[0]?.id || null);
+    }
+  }
 
   const wasMotionTabRef = useRef(false), easeDomRef = useRef(false);
   easeDomRef.current = hasDomMotion;
@@ -6772,9 +6793,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       setSelectedFloatingId(null); setSelectedBrushId(null); setSelectedIndex(null); setSelectedLayoutId(null);
     }
     if (entering) {
-      motionClockRef.current = 0;
-      setMotionTime(0);
-      setMotionRunSeq(n => n + 1);
+      motionClockRef.current = 0;   // 其餘的在畫第一次時就定好了（motionShown）
     }
     // 動畫只在動畫頁播放。離開時時鐘歸零，所有物件畫回靜止的樣子；下次進來從頭播。
     if (motionSheetActive) setMotionPlaying(true);
@@ -7093,7 +7112,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     stripLiveRef.current = liveTransform;
     const n = Math.max(1, pagesCountRef.current);
     const pw = stripSizeRef.current.w;
-    shownPageRef.current = { ...stripSizeRef.current, k };
+    shownPageRef.current = { ...stripSizeRef.current, k }; if (!liveTransform) setFilmPage(k);
     const w = containerWRef.current;
     const shell = stripShellRef.current;
     const col = pagesColRef.current;
@@ -10574,6 +10593,24 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
   };
   /* 欄位沒開、下面那排按鈕是原生的（在最上層）：原生畫到螢幕底；欄位開著時網頁的欄位要露出來，只畫到欄位上緣 */
   const nativeArea = (cont: Element) => crossPanel === 'none' && !crossClosing && crossDockOwned.current ? stageRect(cont) : previewRect(cont);
+  /* 1/2 使用者：縮放中影片不要停住。每支影片在哪裡、跟誰疊在一起（見 utils/crossStage 的 groupFilms）；null＝有格子裡的影片，照舊先停一格 */
+  const cellFilm = () => pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo)));
+  const stageFilms = (): FilmGroup[] | null => {
+    if (cellFilm()) return null; const spots = vectorScene.films(), W = pages.length * previewW, list: Parameters<typeof groupFilms>[0] = [], above: Parameters<typeof groupFilms>[1] = [];
+    for (const [z, f] of floatingImages.entries()) {
+      const ink = inkBox(f), box = { x: ink.l, y: ink.t, w: ink.r - ink.l, h: ink.b - ink.t };
+      if (isBackdropMask(f.shape) || f.text === undefined && !f.shape && photoBlend(f)) above.push({ z, box });
+      if (!f.isVideo) continue; const at = spots.find(s => s.id === f.id); if (!at) return null;
+      const a = (f.rotation || 0) * Math.PI / 180, w = f.width * f.scale, h = f.height * f.scale, bw = Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a)) + 2, bh = Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a)) + 2, cx = f.x + f.width / 2, cy = f.y + f.height / 2;
+      const deco = box.w > bw + .5 || box.h > bh + .5;   // 有影子、光暈、描邊又半透明：要先合在一起才能疊，拆開會混兩次
+      list.push({ ...at, z, mixes: !!photoBlend(f) || (f.opacity ?? 100) < 100 && deco, box: { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh } });
+    }
+    return groupFilms(list, above, W, previewH);
+  };
+  const stageCanvas = (b: { x: number; y: number; w: number; h: number }, d: number, draw: (c: HTMLCanvasElement, r: { x: number; y: number; width: number; height: number }, skip: Set<string>, whole: (id: string, unit: DOMMatrix, W: number, H: number) => HTMLCanvasElement | null) => boolean) => {
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(b.w * d)); c.height = Math.max(1, Math.round(b.h * d));
+    if (draw(c, { x: b.x, y: b.y, width: b.w, height: b.h }, new Set(stageLines(kRef.current || 1).map(v => v.id)), (id, unit, W, H) => layoutPieces.get(id)?.whole?.(unit, W, H) ?? null)) return c; c.width = c.height = 1; return null;
+  };
   const liftLayout = () => {
     const cont = containerRef.current, col = pagesColRef.current, at = pages.findIndex(p => p.layouts.some(l => l.id === selectedLayoutId)), l = at < 0 ? undefined : pages[at].layouts.find(o => o.id === selectedLayoutId);
     if (!cont || !col || !l) return '沒有選中';
@@ -10646,9 +10683,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     view: () => {
       const cont = containerRef.current, col = pagesColRef.current, root = gridRootRef.current, w = containerSize.width;
       if (!cont || !col || !root || w <= 0 || pagesMode || pagesVisual || activeTab === 'motion' || kAnimRef.current || sheetMoving() || crossClosing || pageDragIdx !== null || dragSettle) return null;
-      /* 有影片：東西少時網頁自己就很順、影片照播；東西一多網頁會掉到一秒二十幾格，才停在那一格交給原生 */
-      const film = floatingImages.some(f => f.isVideo) || pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo)));
-      if (film && floatingImages.length + pages.reduce((a, p) => a + p.layouts.reduce((b, l) => b + l.images.length, 0), 0) < 12) return null;
+      const film = floatingImages.some(f => f.isVideo), films = film || pages.some(p => p.layouts.some(l => l.images.some(c => (c as any).isVideo))) ? stageFilms() : undefined;
       const r = nativeArea(cont), q = col.getBoundingClientRect(), k = kRef.current || 1, controls: Record<string, [number, number, number]> = {};
       root.querySelectorAll<HTMLElement>('[data-cross-native-page]').forEach(el => {
         const id = el.dataset.crossNativePage!, b = el.getBoundingClientRect(), i = id === 'plus' ? -1 : pages.findIndex(p => p.id === id.replace('drag:', '')); if (id !== 'plus' && i < 0) return;
@@ -10657,7 +10692,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       });
       return { ids: pages.map(p => p.id), pw: previewW, ph: previewH, l: r.left, t: r.top, w, h: r.height, k, anchorPx: w / 2,
         anchorC: (cont.scrollLeft + w / 2 - stripOffset(w, k) - stripSubpixelXRef.current * k) / k, cy: cont.getBoundingClientRect().top + (parseFloat(getComputedStyle(cont).paddingTop) || 0) + (panelShowing ? panelPageTop(previewH * k) : idlePageTop(containerSize.height, previewH * k)) + previewH * k / 2,
-        film, plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls, lines: stageLines(k).flatMap(v => v.lines) };
+        film: film || films === null, films: films ?? undefined, plus: pages.length - 1 < 24, min: ZOOM_MIN, max: ZOOM_MAX, controls, lines: stageLines(k).flatMap(v => v.lines) };
     },
     pieces: () => {
       const host = pagesContainerRef.current; if (!host) return '沒有頁面';
@@ -10676,13 +10711,16 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
     sortHeld: (id: string) => { setSelectedFloatingId(null); setSelectedIndex(null); setSortHeld(id); },
     sorted: (from: number, to: number, scroll: number) => { const cont = containerRef.current; flushSync(() => { handleMovePage(from, to); setSortHeld(null); }); if (cont && scroll) cont.scrollLeft += scroll; vectorScene.flush(); },
     /* copy：抄畫面上那張（測試比對用） */
-    capture: (x: number, y: number, w: number, h: number, d: number, copy = false) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id)), undefined, copy ? undefined : (id, unit, W, H) => layoutPieces.get(id)?.whole?.(unit, W, H) ?? null) ? c : null; },
+    capture: (x: number, y: number, w: number, h: number, d: number, copy = false) => { const c = document.createElement('canvas'); c.width = Math.round(w * d); c.height = Math.round(h * d); return vectorScene.capture(c, { x, y, width: w, height: h }, 400000, new Set(stageLines(kRef.current || 1).map(v => v.id)), copy || !floatingImages.some(f => f.isVideo) || cellFilm() ? undefined : { only: (_o: any, _l: any, film?: boolean) => !film }, copy ? undefined : (id, unit, W, H) => layoutPieces.get(id)?.whole?.(unit, W, H) ?? null) ? c : null; },
     busy: () => isLongPressedRef.current || !!touchDragState.current || !!floatSwapRef.current?.dragging || performance.now() - sysScrollAt.current < 180 || isPhotoInteractionBusy() || !!canvasZoomRef.current || !!zoomSpringRef.current || !!panRef.current || !!inertiaRef.current || !!wsGestureRef.current || !!kAnimRef.current || selectionDraggingRef.current,
+    filmSlab: (g: FilmGroup, slot: number, d: number) => stageCanvas(g.box, d, (c, r, skip, whole) => vectorScene.captureBetweenFilms(c, r, g.films.map(f => f.id), slot, skip, whole)),
+    filmShape: (f: FilmSpot, d: number) => stageCanvas(f.box, d, (c, r) => vectorScene.captureFilmShape(c, r, f.id)),
+    filmScene: (g: FilmGroup, d: number) => stageCanvas(g.box, d, (c, r, skip, whole) => vectorScene.capture(c, r, 400000, skip, undefined, whole)),
     still: () => !canvasZoomRef.current && !zoomSpringRef.current,
     film: (hold: boolean) => { if (hold) { filmStopped.current = [...previewVideos.values()].filter(v => !v.paused); filmStopped.current.forEach(v => v.pause()); } else { filmStopped.current.forEach(v => { v.play().catch(() => {}); }); filmStopped.current = []; } },
     settle: (z: number) => { const cz = lastCanvasZoomRef.current; if (!cz || !webBehind.current && Math.abs(userZoomRef.current - z) < 1e-6) return; flushSync(() => { zoomFrame(z, cz, true); applyStripGeometry(z, false); setUserZoom(z); }); },
   };
-  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), between: (...a) => stageHostRef.current.between(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), film: h => stageHostRef.current.film(h), settle: z => stageHostRef.current.settle(z) }), []);
+  const crossStage = useMemo(() => crossStageRef.current = new CrossStage({ pieces: () => stageHostRef.current.pieces(), piece: (...a) => stageHostRef.current.piece(...a), sortHeld: id => stageHostRef.current.sortHeld(id), sorted: (...a) => stageHostRef.current.sorted(...a), lift: () => stageHostRef.current.lift(), resize: (id, k, rot, s) => stageHostRef.current.resize(id, k, rot, s), part: (...a) => stageHostRef.current.part(...a), between: (...a) => stageHostRef.current.between(...a), lifted: p => stageHostRef.current.lifted(p), released: () => stageHostRef.current.released(), dropped: (r, id) => stageHostRef.current.dropped(r, id), painted: id => stageHostRef.current.painted(id), removed: i => stageHostRef.current.removed(i), view: () => stageHostRef.current.view(), capture: (...a) => stageHostRef.current.capture(...a), busy: () => stageHostRef.current.busy(), still: () => stageHostRef.current.still(), filmSlab: (...a) => stageHostRef.current.filmSlab(...a), filmShape: (...a) => stageHostRef.current.filmShape(...a), filmScene: (...a) => stageHostRef.current.filmScene(...a), film: h => stageHostRef.current.film(h), settle: z => stageHostRef.current.settle(z) }), []);
   /* ── 切換比例、直式橫式：整排拆成一件一件交給原生一起動（utils/crossRatio、ABAICrossRide.swift）──
      順序：先請原生蓋上一張跟現在一模一樣的畫面 → 網頁在底下直接換到新比例（不播自己的動畫）→ 量新的位置、每件東西畫一張 →
      原生從舊位置走到新位置 → 網頁也畫好了才露出來。動的時候畫面完全不經過網頁。 */
@@ -11811,11 +11849,15 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       let img: any = fImg.isVideo ? await loadExportVideo(fImg.src) : await sources.load(fImg.src);
       if (!img) { if (frame) ctx.restore(); throw new Error('Cannot load layout video'); }
       // 存影片時：原生精準讀出的那一格（見 utils/frameExactVideo），沒有就是影片本身
-      if (fImg.isVideo) img = currentVideoSource(img);
-      /* 影片的構圖是「留著參數、畫的時候才套」（照片是烤成一張新圖）。
-         這裡用的是跟預覽完全同一個矩陣，所以匯出跟畫面上看到的一致。 */
-      if (fImg.isVideo && fImg.geo && !isGeoIdentity(fImg.geo)) {
-        img = geoFrameCanvas(img, img.videoWidth || img.width, img.videoHeight || img.height, fImg.geo, 2400);
+      if (fImg.isVideo) {
+        /* 影片縮小：先用跟預覽同一套 Lanczos 縮到成品裡真正的大小，2D 只負責擺位置。一次縮很多倍交給 2D 會有鋸齒、播放時閃 */
+        const el = img; img = currentVideoSource(img);
+        const vw = img.videoWidth || img.naturalWidth || img.width, vh = img.videoHeight || img.naturalHeight || img.height, turned = !!fImg.geo && !isGeoIdentity(fImg.geo);
+        const long = Math.max(fImg.width, fImg.height) * fImg.scale * scaleFactor * q * (isImgShaped(fImg.imgShape) ? clampImgZoom((fImg as any).imgShapeZoom) : 1);
+        img = shrinkFrame(img, long * (turned ? geoReach(vw, vh, fImg.geo!) : 1), el);
+        /* 影片的構圖是「留著參數、畫的時候才套」（照片是烤成一張新圖）。
+           這裡用的是跟預覽完全同一個矩陣，所以匯出跟畫面上看到的一致。 */
+        if (turned) img = geoFrameCanvas(img, img.videoWidth || img.naturalWidth || img.width, img.videoHeight || img.naturalHeight || img.height, fImg.geo!, Math.max(64, Math.min(2400, Math.ceil(long))));
       }
 
       ctx.save();
@@ -15089,7 +15131,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
 
                      {floatingImages.map((fImg, fIdx) => (
                       <FloatingImageComponent
-                        motionLock={activeTab === 'motion'}
+                        motionLock={motionSettled}
                         key={fImg.id}
                         scene={vectorScene}
                         sceneMotionFrame={sceneMotionFrame}
@@ -15098,9 +15140,9 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         motionFrame={(activeTab === 'motion' || motionEaseRef.current?.out) && needsDomMotion(fImg)
                           ? easedFrame(frameForItem(fImg, fIdx, motionTime), classicObjectMotionOf(fImg.mo).in)
                           : null}
-                        motionPickOnly={activeTab === 'motion'}
+                        motionPickOnly={motionSettled}
                         motionTargetFlash={activeTab === 'motion' && motionFlash?.id === fImg.id ? motionFlash.nonce : null}
-                        videoPaused={activeTab === 'motion' && !motionPlaying}
+                        videoPaused={motionSettled && !motionPlaying}
                         isSelected={activeTab !== 'motion' && selectedFloatingId === fImg.id}
                         shapeSelected={shapeSelId === fImg.id}
                         onShapeTap={(cx, cy) => {
@@ -15115,7 +15157,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
                         stackIndex={fIdx}
                         // 選取框那一組改畫在不會被裁切的那一層
                         chromeLayer={chromeLayer}
-                        touchMode={activeTab === 'motion' ? 'pan-x' : 'none'}
+                        touchMode={motionSettled ? 'pan-x' : 'none'}
                         hideToolbar={pinchFloatingId === fImg.id || (selectionDragging && selectedFloatingId === fImg.id)}
                         hideChrome={(tuningEdge || selectionDragging || pinchFloatingId === fImg.id) && selectedFloatingId === fImg.id}
                         /* 一般圖形、文字、符號在手勢前中後都使用同一份 SVG，
