@@ -2132,6 +2132,8 @@ public class NativeGlassPlugin: CAPPlugin, CAPBridgedPlugin {
         crossHeader?.removeFromSuperview(); crossHeader = nil; exportView?.stopFilms(); exportView?.removeFromSuperview(); exportView = nil
     }
     /// 測試用：這個外掛現在還有幾塊畫面掛在網頁旁邊
+    /// 測試用：真的按下某組的某一顆（跟手指放開走同一條路）
+    static func qaPress(_ group: String, _ id: String) -> Bool { guard let b = live?.buttons[group]?[id], b.isEnabled else { return false }; b.sendActions(for: .touchDown); b.sendActions(for: .touchUpInside); return true }
     static var qaLeft: Int { live?.qaLayers ?? -1 }
     var qaLayers: Int { groups.count + [homeTabOverlay, crosspagePanelOverlay, crosspageGlassView, crosspageMenuView, menuPanel, dialogView, sheetView, planSubscribeButton, crossHeader, exportView].filter { ($0 as UIView?)?.superview != nil }.count }
 

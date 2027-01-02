@@ -1485,7 +1485,7 @@ async function scenarioPro(run: string) {
   const SKIP = /儲存|返回|主頁|home|刪除|delete|完成|取消|分享|share|匯出選項|more_horiz|chevron_left|arrow_back|undo|redo|登入|設定|close|關閉|放棄|相簿|匯入|替換|拍照|相機/i;
   /* 12/8 使用者回報：很多工具存檔後按「繼續編輯」，回到編輯頁畫面變得很奇怪。
      每個工具：進去等畫好 → 整個畫面截一張 → 儲存 → 按「繼續編輯」→ 等畫面穩定再截一張，兩張要一樣 */
-  const saveContinue = (tool: string, n: number) => async (): Promise<StepOut> => {
+  const saveContinue = (tool: string, n: number, pass = 0) => async (): Promise<StepOut> => {
     const f = await photos(n); (window as any).__abaiQAFiles = () => f;
     const lines: string[] = []; let revealSlow = false; const reduceMo = matchMedia('(prefers-reduced-motion: reduce)').matches;
     try {
@@ -1498,12 +1498,17 @@ async function scenarioPro(run: string) {
       const save = await waitFor(() => findButton(/^\s*儲存\s*$|^儲存$/), 15000, '儲存按鈕').catch(() => null);
       if (!save) return { ok: false, detail: '找不到儲存按鈕' };
       const recQa = await nativePlugin<{ recStart(): Promise<{ ok: boolean }>; recStop(o: { label: string }): Promise<{ n: number; spikes?: any[] }> }>('ABAIQA').catch(() => null);
-      let rec = false; try { rec = !!(await Promise.race([recQa?.recStart(), sleep(8000).then(() => null)]))?.ok; } catch { /* 沒開成 */ }
+      let rec = false; try { rec = !!(await Promise.race([(recQa as any)?.recStart({ keepOld: true }), sleep(8000).then(() => null)]))?.ok; } catch { /* 沒開成 */ }
+      const tRec0 = performance.now(); let tRec = 0;
       click(save);
       const item = await waitFor(() => findButton(/儲存圖片/), 3000, '儲存圖片').catch(() => null); if (item) click(item);
       const cont = await waitFor(() => findButton(/繼續編輯|繼續調整/), 180000, '存檔完成').catch(() => null);   // 仿色的成品頁叫「繼續調整」
       if (!cont) return { ok: false, detail: '存檔沒完成（等不到「繼續編輯」）' };
-      await sleep(1500); const shown = [...document.querySelectorAll<HTMLImageElement>('[data-export-screen] [data-export-media] img')]; (window as any).__abaiRevealAt = 0; const tClick = performance.now(); click(cont);
+      await sleep(1500); const shown = [...document.querySelectorAll<HTMLImageElement>('[data-export-screen] [data-export-media] img')]; (window as any).__abaiRevealAt = 0; const tClick = performance.now(); tRec = tClick - tRec0;
+      /* 1/2：手機上按到的是原生玻璃按鈕，不是底下的網頁按鈕 → 測試也按原生那顆（收按鈕的時機不同，閃一格只有這樣才驗得到）。奇數遍改走網頁那條，兩條都驗 */
+      { const row = [...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] [data-export-actions] button')].filter(b => { const r = b.getBoundingClientRect(); return r.width > 1 && r.height > 1; }), at = row.indexOf(cont as HTMLButtonElement);
+        const byNative = pass % 2 === 0 && at >= 0 && !!(await (recQa as any)?.glassPress?.({ group: 'export-actions', id: `b${at}` }).catch(() => null))?.ok;
+        if (!byNative) click(cont); lines.push(`按的是${byNative ? '原生' : '網頁'}按鈕`); }
       /* 12/15 使用者：按「繼續編輯」好像延遲一下 → 量按下到成品頁開始滑走（要 ≤150ms；以前固定等 2 格＋300ms） */
       void (async () => { const t1 = performance.now(); while (!(window as any).__abaiRevealAt && performance.now() - t1 < 2000) await new Promise(r => requestAnimationFrame(r));
         const at = (window as any).__abaiRevealAt; const ms = at ? Math.round(at - tClick) : -1; const good = ms >= 0 && ms <= 150;
@@ -1528,8 +1533,8 @@ async function scenarioPro(run: string) {
       }
       await sleep(1700);
       await heldGrab(`${key}-settled`, whole, true);
-      if (rec) { const r = await recQa!.recStop({ label: `cont-${tool}` }); const sp = r?.spikes || []; const blk = sp.filter((x: any) => x.black).length;
-        if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 存檔→成品頁→繼續編輯 真螢幕錄影 ${r?.n ?? 0} 格：閃黑 ${blk} 格、單格卡頓 ${sp.length - blk} 格（只記錄）`); }
+      if (rec) { const r = await recQa!.recStop({ label: key, keep: recKeep() } as any); const sp = r?.spikes || []; const blk = sp.filter((x: any) => x.black).length;
+        if (!r?.n || blk) ok = false; lines.push(`${blk ? '✗' : '✓'} 存檔→成品頁→繼續編輯 真螢幕錄影 ${r?.n ?? 0} 格：閃黑 ${blk} 格、單格卡頓 ${sp.length - blk} 格（只記錄）${sp.length ? `〔${sp.map((x: any) => `${x.black ? '黑' : '卡'} 第 ${x.i} 格 ${x.ms}ms 前 ${x.a} 這格 ${x.c} 後 ${x.b}`).join('、')}，按繼續在 ${Math.round(tRec)}ms、開始滑 ${Math.round(((window as any).__abaiRevealAt || tClick) - tRec0)}ms〕` : ''}`); }
       else { ok = false; lines.push('✗ 真螢幕錄影沒開成，存檔後閃黑沒驗到'); }
       if (!await heldDiff('存檔前 vs 繼續編輯回來 3.5 秒（整個畫面）', key, lines)) ok = false;
       if (revealSlow) ok = false;
@@ -6327,7 +6332,7 @@ async function scenarioPro(run: string) {
     { id: 'saveContinueEdit', name: '畫面：修圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('edit', 1) },
     { id: 'saveContinueLayout', name: '畫面：跨頁拼圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('layout', 3) },
     { id: 'saveContinueCreative', name: '畫面：創意拼圖存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('collage', 3) },
-    { id: 'saveContinueBeauty', name: '畫面：美顏存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('beauty', 1) },
+    { id: 'saveContinueBeauty', name: '畫面：美顏存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: async () => { let r: StepOut = { ok: true, detail: '' }; const d: string[] = []; for (let n = 0; n < 4; n++) { r = await saveContinue('beauty', 1, n)(); d.push(`第 ${n + 1} 遍：${r.detail}`); if (!r.ok) break; } return { ok: r.ok, detail: d.join('；') }; } },
     { id: 'saveContinueMatch', name: '畫面：仿色存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('match', 2) },
     { id: 'saveContinueArt', name: '畫面：藝術效果存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('art', 1) },
     { id: 'saveContinueDot', name: '畫面：點陣文字存檔後按「繼續編輯」，整個畫面跟存檔前一樣', run: saveContinue('dot', 1) },

@@ -60,9 +60,18 @@ export function ExportActionLift() {
  * 所有工具的成品頁都有這一列（data-export-actions），也都掛著這個元件，所以在這裡統一處理：
  * 網頁照常把按鈕排好（位置、大小、字），App 裡在同一個位置疊原生按鈕 —— 白色的那顆（儲存）是白底黑字，其他的是比別處淺一點的深色玻璃；
  * 網頁的那幾顆藏起來（visibility: hidden，位置照樣佔著）。按下原生按鈕＝按下網頁那一顆（同一個 onClick）。
- * 「儲存中」那層還蓋著的時候不顯示（原生按鈕疊在整個網頁上面，會蓋到轉圈上）；按了會離開成品頁的按鈕，原生那組先收掉（不跟著網頁滑走）。
+ * 「儲存中」那層還蓋著的時候不顯示（原生按鈕疊在整個網頁上面，會蓋到轉圈上）；按了會離開成品頁的按鈕，網頁那組先露出來、畫好了才收原生那組（不跟著網頁滑走）。
  * 外掛不在（舊版 App）、網頁版：什麼都不做，網頁按鈕照常顯示 */
 const GROUP = 'export-actions';
+/* 1/2 真螢幕抓到：離開成品頁時先收原生、網頁那組晚一格才畫出來 → 中間整排按鈕空一格（閃黑）。
+   一律等網頁那組畫好（兩格）才拿掉上面的原生；過場拍照時網頁可能暫時不給下一格，最多等 250 毫秒 */
+let pendingDrop = 0, dropSeq = 0;
+function dropNative() {
+  if (pendingDrop) return;
+  const mine = pendingDrop = ++dropSeq;
+  const drop = () => { if (pendingDrop !== mine) return; pendingDrop = 0; void nativeGlass().then(p => p?.hide({ group: GROUP, animate: false })); };
+  requestAnimationFrame(() => requestAnimationFrame(drop)); window.setTimeout(drop, 250);
+}
 function useNativeExportActions(ref: React.RefObject<HTMLSpanElement>) {
   useEffect(() => {
     if (!isNative()) return;
@@ -82,7 +91,7 @@ function useNativeExportActions(ref: React.RefObject<HTMLSpanElement>) {
       if (!p || !alive || leaving) return;
       if (busy() || !root.isConnected) {
         clearSince = 0;
-        if (shown) { shown = false; last = ''; void p.hide({ group: GROUP, animate: false }); setWebHidden(false); }
+        if (shown) { shown = false; last = ''; setWebHidden(false); if (root.isConnected) void p.hide({ group: GROUP, animate: false }); else dropNative(); }
         return;
       }
       /* 液態玻璃的顏色會跟著「它後面的畫面」自動調整。「儲存中」那層剛拿掉的那一格，螢幕上可能還是黑色的轉圈畫面，
@@ -117,6 +126,7 @@ function useNativeExportActions(ref: React.RefObject<HTMLSpanElement>) {
         return;
       }
       last = sig; shown = true;
+      pendingDrop = 0;   // 新的成品頁已經要放自己的按鈕：上一頁還沒收完的那次作廢，不能收到新的
       /* 不做淡入：玻璃材質不能半透明，淡入的過程中顏色會畫錯（開頭「變色一下」）。
          成品頁本身就是在「儲存中」那層拿掉的那一格整頁直接換上，按鈕跟著同一格直接出現 */
       try { await p.show({ group: GROUP, items, animate: false }); }
@@ -131,7 +141,9 @@ function useNativeExportActions(ref: React.RefObject<HTMLSpanElement>) {
         const b = list[Number(String(d.id).slice(1))];
         if (!b || b.disabled) return;
         /* 儲存（再按一次是分享）留在成品頁；其他的都會離開成品頁：原生那組先收掉，網頁的跟著頁面一起滑走 */
-        if (!b.hasAttribute('data-save-btn')) { leaving = true; shown = false; void p.hide({ group: GROUP, animate: true }); setWebHidden(false); }
+        if (!b.hasAttribute('data-save-btn')) {
+          leaving = true; shown = false; setWebHidden(false); dropNative();
+        }
         b.click();
       });
       if (alive) sub = s2; else s2.remove();
@@ -150,7 +162,7 @@ function useNativeExportActions(ref: React.RefObject<HTMLSpanElement>) {
       mo.disconnect(); bodyMo.disconnect(); ro.disconnect();
       window.removeEventListener('resize', schedule);
       sub?.remove();
-      if (shown || leaving) void nativeGlass().then(p => p?.hide({ group: GROUP, animate: false }));
+      if (shown) dropNative();
       setWebHidden(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

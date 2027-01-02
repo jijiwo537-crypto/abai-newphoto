@@ -49,6 +49,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "glassPress", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "killReport", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "knob", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "loopSlider", returnType: CAPPluginReturnPromise),
@@ -409,6 +410,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func knob(_ call: CAPPluginCall) { DispatchQueue.main.async { var o: [String: Any] = ABAISliderKnob.qa; if call.getBool("reset") == true { ABAISliderKnob.qaReset() }; if let web = self.bridge?.webView, let k = web.superview?.subviews.last(where: { $0 is ABAISliderKnob }) { let c = web.convert(k.center, from: web.superview); o["x"] = c.x; o["y"] = c.y }; call.resolve(o) } }
+    @objc func glassPress(_ call: CAPPluginCall) { let g = call.getString("group") ?? "", id = call.getString("id") ?? ""; DispatchQueue.main.async { call.resolve(["ok": NativeGlassPlugin.qaPress(g, id)]) } }
     @objc func killReport(_ call: CAPPluginCall) { DispatchQueue.main.async { call.resolve(["before": self.killBefore, "left": self.killLeft, "rows": self.killRows.map { [$0.0, $0.1] }, "restarts": MainViewController.restarts]) } }
     @objc func recStop(_ call: CAPPluginCall) {
         let label = call.getString("label") ?? "rec"
