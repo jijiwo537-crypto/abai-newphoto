@@ -134,13 +134,18 @@ registerTrim('photofx-source-caches',level=>{
     ‧ 單張調色用的那一個 GPU（自己有一張和照片一樣大的畫布）。
     只在主頁做：工具還開著時，呼叫端可能還拿著那張 GPU 畫布當畫面，不能縮。下次用到會照常重建 */
 export function releaseDetachedPhotoFx(){
-  for(const r of effectInputKeys.splice(0)){const c=r.deref();if(!c)continue;const rec=effectInputs.get(c);if(!rec)continue;
+  for(const r of effectInputKeys.splice(0)){const c=r.deref();if(!c)continue;const rec=effectInputs.get(c);
+    /* 2027/1/2：工具自己先收掉的也要取消登記，不然同一張畫布下次再用就不會被記下來，回主頁收不到（實機留 24MB） */
+    if(!rec){effectInputSeen.delete(c);continue;}
     if(c.isConnected||rec.surface.isConnected){effectInputKeys.push(r);continue;}
     try{releasePhotoFxSurface(c);rec.surface.width=rec.surface.height=1;}catch{}
     effectInputSeen.delete(c);}
   if(gpuInst){try{gpuInst.dispose();}catch{}gpuInst=undefined;}
   /* 拼圖照片格共用的那張 GPU 畫布：回主頁時整個還回去（12/5 實機：原生比對、拼圖之後主頁一直留著 1536×1152 那張）。
      只在回主頁呼叫，工具都已卸載；下次用到 sharedColourSurface 會重新建 */
+  for(const r of effectSurfaces.splice(0)){const c=r.deref();if(!c)continue;
+    if(c.isConnected||c.width>1&&[...effectInputKeys].some(k=>{const o=k.deref();return !!o&&effectInputs.get(o)?.surface===c;})){effectSurfaces.push(r);continue;}
+    if(c.width>1)try{dropEffectSurface(c);}catch{}}
   for(const r of opticalCanvases.splice(0)){const c=r.deref();if(!c||c.width<=1)continue;
     if(c.isConnected){opticalCanvases.push(r);continue;}
     try{disposeFxSurface(c);}catch{}try{retireGl(surfaceGl(c));}catch{}c.width=c.height=1;}
@@ -201,9 +206,13 @@ function dropEffectSurface(surf:HTMLCanvasElement){
   if(!disposeFxSurface(surf)&&g!==undefined){try{g?.dispose();}catch{}try{const gl=surfaceGl(surf);if(gl){disposeFxScene(gl);retireGl(gl);}}catch{}surf.width=surf.height=1;}
   surfaceGpus.delete(surf);
 }
+/* 2027/1/2：一般特效的顯示卡畫布本身也記下來（WeakRef）。輸出畫布先被系統回收時，靠輸出畫布已經找不到它，
+   照片貼圖要等下一次回收才放（實機回主頁後留 24MB）→ 回主頁時直接收 */
+const effectSurfaces:WeakRef<HTMLCanvasElement>[]=[];
+const effectSurface=()=>{const c=newSurface();if(typeof WeakRef!=='undefined'){effectSurfaces.push(new WeakRef(c));if(effectSurfaces.length>256)effectSurfaces.splice(0,effectSurfaces.length-256);}return c;};
 function inputRecord(out:HTMLCanvasElement):EffectInput{
   let r=effectInputs.get(out);
-  if(!r){trimIdlePipes(out);r={key:'',source:document.createElement('canvas'),surface:newSurface()};effectInputs.set(out,r);}
+  if(!r){trimIdlePipes(out);r={key:'',source:document.createElement('canvas'),surface:effectSurface()};effectInputs.set(out,r);}
   return r;
 }
 let surfacePixels:HTMLCanvasElement|null=null;
@@ -478,7 +487,7 @@ export function warmPhotoFxSurface(input:HTMLCanvasElement,id:string,scene?:FxSc
     return;
   }
   let retained=effectInputs.get(input);
-  if(!retained){retained={key:'',source:document.createElement('canvas'),surface:newSurface()};effectInputs.set(input,retained);}
+  if(!retained){retained={key:'',source:document.createElement('canvas'),surface:effectSurface()};effectInputs.set(input,retained);}
   warmFx(id,retained.surface);
   if(scene)warmFxScene(retained.surface,scene);
 }
@@ -486,7 +495,7 @@ export function warmPhotoFxSurface(input:HTMLCanvasElement,id:string,scene?:FxSc
  *  特效拖到 0 的那一格就不必當場編譯、讀原圖。只畫進內部貼圖，畫面上不會有任何變化。 */
 export function warmPhotoSceneColour(input:HTMLCanvasElement,source:CanvasImageSource,w:number,h:number,fx:PhotoFx,scene:FxScene){
   let retained=effectInputs.get(input);
-  if(!retained){retained={key:'',source:document.createElement('canvas'),surface:newSurface()};effectInputs.set(input,retained);}
+  if(!retained){retained={key:'',source:document.createElement('canvas'),surface:effectSurface()};effectInputs.set(input,retained);}
   const colour=Object.fromEntries(Object.entries(fx).filter(([k])=>!k.startsWith('fx')&&!['soft','fringeIntensity','leakOpacity','blur','colorNoise','vignette'].includes(k))) as PhotoFx;
   surfaceColourImage(retained.surface,source,Math.max(1,Math.round(w)),Math.max(1,Math.round(h)),colour,true);
   warmFxScene(retained.surface,scene);

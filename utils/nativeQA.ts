@@ -1947,11 +1947,12 @@ async function scenarioPro(run: string) {
   /** 局部一閃：畫面本來沒在動時，一塊都不能閃；過場移動中，網點、條紋剛好移半格也會像一閃，佔到 12% 以上才算（整層不見是 5% 以上的大塊，另外由整張比對抓）。
       guides＝這一項會拖東西：對齊時本來就會短暫出現一條貫穿畫布的虛線（只有一塊寬、很多塊長），不算閃 */
   const recFlashes = (v: any, guides = false) => {
-    type F = { i: number; ms: number; len: number; blocks: number; share: number; moving: boolean; cols: number; rows: number; worst: number; x: number; y: number };
+    type F = { i: number; ms: number; len: number; hold?: number; blocks: number; share: number; moving: boolean; cols: number; rows: number; worst: number; x: number; y: number };
     const got = (v?.flashes ?? []) as F[], line = (f: F) => guides && Math.min(f.cols, f.rows) === 1 && Math.max(f.cols, f.rows) >= 8;
-    const all = got.filter(f => !line(f)), bad = all.filter(f => !f.moving || f.share > .12), rest = all.filter(f => !bad.includes(f)), lines = got.length - all.length;
+    /* 2027/1/2：錄影只在畫面有變時才有一格，「連續 7 格」可能是選取框好好地出現了 1.4 秒才被復原拿掉。停滿一秒以上的是一個狀態、不是一閃；照樣列出來，不藏 */
+    const shown = got.filter(f => !line(f)), stay = shown.filter(f => f.len > 1 && !f.moving && (f.hold ?? 0) >= 1000), all = shown.filter(f => !stay.includes(f)), bad = all.filter(f => !f.moving || f.share > .12), rest = all.filter(f => !bad.includes(f)), lines = got.length - shown.length;
     const say = (f: F) => `第 ${f.i} 格 ${f.ms}ms${f.len > 1 ? ` 連續 ${f.len} 格` : ''} ${f.blocks} 塊（${(f.share * 100).toFixed(0)}%，在預覽框的 ${Math.round(f.x * 100)}%、${Math.round(f.y * 100)}%，差 ${f.worst}${f.moving ? '，移動中' : ''}）`;
-    return { ok: !!v?.flashes && !bad.length, text: !v?.flashes ? '✗ 局部一閃：沒有判定資料' : `${bad.length ? '✗' : '✓'} 局部一閃（真螢幕，預覽框切小塊逐格比）：${bad.length} 次${bad.length ? '：' + bad.slice(0, 6).map(say).join('、') : ''}${rest.length ? `（移動中的細紋 ${rest.length} 次只供參考：${rest.slice(0, 3).map(say).join('、')}）` : ''}${lines ? `（對齊輔助線出現 ${lines} 次，不算閃）` : ''}` };
+    return { ok: !!v?.flashes && !bad.length, text: !v?.flashes ? '✗ 局部一閃：沒有判定資料' : `${bad.length ? '✗' : '✓'} 局部一閃（真螢幕，預覽框切小塊逐格比）：${bad.length} 次${bad.length ? '：' + bad.slice(0, 6).map(say).join('、') : ''}${rest.length ? `（移動中的細紋 ${rest.length} 次只供參考：${rest.slice(0, 3).map(say).join('、')}）` : ''}${lines ? `（對齊輔助線出現 ${lines} 次，不算閃）` : ''}${stay.length ? `（停了一秒以上才收掉、不算閃：${stay.slice(0, 4).map(f => `${say(f)}停 ${f.hold}ms`).join('、')}）` : ''}` };
   };
   const filmStart = async (el: Element) => { geoRec(el); const a = await filmApi(); if (!a?.filmStart) return false; const r = el.getBoundingClientRect(); try { await a.filmStart({ x: r.left, y: r.top, w: r.width, h: r.height }); return true; } catch { return false; } };
   const filmStop = async () => { const a = await filmApi(); try { return a?.filmStop ? await a.filmStop((window as any).__abaiFilmAll ? { all: true } : undefined) : null; } catch { return null; } };   // 12/14：__abaiFilmAll＝每一格都存（拉回 Mac 逐格看）
@@ -2048,7 +2049,9 @@ async function scenarioPro(run: string) {
             card = findCard(); if (card || !creative) break;
           }
           if (!card) return { ok: false, detail: `找不到整體特效「${view.effect}」` };
-          click(card); await sleep(2500); lines.push(`（已先套整體特效「${view.effect}」）`);
+          /* 1/2：抓到的可能是卡片裡的圖示（SVG 沒有 click）→ 按它所在的按鈕 */
+          const press = card.closest<HTMLElement>('button,[role="button"]') ?? card; if (typeof press.click === 'function') click(press); else press.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          await sleep(2500); lines.push(`（已先套整體特效「${view.effect}」）`);
         }
         const cv = st.querySelector('canvas') as HTMLCanvasElement | null; if (!cv) return { ok: false, detail: '找不到畫布' };
         const w0 = cv.parentElement!.getBoundingClientRect().width;
@@ -4716,7 +4719,9 @@ async function scenarioPro(run: string) {
       click(await waitFor(() => findButton(TOOL_ENTRY.edit), 20000, '編輯按鈕')); await qaWaitEditor(); await sleep(2000);
       await qaOpenExposure(); await qaSetRange(42); await sleep(4000);
       localStorage.setItem('abaiQA-r14', JSON.stringify({ exposure: 42, t: Date.now() }));
-      return { ok: true, detail: '已在編輯中把曝光調到 42，停在編輯畫面（不按返回），接著由 Mac 端強制結束 App' };
+      /* 2027/1/2：以前馬上回報完成，接著的「還原使用者資料」會把這份測試草稿收掉，後半永遠找不到 → 停在這裡等 Mac 真的把 App 關掉 */
+      note('R14 前半準備好了：現在把 App 完全關掉'); await sleep(60000); localStorage.removeItem('abaiQA-r14');
+      return { ok: false, detail: '60 秒內 App 沒有被關掉，後半不能測' };
     } },
     { id: 'draftKillB', name: 'R14（後半）：App 被完全關掉再打開，單張曝光草稿接得回來', run: async (): Promise<StepOut> => {
       const m = JSON.parse(localStorage.getItem('abaiQA-r14') || 'null'); if (!m) return { ok: false, detail: '找不到前半的紀錄（前半沒跑完）' };
@@ -7372,6 +7377,8 @@ async function scenarioPro(run: string) {
         if (!hero.naturalWidth) { res.ok = false; res.detail += '；✗ 回主頁後主視覺沒畫出來（放掉像素誤傷畫面上那張）'; } } }
     if (!r.skipped && !res.crash) { const th = (await import('./nativeGallery')).thumbsHeldMB(); if (th > 40) { res.ok = false; res.detail += `；✗ 回主頁後相簿縮圖還留著 ${th}MB（要 ≤40）`; } else if (th) res.detail += `；（相簿縮圖留 ${th}MB）`; }
     { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}；拼圖畫面還在：${!!document.querySelector('[data-creative-stage]')}、跨頁畫面還在：${!!document.querySelector('[data-grid-preview-viewport]')}、分級圖還記著：${JSON.stringify((window as any).__abaiTierHeld?.() ?? null)}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
+    /* 2027/1/2：App 回主頁 0.8 秒後才統一收特效暫存（App.tsx），剛回來就量會量到還沒收的 → 超過才等，最多 4 秒；標準不變 */
+    if (!r.skipped && !res.crash) for (let w = 0; w < 40 && gpuTraceMB() > 20; w++) await sleep(100);
     const gpuAfter = gpuTraceMB();
     /* 12/24：用過毛玻璃、馬賽克後，回主頁還留著 45～137MB 貼圖 → 從此超過 20MB 就算沒過，並列出是誰的 */
     if (gpuAfter > 20 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後 GPU 貼圖還佔 ${gpuAfter}MB（要 ≤20；${gpuTraceTop(3)}）`; }

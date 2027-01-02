@@ -511,7 +511,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                             }
                             let moving = Double(drift) / Double(size * 3) > 1
                             if hit >= 2 && (m == 1 || !moving) { len = m
-                                flashes.append(["i": i, "ms": Int(fr[i].0), "len": m, "blocks": hit, "share": Double(hit) / Double(size), "moving": moving, "cols": cols.count, "rows": rows.count, "worst": worst / 3, "x": Double(wx) / Double(gw), "y": Double(wy) / Double(gh)]) }
+                                flashes.append(["i": i, "ms": Int(fr[i].0), "len": m, "hold": Int(fr[i + m].0 - fr[i].0), "blocks": hit, "share": Double(hit) / Double(size), "moving": moving, "cols": cols.count, "rows": rows.count, "worst": worst / 3, "x": Double(wx) / Double(gw), "y": Double(wy) / Double(gh)]) }
                         } }
                         i += max(1, len)
                     }
