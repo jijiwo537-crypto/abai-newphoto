@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import ts from 'typescript';
-const load = async f => import('data:text/javascript,' + encodeURIComponent(ts.transpileModule(fs.readFileSync(new URL(f, import.meta.url), 'utf8'), { compilerOptions: { module: 'ESNext', target: 'ES2022' } }).outputText));
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+const load = async f => { const o = await build({ entryPoints: [fileURLToPath(new URL(f, import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'neutral' }); return import('data:text/javascript;base64,' + Buffer.from(o.outputFiles[0].text).toString('base64')); };
 const { frameDash, crispStroke, axisAligned } = await load('../utils/selectionFrame.ts');
 const { scenePixelEdge } = await load('../utils/scenePixelGrid.ts');
 

@@ -1,6 +1,9 @@
+import { dialHaptic } from '../utils/haptics';
 import { EDIT_BAR_H } from './EditBar';
 import { riseIn, fadeIn } from '../utils/tabEntrance';
+import { useNativeOver } from '../utils/nativeOver';
 import { edgeFadeRef } from '../utils/edgeFade';
+import { capsulePath } from '../utils/capsulePath';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ASPECT_PRESETS,
@@ -122,6 +125,41 @@ export const COMPOSE_WARMUP_CLASSES =
   'transition-[background-color,color,border-color] transition-colors uppercase w-12 w-14 ' +
   'w-full w-px';
 
+/** 畫布是不是空的（整張都透明＝什麼都沒畫上去；黑色的照片不算） */
+export const looksBlank = (cv: HTMLCanvasElement): boolean => {
+  if (!(cv.width > 0 && cv.height > 0)) return true;
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 12;
+    const g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(cv, 0, 0, 12, 12);
+    const d = g.getImageData(0, 0, 12, 12).data; c.width = c.height = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 2) return false;
+    return true;
+  } catch { return false; }
+};
+/** 測試用：進構圖時救回幾次、為什麼 */
+export const noteComposeSave = (why: string) => { const w = window as any; (w.__abaiComposeSaves ??= []).push(why); };
+
+/** 比例按鈕的外形：底色和選中的白框是同一條曲線（CSS 圓角邊框在半個像素的位置上，上下會一粗一細，直邊接圓頭也有折角）。
+ *  整張圖對到螢幕的整數像素，框線剛好佔滿整數個像素，四邊一樣粗 */
+const ChipShape = ({ on }: { on: boolean }) => {
+  const ref = useRef<SVGSVGElement>(null), [box, setBox] = useState({ w: 0, h: 36, x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current?.parentElement; if (!el) return;
+    const fit = () => {
+      const r = el.getBoundingClientRect(), d = window.devicePixelRatio || 1; if (!r.width || Math.abs(r.width - el.offsetWidth) > 1) return;   // 進場動畫縮放途中不量
+      const snap = (v: number) => Math.round(v * d) / d, x = snap(r.left) - r.left, y = snap(r.top) - r.top, w = snap(r.width), h = snap(r.height);
+      setBox(b => Math.abs(b.w - w) + Math.abs(b.h - h) + Math.abs(b.x - x) + Math.abs(b.y - y) < .01 ? b : { w, h, x, y });
+    };
+    fit(); const t = window.setTimeout(fit, 420), ro = new ResizeObserver(fit); ro.observe(el);
+    return () => { clearTimeout(t); ro.disconnect(); };
+  }, [on]);
+  const line = Math.max(1, Math.round(window.devicePixelRatio || 1)) / (window.devicePixelRatio || 1);
+  return <svg ref={ref} data-chip-shape={on ? 'on' : 'off'} aria-hidden="true" className="absolute left-0 top-0 pointer-events-none" width={box.w} height={box.h} viewBox={`0 0 ${box.w || 1} ${box.h}`} style={{ overflow: 'visible' /* 圖的範圍自己也會被取整，貼著邊的線會被切平 */, transform: box.x || box.y ? `translate(${box.x}px, ${box.y}px)` : undefined }}>
+    {box.w > 0 && <><path d={capsulePath(box.w, box.h)} fill="#161616" />
+      <path data-chip-ring d={capsulePath(box.w, box.h, line / 2)} fill="none" stroke="#fff" strokeWidth={line} style={{ opacity: on ? 1 : 0, transition: 'opacity .2s' }} /></>}
+  </svg>;
+};
+
 export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChange, onApply, onCancel, zIndex = 70, hideKeystone, footerHeight = FOOTER_H, stageLimit, stageInset, showFooterDivider = false, alignCenter, entrance = false }) => {
   const [tab, setTab] = useState<Tab>('crop');
   const [keystoneAxis, setKeystoneAxis] = useState<'v' | 'h' | null>(null);
@@ -130,6 +168,8 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
      裁切框四個角的括號從外面輕輕扣回框角（構圖特有的那一下，表示「可以拖了」）。
      切換小分頁（裁切／角度／翻轉／梯形）時，中間那一列的新控制同樣浮上來；角度、梯形的刻度尺從中間往兩邊展開 */
   const rootRef = useRef<HTMLDivElement>(null);
+  /* 角度兩側、翻轉、梯形的按鈕：App 裡是原生玻璃（同位置、同大小），網頁那幾顆變透明只負責排版 */
+  const overNative = useNativeOver('compose-over', false, true, () => rootRef.current?.querySelector<HTMLElement>('[data-compose-controls]') ?? null);
   const firstTabRef = useRef(true);
   useLayoutEffect(() => {
     if (!entrance) return;
@@ -138,7 +178,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
     const first = firstTabRef.current;
     firstTabRef.current = false;
     const controls = root.querySelector('[data-compose-controls]');
-    const items: Element[] = controls ? Array.from(controls.querySelectorAll<Element>('button, [data-compose-ruler]')) : [];
+    const items: Element[] = controls ? Array.from(controls.querySelectorAll<Element>('button, [data-compose-ruler]')).filter(e => !(controls.hasAttribute('data-native-over') && e.hasAttribute('data-over-id'))) : [];   // 原生玻璃那幾顆自己有進場
     const ruler = controls?.querySelector('[data-compose-ruler]');
     riseIn(items.filter(el => el !== ruler), { delay: first ? 60 : 0, stagger: 22 });
     if (ruler) fadeIn(ruler, { scaleX: 0.9, dur: 380, delay: first ? 90 : 30 });
@@ -148,7 +188,6 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
     root.querySelectorAll('[data-compose-corner]').forEach((el, k) => fadeIn(el, { scale: 1.35, dur: 420, delay: 140 + k * 25 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, keystoneAxis]);
-  const audioRef = useRef<AudioContext | null>(null);
   const lastTickRef = useRef<number | null>(null);
   const rulerDragRef = useRef<{ startX: number; startValue: number; width: number } | null>(null);
   const [rulerVisual, setRulerVisual] = useState<number | null>(null);
@@ -171,11 +210,28 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
      拖的時候就用跟放手一樣的解析度，放手時畫面不會跳一下 */
   const workMax = live && (geo.keyV || geo.keyH) ? LIVE_MAX : STAGE_MAX;
   const baseKey = `${geo.quarter}|${geo.angle}|${geo.flipH}|${geo.flipV}|${geo.keyV}|${geo.keyH}|${geo.zoom}|${geo.offset?.x}|${geo.offset?.y}|${workMax}`;
+  const [redo, setRedo] = useState(0);
   const baseCanvas = useMemo(() => {
     if (!image) return null;
     return stageAndWarp(image, (image as any).naturalWidth || (image as any).videoWidth || image.width, (image as any).naturalHeight || (image as any).videoHeight || image.height, geo, workMax);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image, baseKey]);
+  }, [image, baseKey, redo]);
+  /* 底圖（一張 5～9 MB）換新的、離開構圖時馬上還給系統：不還的話每進出一次就留一張，久了網頁程序會因為記憶體太多被系統關掉。
+     晚一拍才還：同一刻重新掛上來（開發模式）時還要用 */
+  const baseAlive = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const mine = baseCanvas; baseAlive.current = mine; if (!mine) return;
+    return () => { baseAlive.current = null; window.setTimeout(() => { if (baseAlive.current !== mine) mine.width = mine.height = 0; }, 0); };
+  }, [baseCanvas]);
+  useEffect(() => { const seen = canvasRef.current; return () => { window.setTimeout(() => { if (seen && !seen.isConnected) seen.width = seen.height = 0; }, 0); }; }, []);
+  /* 畫出來整張是空的（照片還沒真的解碼好、系統剛把畫布收走）：等一下重畫，最多試 20 次（約 1.5 秒），不會停在黑的 */
+  const redoRef = useRef(0);
+  useEffect(() => {
+    if (!baseCanvas || redoRef.current >= 20) return;
+    if (!looksBlank(baseCanvas)) { redoRef.current = 99; return; }   // 有照片了：之後拖角度不用再檢查
+    const t = window.setTimeout(() => { redoRef.current++; noteComposeSave('構圖畫出來是空的'); setRedo(n => n + 1); }, 70);
+    return () => window.clearTimeout(t);
+  }, [baseCanvas]);
 
   // 底圖畫到螢幕上，並算出裁切框要疊在哪裡。
   // 用 useLayoutEffect：stageSize 還是 0 的時候舞台沒有寬高，畫布會用自己的
@@ -431,25 +487,8 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
 
   const dirty = !isGeoIdentity(geo);
 
-  const tickFeedback = useCallback((_zero: boolean) => {
-    try {
-      const AudioCtor = window.AudioContext || (window as any).webkitAudioContext;
-      const ctx = audioRef.current || (audioRef.current = new AudioCtor());
-      if (ctx.state === 'suspended') void ctx.resume();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const now = ctx.currentTime;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(1280, now);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.018, now + 0.002);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.016);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.03);
-    } catch { /* 靜音模式或瀏覽器限制時保留觸覺回饋 */ }
-    try { navigator.vibrate?.(4); } catch { /* iOS 网页可能不提供 vibration */ }
-  }, []);
+  /* 角度、梯形的刻度：只有震動、沒有聲音。每一格是系統轉盤那種乾脆的一小格（跟 iOS 的滾輪選單同一種），回到 0 明顯一下 */
+  const tickFeedback = useCallback(dialHaptic, []);
 
   const tickSlider = (
     value: number,
@@ -608,7 +647,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
           onPointerUp={onHandleUp}
           onPointerCancel={onHandleUp}
         >
-          <canvas ref={canvasRef} className="w-full h-full block" />
+          <canvas data-compose-canvas ref={canvasRef} className="w-full h-full block" />
 
           {/* 裁切框外面壓暗。
                本來是拿四塊 bg-black/60 拼出來的，四塊的邊界都落在同一個小數座標上，
@@ -744,24 +783,23 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
           完成
         </button>
       </header>
-        <div data-compose-controls className="flex items-center" style={{ height: 86 }}>
+        <div data-compose-controls data-native-over={overNative ? '' : undefined} className="flex items-center" style={{ height: 86 }}>
           {tab === 'crop' && (
             /* 左右兩邊淡進黑底：按鈕滑到邊緣時漸漸消失，不是被螢幕邊緣硬切 */
-            <div className="w-full flex overflow-x-auto no-scrollbar px-4"
+            <div className="w-full flex overflow-x-auto no-scrollbar px-4 py-2" /* 上下留空：以前跟按鈕剛好一樣高，白框下緣被切掉一截（手機實拍：三邊 2.9、下緣 1.9 像素） */
                  /* 兩側淡進黑底：只在那一邊還能滑的時候才淡（見 utils/edgeFade） */
                  ref={edgeFadeRef}>
               <div className="flex gap-2 mx-auto pr-6">
               {ASPECT_PRESETS.map(a => (
                 <button
-                  key={a.id}
+                  key={a.id} data-haptic="tick" data-compose-chip={geo.aspect === a.id ? 'on' : 'off'}
                   onClick={() => applyAspect(a.id)}
-                  className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border transition-[background-color,color,border-color] duration-200 ${
-                    geo.aspect === a.id
-                      ? 'bg-white text-black border-white'
-                      : 'bg-white/[0.06] text-white/60 border-white/10 hover:text-white'
+                  className={`relative shrink-0 h-9 px-[15px] rounded-full text-[11px] font-bold tracking-[0.1em] transition-colors duration-200 ${
+                    geo.aspect === a.id ? 'text-white' : 'text-white/[0.68]'
                   }`}
                 >
-                  {a.label}
+                  <ChipShape on={geo.aspect === a.id} />
+                  <span className="relative">{a.label}</span>
                 </button>
               ))}
               </div>
@@ -772,7 +810,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             <div className="w-full flex items-center gap-3 px-5 -translate-y-1">
                 <button
                   onClick={() => setGeo({ quarter: (geo.quarter + 3) % 4 })}
-                  aria-label="逆時針旋轉 90 度"
+                  data-compose-chip="off" data-compose-pair="" data-haptic="turn" data-over-id="left" aria-label="逆時針旋轉 90 度"
                   className="w-12 h-11 shrink-0 rounded-full bg-white/[0.06] border border-white/10 text-white/70 hover:text-white flex items-center justify-center"
                 >
                   <Icon name="rotate_left" className="text-xl" />
@@ -780,7 +818,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                 {tickSlider(geo.angle, -45, 45, 1, v => setGeo({ angle: v }))}
                 <button
                   onClick={() => setGeo({ quarter: (geo.quarter + 1) % 4 })}
-                  aria-label="順時針旋轉 90 度"
+                  data-compose-chip="off" data-compose-pair="" data-haptic="turn" data-over-id="right" aria-label="順時針旋轉 90 度"
                   className="w-12 h-11 shrink-0 rounded-full bg-white/[0.06] border border-white/10 text-white/70 hover:text-white flex items-center justify-center"
                 >
                   <Icon name="rotate_right" className="text-xl" />
@@ -792,7 +830,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             <div className="w-full h-full relative">
               <div className="absolute left-0 right-0 flex justify-center gap-2 px-4 [&>*]:shrink-0" style={{ top: BUTTON_ROW_TOP }}>
               <button
-                onClick={() => setGeo({ flipH: !geo.flipH })}
+                data-compose-pair="" data-haptic="turn" data-over-id="flipH" data-over-title="水平翻轉" data-over-on={geo.flipH ? '1' : '0'} data-compose-chip={geo.flipH ? 'on' : 'off'} onClick={() => setGeo({ flipH: !geo.flipH })}
                 className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border flex items-center gap-1.5 transition-[background-color,color,border-color] duration-200 ${
                   geo.flipH ? 'bg-white text-black border-white' : 'bg-white/[0.06] text-white/60 border-white/10'
                 }`}
@@ -800,7 +838,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                 <Icon name="flip" className="text-base" />水平翻轉
               </button>
               <button
-                onClick={() => setGeo({ flipV: !geo.flipV })}
+                data-compose-pair="" data-haptic="turn" data-over-id="flipV" data-over-title="垂直翻轉" data-over-on={geo.flipV ? '1' : '0'} data-compose-chip={geo.flipV ? 'on' : 'off'} onClick={() => setGeo({ flipV: !geo.flipV })}
                 className={`shrink-0 h-9 px-3.5 rounded-full text-[11px] font-bold tracking-[0.1em] border flex items-center gap-1.5 transition-[background-color,color,border-color] duration-200 ${
                   geo.flipV ? 'bg-white text-black border-white' : 'bg-white/[0.06] text-white/60 border-white/10'
                 }`}
@@ -815,10 +853,10 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             keystoneAxis === null ? (
               <div className="w-full h-full relative">
               <div className="absolute left-0 right-0 flex justify-center gap-2 px-4 [&>*]:shrink-0" style={{ top: BUTTON_ROW_TOP }}>
-                <button onClick={() => setKeystoneAxis('v')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
+                <button data-compose-chip="off" data-compose-pair="" data-haptic="turn" data-over-id="key-v" data-over-title="垂直" onClick={() => setKeystoneAxis('v')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
                   垂直
                 </button>
-                <button onClick={() => setKeystoneAxis('h')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
+                <button data-compose-chip="off" data-compose-pair="" data-haptic="turn" data-over-id="key-h" data-over-title="水平" onClick={() => setKeystoneAxis('h')} className="h-9 px-3.5 rounded-full bg-white/[0.06] border border-white/10 text-white/65 flex items-center text-[11px] font-bold tracking-[0.1em] active:scale-[0.97]">
                   水平
                 </button>
               </div>
@@ -826,7 +864,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             ) : (
               <div className="w-full flex items-center gap-3 px-5 -translate-y-1">
                 <button
-                  onClick={() => setKeystoneAxis(null)}
+                  data-haptic="turn" data-over-id="key-back" onClick={() => setKeystoneAxis(null)}
                   aria-label="返回梯形方向选择"
                   className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-white/10 hover:bg-white/20 transition-colors text-white active:scale-[0.96]"
                 >
@@ -854,7 +892,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
             ['keystone', 'transform', '梯形'],
           ] as [Tab, string, string][]).filter(([id]) => !(hideKeystone && id === 'keystone')).map(([id, icon, label]) => (
             <button
-              key={id}
+              key={id} data-tool-tab={tab === id ? 'on' : 'off'}
               onClick={() => { setTab(id); if (id === 'keystone') setKeystoneAxis(null); }}
               className={`flex-1 flex flex-col items-center justify-center gap-1 transition-colors duration-200 ${tab === id ? 'text-white' : 'text-white/20'}`}
             >
@@ -864,7 +902,9 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                    20px 是為了對齊旁邊三顆的 text-xl（字型圖示是 1em）；
                    選到的時候填滿、沒選到的時候只有外框，跟 Icon 的 fill 一致。 */}
               {id === 'keystone' ? (
-                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+                /* 佔的位置直接用同一種圖示撐出來：圖和字才會跟旁邊三顆同一條線 */
+                <span data-keystone-icon className="relative inline-flex shrink-0"><Icon name={icon} className="text-xl invisible" />
+                <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" className="absolute inset-0 m-auto">
                   <path
                     d="M8 5.5H16L20 18.5H4Z"
                     fill="none"
@@ -872,7 +912,7 @@ export const ComposeStudio: React.FC<ComposeStudioProps> = ({ image, geo, onChan
                     strokeWidth="1.7"
                     strokeLinejoin="round"
                   />
-                </svg>
+                </svg></span>
               ) : (
                 <Icon name={icon} className="text-xl" fill={tab === id} />
               )}

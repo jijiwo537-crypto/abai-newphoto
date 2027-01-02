@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import { recoveryMessage } from '../utils/shellRecovery';
 import { ALBUM_SHEET_CLOSE_MS, ALBUM_SHEET_EASE, albumBackdropStyle, albumSheetStyle, albumSheetHasExited } from '../utils/albumSheetMotion';
 import { markMediaPickerExit } from '../utils/pickerVisibility';
@@ -14,7 +15,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   type GalleryFilter, type LibraryAlbum, type LibraryAsset, type LibraryStatus, type PhotoLibraryApi,
   cachedThumb, exportAssets, prefetchThumbs, requestThumb, setThumbSource,
-  isThumbDecoded, cachedFirstPage, rememberFirstPage, FIRST_SCREEN, bigThumb, rawHeroThumb, rawAssetIds,
+  isThumbDecoded, cachedFirstPage, rememberFirstPage, warmGalleryAlpha, FIRST_SCREEN, bigThumb, rawHeroThumb, rawAssetIds,
 } from '../utils/nativeGallery';
 import { haptic } from '../utils/haptics';
 import { ImportSpinner } from './BusySpinner';
@@ -22,6 +23,8 @@ import { setRawImportHint } from '../utils/importHint';
 import { beginImportHero, cancelImportHero, heroAllowed, beginToolEntrance, cancelToolEntrance } from '../utils/importHero';
 
 const PAGE = 150;
+/** 還沒有任何清單可以先畫（第一次給權限）：第一次只要這麼多，最快看到照片；其餘接著載 */
+const FIRST_PAGE = 36;
 export type PickMode = 'edit' | 'collage' | 'batch';
 const PICK_MODES: [PickMode, string][] = [['edit', '編輯'], ['collage', '拼圖'], ['batch', '批量編輯']];
 /** 簡易拼圖：一次 2～9 張 */
@@ -43,12 +46,12 @@ const CSS = `
 @keyframes abg-check { from { transform: translate(-50%,-50%) scale(.6); opacity: 0 } to { transform: translate(-50%,-50%) scale(1); opacity: 1 } }
 .abg-cell .chk { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; color: #fff;
   display: flex; align-items: center; justify-content: center; transform: translate(-50%,-50%);
-  filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)) drop-shadow(0 0 6px rgba(0,0,0,.25));
   animation: abg-check .2s ${EASE}; pointer-events: none; }
 @keyframes abg-tray-in { from { opacity: 0; transform: scale(.7) } to { opacity: 1; transform: scale(1) } }
 .abg-tray::-webkit-scrollbar { display: none }
 .abg-cell .skel { position: absolute; inset: 0; background: #2c2c2e; animation: abg-shimmer 1.4s ease-in-out infinite; }
-.abg-cell:active img.on { filter: brightness(.82) }
+/* 按下去變暗只給還沒選中的；按下那一刻已經打勾的（data-was）整段都不變暗，取消勾選的那一格也不會閃 */
+.abg-cell:not(.sel):not([data-was="1"]):active img.on { filter: brightness(.82) }
 `;
 
 const fmtDuration = (s: number) => {
@@ -80,7 +83,7 @@ const Cell = React.memo(function Cell({ a, order, multi, onTap, raw = false }: {
   }, [a.id, url]);
   const sel = order > 0;
   return (
-    <button ref={ref} type="button" data-asset={a.id} className={`abg-cell${sel ? ' sel' : ''}`} onClick={() => onTap(a)}
+    <button ref={ref} type="button" data-asset={a.id} className={`abg-cell${sel ? ' sel' : ''}`} onPointerDown={e => { e.currentTarget.dataset.was = sel ? '1' : ''; }} onClick={() => onTap(a)}
       aria-label={a.video ? `影片 ${fmtDuration(a.duration)}` : '照片'} aria-pressed={sel}>
       {!loaded && <span className="skel" />}
       {url && <img src={url} alt="" draggable={false} className={loaded ? 'on' : ''} style={instant ? { transition: 'none' } : undefined} onLoad={() => setLoaded(true)} />}
@@ -179,6 +182,7 @@ export const NativeGallery: React.FC<{
     void rawAssetIds(ids).then(found => { if (found.size) setRawSet(prev => { const n = new Set(prev); found.forEach(id => n.add(id)); return n; }); });
   }, [items]);
   const [total, setTotal] = useState(() => cachedFirstPage(filter)?.total ?? -1);
+  qaExpose({ galleryStatus: setStatus, galleryFailed: setLoadFailed, galleryTotal: setTotal });
   const itemsRef = useRef<LibraryAsset[]>(items);
   /* 去背判斷：原生先標出「檔案類型可能透明」的那些（PNG…），這些先不顯示，
      問過原生確認不是去背圖才放出來（截圖之類的一般 PNG 會晚一點點出現）。
@@ -189,6 +193,9 @@ export const NativeGallery: React.FC<{
   const visibleItems = useMemo(() => !noAlpha ? items
     : items.filter(a => !a.maybeAlpha || (canCheckAlpha ? alphaFlags[a.id] === false : true)),
   [items, noAlpha, alphaFlags, canCheckAlpha]);
+  /** 還在查是不是去背圖的張數 */
+  const waiting = useMemo(() => noAlpha && canCheckAlpha ? items.reduce((n, a) => n + (a.maybeAlpha && alphaFlags[a.id] === undefined ? 1 : 0), 0) : 0, [items, noAlpha, alphaFlags, canCheckAlpha]);
+  const [pageTick, setPageTick] = useState(0);
   const [picked, setPicked] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
   const [shake, setShake] = useState(0);
@@ -204,6 +211,7 @@ export const NativeGallery: React.FC<{
 
   const headerRef = useRef<HTMLDivElement>(null);
   const [headerH, setHeaderH] = useState(56);
+  const centreLift = `calc(${headerH}px + 6vh)`;
   const exportingRef = useRef(false);
 
   const title = filter === 'videos' ? '選擇影片' : filter === 'images' ? '選擇照片' : '選擇照片或影片';
@@ -254,7 +262,7 @@ export const NativeGallery: React.FC<{
     return () => { cancelAnimationFrame(r); el?.removeEventListener('transitionend', end); };
   }, [closing, onClose]);
 
-  useLayoutEffect(() => { setThumbSource(api); }, [api]);
+  useLayoutEffect(() => { setThumbSource(api); return () => setThumbSource(null); }, [api]);
   /* 滑上來之前先等第一屏的縮圖都準備好（預熱過的話幾乎是立刻），最多等 0.1 秒（點了就要有反應；超過就先滑上來、縮圖淡入）——
      使用者看到的相簿一出來就是完整的，不是一片灰再一格一格出現 */
   useLayoutEffect(() => {
@@ -278,13 +286,37 @@ export const NativeGallery: React.FC<{
     void (async () => {
       try {
         let { status: s } = await api.access();
-        if (s === 'notDetermined') s = (await api.request()).status;
+        if (s === 'notDetermined') { s = (await api.request()).status; warmGalleryAlpha(); }   // 剛按同意：背景預熱補做（它自己會看權限、只做一次）
         if (alive) setStatus(s);
       } catch { if (alive) setStatus('error'); }
     })();
     return () => { alive = false; };
   }, [api, accessAttempt]);
+  /* 權限問不到（系統一時沒回應）：畫面上什麼都不說，自己每隔一秒多再問一次 */
+  useEffect(() => {
+    if (status !== 'error') return;
+    const timer = window.setTimeout(() => setAccessAttempt(n => n + 1), 1200);
+    return () => clearTimeout(timer);
+  }, [status, accessAttempt]);
 
+  /* 哪些是去背圖：照順序一小批一小批查，查好一批就出現一批。以前一頁 150 張全部查完才一次出現，去背檔多的相簿會空白很久 */
+  const alphaQueue = useRef<string[]>([]), alphaBusy = useRef(false), alphaKnown = useRef(new Set<string>());
+  const checkAlpha = useCallback((ids: string[], reset: boolean) => {
+    if (reset) alphaQueue.current = [];
+    alphaQueue.current.push(...ids.filter(id => !alphaKnown.current.has(id)));
+    if (alphaBusy.current || !api.alphaFlags) return;
+    alphaBusy.current = true;
+    void (async () => {
+      while (alphaQueue.current.length && !closedRef.current) {
+        const part = alphaQueue.current.splice(0, 24);
+        // 查不到就當作不是去背圖（不能讓照片永遠不出現）
+        const flags = await api.alphaFlags!({ ids: part }).then(r => r.flags, () => ({} as Record<string, boolean>));
+        for (const id of part) { alphaKnown.current.add(id); flags[id] ??= false; }
+        setAlphaFlags(prev => ({ ...prev, ...flags }));
+      }
+      alphaBusy.current = false;
+    })();
+  }, [api]);
   const loadPage = useCallback(async (reset: boolean) => {
     if (loadingRef.current && !reset) return;
     loadingRef.current = true;
@@ -292,7 +324,7 @@ export const NativeGallery: React.FC<{
     try {
       const offset = reset ? 0 : items.length;
       { const qf = (window as any).__abaiQAFailGalleryLoad; if (reset && typeof qf === 'number' && qf > 0) { (window as any).__abaiQAFailGalleryLoad = qf - 1; throw new Error('qa-gallery-load'); } }   // 實機測試掛勾（R23）
-      const r = await api.assets({ album: album.id, filter, offset, limit: PAGE });
+      const r = await api.assets({ album: album.id, filter, offset, limit: reset && !itemsRef.current.length ? FIRST_PAGE : PAGE });
       if (gen !== genRef.current) return;
       setTotal(r.total); if (reset) setLoadFailed(false);
       if (reset) prefetchThumbs(r.items.slice(0, 60).map(a => a.id));
@@ -300,26 +332,20 @@ export const NativeGallery: React.FC<{
       if (reset && album.id === 'recents') rememberFirstPage(filter, r);
       setItems(prev => reset ? r.items : [...prev, ...r.items]);
       if (noAlpha && api.alphaFlags) {
-        const ids = r.items.filter(a => a.maybeAlpha).map(a => a.id);
-        if (ids.length) api.alphaFlags({ ids }).then(({ flags }) => {
-          if (gen === genRef.current) setAlphaFlags(prev => ({ ...prev, ...flags }));
-        }).catch(() => {
-          // 查不到就當作不是去背圖（不能讓照片永遠不出現）
-          if (gen === genRef.current) setAlphaFlags(prev => ({ ...prev, ...Object.fromEntries(ids.map(id => [id, false])) }));
-        });
+        checkAlpha(r.items.filter(a => a.maybeAlpha).map(a => a.id), reset);
       }
     } catch {
       if (gen === genRef.current && reset) { setItems([]); setTotal(0); setLoadFailed(true); }
     } finally {
-      if (gen === genRef.current) loadingRef.current = false;
+      if (gen === genRef.current) { loadingRef.current = false; setPageTick(n => n + 1); }
     }
-  }, [api, album.id, filter, items.length, noAlpha]);
+  }, [api, album.id, filter, items.length, noAlpha, checkAlpha]);
 
   const ok = status === 'authorized' || status === 'limited';
 
   const reload = useCallback(() => {
-    void loadPage(true);
-    api.albums({ filter }).then(r => setAlbums(r.albums)).catch(() => {});
+    /* 相簿名單要數每一本，跟第一頁搶同一個照片資料庫：第一頁先好 */
+    void loadPage(true).then(() => api.albums({ filter })).then(r => setAlbums(r.albums)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filter, album.id]);
 
@@ -335,8 +361,11 @@ export const NativeGallery: React.FC<{
     if (!ok) return;
     let handle: { remove: () => Promise<void> } | null = null;
     let alive = true;
-    api.addListener('libraryChanged', () => reload()).then(h => { if (alive) handle = h; else void h.remove(); }).catch(() => {});
-    return () => { alive = false; void handle?.remove(); };
+    /* 連續好幾次只重來一次；第一頁還在路上就等它先畫出來，不把快好的丟掉 */
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!alive) return; if (loadingRef.current) later(); else reload(); }, 400); };
+    api.addListener('libraryChanged', later).then(h => { if (alive) handle = h; else void h.remove(); }).catch(() => {});
+    return () => { alive = false; clearTimeout(timer); void handle?.remove(); };
   }, [api, ok, reload]);
 
   /* 滑到底就再拿下一頁 */
@@ -344,11 +373,13 @@ export const NativeGallery: React.FC<{
     const el = sentinelRef.current;
     if (!el || !ok) return;
     const io = new IntersectionObserver(([e]) => {
-      if (e.isIntersecting && total > items.length) void loadPage(false);
+      if (e.isIntersecting && total > items.length && waiting < 24) void loadPage(false);
     }, { root: scrollRef.current, rootMargin: '1200px 0px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [ok, total, items.length, loadPage]);
+    /* pageTick：上一頁剛好還在載入時會被擋下，載完要再看一次，不然就停在那裡。
+       waiting：還有一堆在查去背時先不要一直往下翻（不然整本相簿都排進去查，前面的等不到） */
+  }, [ok, total, items.length, loadPage, pageTick, waiting < 24]);
 
   const finish = useCallback(async (ids: string[]) => {
     if (!ids.length || exportingRef.current) return;
@@ -518,6 +549,8 @@ export const NativeGallery: React.FC<{
       <div ref={sheetRef} data-gallery-sheet data-gallery-closing={closing || undefined} inert={closing} className="absolute inset-0 flex flex-col bg-black text-white" style={sheet}>
         {/* 上方：返回（ㄑ）／相簿名稱 */}
         <div ref={headerRef} className="relative z-20 shrink-0 bg-black/85 backdrop-blur-xl" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
+          {/* 編輯／拼圖／批量編輯跟下面照片之間的分割線：跟上面那條同一種 */}
+          {modes && ok && <div aria-hidden="true" data-pick-line className="absolute inset-x-0 bottom-0 border-t-[0.5px] border-white/15 pointer-events-none" />}
           <div className="h-12 px-2 grid grid-cols-[1fr_auto_1fr] items-center">
             <button type="button" aria-label="返回" className="justify-self-start h-10 w-11 flex items-center justify-center text-white/90 active:opacity-50"
               onClick={() => close([])}>
@@ -550,8 +583,9 @@ export const NativeGallery: React.FC<{
               ))}
             </div>
           )}
-          {status === 'limited' && (
-            <div className="px-4 pb-2.5 flex items-center gap-3 text-[12.5px] text-white/65">
+          {/* 一張都沒有時不放這排：畫面中間已經有同樣的按鈕（還沒數完之前先佔位、不顯示，才不會閃一下） */}
+          {status === 'limited' && total !== 0 && (
+            <div style={{ visibility: total < 0 ? 'hidden' : undefined }} className="px-4 pb-2.5 flex items-center gap-3 text-[12.5px] text-white/65">
               <span className="flex-1 leading-snug">你只開放了部分照片給 ABAI。</span>
               <button type="button" className="shrink-0 h-7 px-3 rounded-full bg-white/15 text-white text-[12.5px] font-semibold active:opacity-60"
                 onClick={() => { haptic('tick'); void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access'))); }}>選更多照片</button>
@@ -594,47 +628,32 @@ export const NativeGallery: React.FC<{
 
         {/* 照片方格 */}
         <div ref={scrollRef} className="flex-1 min-h-0 abg-scroll">
-          {status === 'error' && <div className="p-6 text-center" role="alert">
-            無法確認相簿權限。<button className="p-3 underline" onClick={() => {
-              setStatus('checking'); setAccessAttempt(n => n + 1);
-            }}>重試</button>
-          </div>}
           {status === 'checking' && <div className="h-full flex items-center justify-center"><Spinner /></div>}
 
-          {(status === 'denied' || status === 'restricted') && (
-            <div className="h-full flex flex-col items-center justify-center px-10 text-center">
-              <svg width="56" height="56" viewBox="0 0 56 56" className="opacity-80 mb-5">
-                <rect x="7" y="11" width="42" height="34" rx="6" fill="none" stroke="#fff" strokeWidth="2.4" />
-                <circle cx="20" cy="24" r="4" fill="none" stroke="#fff" strokeWidth="2.4" />
-                <path d="M9 41 21 31l8 7 7-6 11 9" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinejoin="round" />
-              </svg>
-              <div className="text-[18px] font-bold mb-2">ABAI 還不能看到你的相簿</div>
-              <div className="text-[14px] text-white/55 leading-relaxed mb-7">
-                {status === 'restricted' ? '這支手機的限制設定不允許讀取照片。' : '到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡直接挑照片。'}
+          {/* 畫面中間的字和按鈕：以整個螢幕（不是標題列以下）為準，放在正中間再高一點點，看起來才是中間 */}
+          {status === 'denied' && (
+            <div data-gallery-center className="h-full flex flex-col items-center justify-center px-10 text-center" style={{ paddingBottom: centreLift }}>
+              <div className="text-[18px] font-bold mb-2.5">目前沒辦法讀取相簿</div>
+              <div className="text-[14px] text-white/55 leading-relaxed mb-7" style={{ textWrap: 'balance' } as React.CSSProperties}>
+                到「設定 → ABAI → 照片」選「完整取用」或「受限取用」，就能在這裡直接挑照片。
               </div>
-              {status === 'denied' && (
-                <button type="button" className="h-12 px-8 rounded-full bg-white text-black text-[15px] font-black active:scale-95 transition-transform mb-3"
-                  onClick={() => { haptic('tick'); void api.openSettings(); }}>打開設定</button>
-              )}
-              <button type="button" className="h-11 px-6 rounded-full text-[14px] text-white/80 active:opacity-50"
-                onClick={() => { haptic('tick'); close(null); }}>改用系統的照片選擇器</button>
+              <button type="button" className="h-12 px-8 rounded-full bg-white text-black text-[15px] font-black active:scale-95 transition-transform"
+                onClick={() => { haptic('tick'); void api.openSettings(); }}>打開設定</button>
             </div>
           )}
 
           {ok && loadFailed && (
-            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" role="alert">
+            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" role="alert" style={{ paddingBottom: centreLift }}>
               <span>無法讀取相簿。</span>
               <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
                 onClick={() => { haptic('tick'); reload(); }}>重試</button>
             </div>
           )}
-          {ok && total === 0 && !loadFailed && (
-            <div className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3">
+          {status === 'limited' && total === 0 && !loadFailed && (
+            <div data-gallery-center className="h-full flex flex-col items-center justify-center text-white/45 text-[15px] gap-3" style={{ paddingBottom: centreLift }}>
               <span>{filter === 'videos' ? '這裡沒有影片' : '這裡沒有照片'}</span>
-              {status === 'limited' && (
-                <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
-                  onClick={() => void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access')))}>選更多照片</button>
-              )}
+              <button type="button" className="h-10 px-5 rounded-full bg-white/15 text-white text-[14px] font-semibold"
+                onClick={() => void api.manageLimited().then(() => reload()).catch(e => alert(recoveryMessage(e, 'access')))}>選更多照片</button>
             </div>
           )}
 
@@ -642,7 +661,7 @@ export const NativeGallery: React.FC<{
             <>
               <div className="grid grid-cols-3 gap-[2px]">
                 {visibleItems.map(a => <Cell key={a.id} a={a} order={order.get(a.id) ?? 0} multi={multi} onTap={onTap} raw={rawSet.has(a.id)} />)}
-                {total < 0 && Array.from({ length: 24 }, (_, i) => (
+                {(total < 0 || visibleItems.length < 18 && waiting > 0) && Array.from({ length: total < 0 ? 24 : Math.min(waiting, 18 - visibleItems.length) }, (_, i) => (
                   <span key={`s${i}`} className="abg-cell"><span className="skel" style={{ animationDelay: `${(i % 6) * 60}ms` }} /></span>
                 ))}
               </div>

@@ -1,4 +1,4 @@
-import { textReady } from './stableText';
+import { midOffset, textReady } from './stableText';
 import { onFontForgotten } from './fontForget';
 /* 文字的陰影與背景（創意拼圖、跨頁拼圖的預覽與匯出共用同一支）。
    數值都跟字級等比：字放大縮小，陰影、背景跟著一起縮放。
@@ -143,8 +143,10 @@ export const inkExtent = (ctx: CanvasRenderingContext2D, text: string): Ink4 | n
   const ls = parseFloat(String((ctx as any).letterSpacing || '0')) || 0;
   const k = INK_REF / size;
   const font = ctx.font.replace(fm![0], `${INK_REF}px`);
-  const key = font + '\u0001' + (ls * k).toFixed(3) + '\u0001' + ctx.textAlign + ctx.textBaseline + '\u0001' + text;
-  if (inkXCache.has(key)) { const v = inkXCache.get(key)!; return v && (v.map(n => n / k) as Ink4); }
+  /* 量的是離「基線」多遠（跟字級成正比、跟字體的中線無關），用的時候才換算成 ctx 現在的對齊方式 */
+  const key = font + '\u0001' + (ls * k).toFixed(3) + '\u0001' + ctx.textAlign + '\u0001' + text;
+  const sized = (v: Ink4 | null): Ink4 | null => { if (!v) return v; const off = midOffset(ctx); return [v[0] / k, v[1] / k, v[2] / k + off, v[3] / k + off]; };
+  if (inkXCache.has(key)) return sized(inkXCache.get(key)!);
   if (!textReady(ctx.font, text)) return null;
   const c = document.createElement('canvas');
   const g = c.getContext('2d', { willReadFrequently: true } as any) as CanvasRenderingContext2D | null;
@@ -154,7 +156,7 @@ export const inkExtent = (ctx: CanvasRenderingContext2D, text: string): Ink4 | n
   const W = Math.min(16000, Math.ceil(adv + INK_REF * 3 + Math.abs(ls * k) * 2)), H = Math.ceil(INK_REF * 3);
   c.width = W; c.height = H;
   g.font = font; (g as any).letterSpacing = `${ls * k}px`;
-  g.textAlign = ctx.textAlign; g.textBaseline = ctx.textBaseline; g.fillStyle = '#000';
+  g.textAlign = ctx.textAlign; g.textBaseline = 'alphabetic'; g.fillStyle = '#000';
   const al = ctx.textAlign, ox = Math.round(al === 'left' || al === 'start' ? INK_REF * 1.5 : al === 'right' || al === 'end' ? W - INK_REF * 1.5 : W / 2), oy = Math.round(H / 2);
   g.fillText(text, ox, oy);
   let d: Uint8ClampedArray;
@@ -167,7 +169,7 @@ export const inkExtent = (ctx: CanvasRenderingContext2D, text: string): Ink4 | n
   c.width = c.height = 1;
   const v: Ink4 | null = x0 < 0 ? null : [x0 - ox, x1 - ox, y0 - oy, y1 - oy];
   inkXCache.set(key, v); if (inkXCache.size > 2000) inkXCache.clear();
-  return v && (v.map(n => n / k) as Ink4);
+  return sized(v);
 };
 /** 左右置中要平移多少：讓所有行的墨水聯集置中。originX＝這段字實際畫的原點（例如補半個字距的 spacing/2）。
  *  只處理置中對齊、橫排；其他情況回傳 0（照原本）。 */

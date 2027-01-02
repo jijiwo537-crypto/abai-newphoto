@@ -2,7 +2,10 @@ import { deleteCachedLut, loadCachedLut, saveCachedLut } from './lutStore';
 
 export type CustomLut = { id: string; name: string; url: string };
 const KEY = 'abai.editor.customLuts.v1';
-const MAX_FILE_BYTES = 32 * 1024 * 1024;
+/** 只管圖片格式的濾鏡（要整張解開）；.cube 邊讀邊算，沒有檔案大小限制 */
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+/** 要匯入的檔案：網頁選的是 File；手機選的是原生暫存檔的網址 */
+export type LutSource = File | { name: string; url: string };
 
 export const loadCustomLuts = (): CustomLut[] => {
   try {
@@ -20,55 +23,16 @@ const nextName = (list: CustomLut[]) => {
   return `自訂${n}`;
 };
 
-export const parseCube = (text: string): { data: Uint8ClampedArray; size: number } => {
-  let size = 0;
-  const values: number[] = [];
-  let min = [0, 0, 0], max = [1, 1, 1];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.split('#', 1)[0].trim();
-    if (!line || /^TITLE\s/i.test(line)) continue;
-    const parts = line.split(/\s+/);
-    const tag = parts[0].toUpperCase();
-    if (tag === 'LUT_3D_SIZE') { size = Number(parts[1]); continue; }
-    if (tag === 'LUT_1D_SIZE') throw new Error('目前只支援 3D .cube 濾鏡');
-    if (tag === 'DOMAIN_MIN' || tag === 'LUT_3D_INPUT_RANGE') {
-      const nums = parts.slice(1).map(Number);
-      if (tag === 'DOMAIN_MIN' && nums.length === 3) min = nums;
-      else if (tag === 'LUT_3D_INPUT_RANGE' && nums.length === 2) { min = [nums[0], nums[0], nums[0]]; max = [nums[1], nums[1], nums[1]]; }
-      continue;
-    }
-    if (tag === 'DOMAIN_MAX') { const nums = parts.slice(1).map(Number); if (nums.length === 3) max = nums; continue; }
-    if (/^[A-Z_]/i.test(tag) && !/^[-+]?\d/.test(tag)) continue;
-    if (parts.length < 3) throw new Error('濾鏡資料格式不完整');
-    const rgb = parts.slice(0, 3).map(Number);
-    if (rgb.some(v => !Number.isFinite(v))) throw new Error('濾鏡包含無效色彩數值');
-    values.push(...rgb);
-  }
-  if (!Number.isInteger(size) || size < 2 || size > 64 || values.length !== size ** 3 * 3)
-    throw new Error('請選擇 2～64 階的完整 3D .cube 濾鏡');
-  if (min.some((v, i) => !Number.isFinite(v) || !Number.isFinite(max[i]) || max[i] <= v))
-    throw new Error('濾鏡的輸入範圍無效');
-  const source = new Uint8ClampedArray(values.length);
-  for (let i = 0; i < values.length; i++) source[i] = Math.round(Math.max(0, Math.min(1, values[i])) * 255);
-  if (min.every(v => v === 0) && max.every(v => v === 1)) return { data: source, size };
-  // 將非標準輸入範圍重新取樣成編輯器使用的 0～1 網格。
-  const data = new Uint8ClampedArray(source.length);
-  const at = (r: number, g: number, b: number, c: number) => source[((b * size + g) * size + r) * 3 + c];
-  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
-    const xyz = [r, g, b].map((v, c) => Math.max(0, Math.min(size - 1, ((v / (size - 1) - min[c]) / (max[c] - min[c])) * (size - 1))));
-    const lo = xyz.map(Math.floor), hi = xyz.map(v => Math.min(size - 1, Math.ceil(v))), t = xyz.map((v, c) => v - lo[c]);
-    for (let c = 0; c < 3; c++) {
-      let sum = 0;
-      for (let dz = 0; dz <= 1; dz++) for (let dy = 0; dy <= 1; dy++) for (let dx = 0; dx <= 1; dx++)
-        sum += at(dx ? hi[0] : lo[0], dy ? hi[1] : lo[1], dz ? hi[2] : lo[2], c)
-          * (dx ? t[0] : 1 - t[0]) * (dy ? t[1] : 1 - t[1]) * (dz ? t[2] : 1 - t[2]);
-      data[((b * size + g) * size + r) * 3 + c] = Math.round(sum);
-    }
-  }
-  return { data, size };
-};
+/** 換到背景執行緒讀，畫面不會卡 */
+const cubeInBackground = (from: Blob | string) => new Promise<{ data: Uint8ClampedArray; size: number }>((resolve, reject) => {
+  const worker = new Worker(new URL('./cubeReader.worker.ts', import.meta.url), { type: 'module' });
+  const done = (then: () => void) => { worker.terminate(); then(); };
+  worker.onmessage = e => done(() => e.data.error ? reject(new Error(e.data.error)) : resolve(e.data));
+  worker.onerror = () => done(() => reject(new Error('無法讀取濾鏡檔')));
+  worker.postMessage({ from });
+});
 
-const parseAtlas = async (file: File): Promise<{ data: Uint8ClampedArray; size: number }> => {
+const parseAtlas = async (file: Blob): Promise<{ data: Uint8ClampedArray; size: number }> => {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -90,11 +54,16 @@ const parseAtlas = async (file: File): Promise<{ data: Uint8ClampedArray; size: 
   } finally { URL.revokeObjectURL(url); }
 };
 
-export const importCustomLut = async (file: File, existing: CustomLut[]) => {
-  if (file.size > MAX_FILE_BYTES) throw new Error('濾鏡檔超過 32 MB');
-  const ext = file.name.split('.').pop()?.toLowerCase();
-  const lut = ext === 'cube' ? parseCube(await file.text())
-    : ext === 'png' || ext === 'webp' ? await parseAtlas(file)
+const imageFile = async (source: LutSource): Promise<Blob> => {
+  const blob = 'url' in source ? await fetch(source.url).then(r => { if (!r.ok) throw new Error('無法讀取濾鏡檔'); return r.blob(); }) : source;
+  if (blob.size > MAX_IMAGE_BYTES) throw new Error('濾鏡檔超過 32 MB');
+  return blob;
+};
+
+export const importCustomLut = async (source: LutSource, existing: CustomLut[]) => {
+  const ext = source.name.split('.').pop()?.toLowerCase();
+  const lut = ext === 'cube' ? await cubeInBackground('url' in source ? source.url : source)
+    : ext === 'png' || ext === 'webp' ? await parseAtlas(await imageFile(source))
     : (() => { throw new Error('請選擇 .cube、PNG 或 WebP LUT 檔案'); })();
   const id = `user-lut-${crypto.randomUUID()}`;
   const entry = { id, name: nextName(existing), url: `userlut:${id}` };

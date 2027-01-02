@@ -91,7 +91,7 @@ test('painting uses the original decoded images, exact shared boundaries and cov
 test('imports, gestures, drafts and readonly IG statistics are wired into the mounted tools',()=>{
  const app=readFileSync(new URL('../App.tsx',import.meta.url),'utf8'),creative=readFileSync(new URL('../components/CollageTool.tsx',import.meta.url),'utf8'),grid=readFileSync(new URL('../components/GridLayoutTool.tsx',import.meta.url),'utf8'),ig=readFileSync(new URL('../components/IgPreview.tsx',import.meta.url),'utf8');
  assert.match(app,/handleImportToCollage[\s\S]*?\.slice\(0, template\?\.count \?\? 9\)/);assert.match(creative,/slice\(0, CREATIVE_PHOTO_LIMIT\)/);assert.doesNotMatch(creative,/pendingExtrasRef/);
- assert.match(creative,/nextCanvasRatio\(current,portrait,landscape,!!photoRegion\?\.landscape\)/);assert.match(creative,/onPointerDownCapture=\{\(e\) => \{ stopSettle\(true\); regionPointerDown\(e\); \}\}/);
+ assert.match(creative,/nextCanvasRatio\(ratioRun\.current\?\.target\?\?ratioWay\.current\?\.target\?\?canvasRatio,portrait,landscape,!!photoRegion\?\.landscape\)/);assert.match(creative,/onPointerDownCapture=\{\(e\) => \{ dropSwitch\(\); stopSettle\(true\); regionPointerDown\(e\); \}\}/);
  // 長按照片上的圖案：照片是另外找到的 holdSource，計時器不能用空的 source
  assert.match(creative,/holdTimeout\(PHOTO_SWAP_HOLD_MS,\(\)=>\{[\s\S]{0,400}?photoContent\(holdSource\)[\s\S]{0,400}?setSwapSource\(holdSource\)/);
  assert.match(creative,/if\(second\)cancelRegionHold\(\)/);assert.match(creative,/photoRegion: photoRegionRef.current/);assert.match(creative,/loadRegion\(st.photoRegion\)/);

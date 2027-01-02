@@ -29,6 +29,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     public let jsName = "PhotoLibrary"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "qaAssetKind", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "access", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "request", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "albums", returnType: CAPPluginReturnPromise),
@@ -56,6 +57,20 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
         return dir
     }()
 
+    @objc func qaAssetKind(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject("測試 App 不碰相簿"); return }
+        /// 測試剛存進相簿的那幾張（只查給的編號，不看別的照片）：真正的檔案格式、大小
+        #if DEBUG
+        let ids = (call.getArray("ids") ?? []).compactMap { $0 as? String }
+        DispatchQueue.global().async {
+            var list: [[String: Any]] = []
+            PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { a, _, _ in list.append(["uti": PHAssetResource.assetResources(for: a).map { $0.uniformTypeIdentifier }.joined(separator: "+"), "w": a.pixelWidth, "h": a.pixelHeight]) }
+            call.resolve(["list": list])
+        }
+        #else
+        call.reject("只有測試版才有")
+        #endif
+    }
     @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
 
     private static func statusName(_ s: PHAuthorizationStatus) -> String {
@@ -69,12 +84,14 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func access(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.resolve(["status": "denied"]); return }
         let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if s == .authorized || s == .limited { startObserving() }
         call.resolve(["status": Self.statusName(s)])
     }
 
     @objc func request(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.resolve(["status": "denied"]); return }
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { s in
             self.startObserving()
             call.resolve(["status": Self.statusName(s)])
@@ -82,14 +99,19 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     private func startObserving() {
-        guard !observing else { return }
+        guard ABAIVariant.photos, !observing else { return }
         observing = true
         PHPhotoLibrary.shared().register(self)
     }
 
     public func photoLibraryDidChange(_ changeInstance: PHChange) {
-        cacheLock.lock(); fetchCache.removeAll(); cacheLock.unlock()
-        notifyListeners("libraryChanged", data: [:])
+        /* 系統的通知很多跟清單無關（剛給權限、iCloud 在同步、背景分析照片）。只有列過的清單真的變了才通知畫面重來 ——
+           以前每次都整個重來，第一次給權限時清單快好了又被丟掉，黑很久才出現照片 */
+        cacheLock.lock()
+        let touched = fetchCache.isEmpty || fetchCache.values.contains { changeInstance.changeDetails(for: $0) != nil }
+        if touched { fetchCache.removeAll() }
+        cacheLock.unlock()
+        if touched { notifyListeners("libraryChanged", data: [:]) }
     }
 
     // MARK: 相簿與照片
@@ -127,6 +149,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func albums(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let filter = call.getString("filter") ?? "any"
         work.async {
             var out: [[String: Any]] = []
@@ -152,6 +175,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     }
 
     @objc func assets(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let album = call.getString("album") ?? "recents"
         let filter = call.getString("filter") ?? "any"
         let offset = max(0, call.getInt("offset") ?? 0)
@@ -161,8 +185,9 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
             let end = min(r.count, offset + limit)
             var items: [[String: Any]] = []
             if offset < end {
-                for i in offset..<end {
-                    let a = r.object(at: i)
+                let page = r.objects(at: IndexSet(integersIn: offset..<end))
+                self.learnKinds(page)
+                for a in page {
                     items.append([
                         "id": a.localIdentifier,
                         "w": a.pixelWidth, "h": a.pixelHeight,
@@ -202,13 +227,35 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
         return u.contains("png") || u.contains("webp") || u.contains("gif") || u.contains("tiff")
     }
 
+    /* 每張照片的檔案類型只問系統一次（一次要好幾毫秒，相簿一頁 150 張；去背、RAW 兩個判斷共用），好幾張同時問 */
+    private struct Kind { let alpha: Bool; let raw: Bool }
+    private var kinds: [String: Kind] = [:]
+    private func kind(_ a: PHAsset) -> Kind {
+        let key = alphaKey(a)
+        cacheLock.lock(); let known = kinds[key]; cacheLock.unlock()
+        if let k = known { return k }
+        let k: Kind = autoreleasepool {
+            let res = PHAssetResource.assetResources(for: a)
+            let main = res.first(where: { $0.type == .photo }) ?? res.first(where: { $0.type == .fullSizePhoto }) ?? res.first
+            let edited = res.contains { $0.type == .fullSizePhoto || $0.type == .adjustmentData }
+            let raw = !edited && ((res.first(where: { $0.type == .photo }) ?? res.first).flatMap { UTType($0.uniformTypeIdentifier) }?.conforms(to: .rawImage) ?? false)
+            return Kind(alpha: main.map { alphaCapableType($0.uniformTypeIdentifier) } ?? false, raw: raw)
+        }
+        cacheLock.lock(); kinds[key] = k; cacheLock.unlock()
+        return k
+    }
+    private func learnKinds(_ list: [PHAsset]) {
+        cacheLock.lock(); let todo = list.filter { $0.mediaType == .image && kinds[alphaKey($0)] == nil }; cacheLock.unlock()
+        guard !todo.isEmpty else { return }
+        DispatchQueue.concurrentPerform(iterations: todo.count) { _ = self.kind(todo[$0]) }
+    }
+
     fileprivate func mayHaveAlpha(_ a: PHAsset) -> Bool {
         guard a.mediaType == .image else { return false }
         loadAlphaCache()
         cacheLock.lock(); let known = alphaCache[alphaKey(a)]; cacheLock.unlock()
         if let k = known { return k }
-        guard let r = photoResource(a) else { return false }
-        return alphaCapableType(r.uniformTypeIdentifier)
+        return kind(a).alpha
     }
 
     private func loadAlphaCache() {
@@ -314,13 +361,18 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
 
     /// 網頁：這幾張是不是去背圖（只會傳「可能透明」的那些來）
     @objc func alphaFlags(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = call.getArray("ids", String.self) ?? []
         work.async {
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
             var flags: [String: Bool] = [:]
-            fetched.enumerateObjects { a, _, _ in
-                autoreleasepool { flags[a.localIdentifier] = self.assetHasAlpha(a) }
-            }
+            /* 一般大小的同時查 4 張；很大的（1600 萬像素以上，解碼吃記憶體）一張一張來 */
+            var list: [PHAsset] = [], big: [PHAsset] = []; let lock = NSLock()
+            fetched.enumerateObjects { a, _, _ in if a.pixelWidth * a.pixelHeight > 16_000_000 { big.append(a) } else { list.append(a) } }
+            let look = { (a: PHAsset) in autoreleasepool { let f = self.assetHasAlpha(a); lock.lock(); flags[a.localIdentifier] = f; lock.unlock() } }
+            let lanes = min(4, list.count)
+            if lanes > 0 { DispatchQueue.concurrentPerform(iterations: lanes) { n in for i in stride(from: n, to: list.count, by: lanes) { look(list[i]) } } }
+            big.forEach(look)
             for id in ids where flags[id] == nil { flags[id] = false }
             self.saveAlphaCache()
             call.resolve(["flags": flags])
@@ -332,6 +384,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     /// 低優先度、一張一張做，不搶畫面；沒有相簿權限就什麼都不做（不會跳詢問）。
     private var warming = false
     @objc func warmAlpha(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let limit = max(1, min(3000, call.getInt("limit") ?? 800))
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else { call.resolve(["checked": 0]); return }
@@ -370,14 +423,12 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     /// 匯出用的是「目前版本」（exportPhoto 的 version = .current）：在「照片」App 編輯過的 RAW，匯出的是編輯後的 JPEG ——
     /// 判斷要跟實際拿到的一致，不然會先顯示「正在解析RAW」、拿到的卻是一般照片
     fileprivate func importsAsRaw(_ a: PHAsset) -> Bool {
-        let res = PHAssetResource.assetResources(for: a)
-        if res.contains(where: { $0.type == .fullSizePhoto || $0.type == .adjustmentData }) { return false }
-        guard let r = res.first(where: { $0.type == .photo }) ?? res.first, let t = UTType(r.uniformTypeIdentifier) else { return false }
-        return t.conforms(to: .rawImage)
+        kind(a).raw
     }
 
     /// rawIds({ ids }) → { raw: [id] }：其中哪幾張導入時是 RAW（只看檔案類型與有沒有編輯過，很快）
     @objc func rawIds(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
         work.async {
             var out: [String] = []
@@ -391,6 +442,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     /// rawHero({ id, size }) → { path }：RAW 照片導入過場用的預覽，用編輯器同一套 RAW 引擎沖（無銳化、同樣的明暗），
     /// 飛的時候看到的就是進編輯後的樣子。不用等整張匯出：直接從相簿讀 RAW 檔到暫存、沖長邊 size 的一張。不是 RAW 回 {}
     @objc func rawHero(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let id = call.getString("id") ?? ""
         let size = CGFloat(max(256, min(2048, call.getInt("size") ?? 1024)))
         work.async {
@@ -408,7 +460,16 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
         }
     }
 
+    /// 系統給的縮圖常常比要的大一倍（每張多佔 3～4 倍記憶體）：縮到短邊剛好是要的大小。導入過場用的大圖不動
+    private static func fit(_ img: UIImage, _ size: Int) -> UIImage {
+        let w = img.size.width * img.scale, h = img.size.height * img.scale, k = CGFloat(size) / max(1, min(w, h))
+        guard size <= 512, k < 0.95 else { return img }
+        let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.opaque = true; f.preferredRange = .standard
+        let s = CGSize(width: (w * k).rounded(), height: (h * k).rounded())
+        return UIGraphicsImageRenderer(size: s, format: f).image { c in c.cgContext.interpolationQuality = .high; img.draw(in: CGRect(origin: .zero, size: s)) }
+    }
     @objc func thumbs(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
         let size = max(64, min(1024, call.getInt("size") ?? 360))
         /* 導入過場用的大縮圖：RAW 照片不給（Apple 沖的預覽有銳化，跟編輯器裡我們沖的無銳化版本不一樣，換過去會跳一下） */
@@ -440,9 +501,11 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
                 group.enter()
                 let finish: (UIImage?) -> Void = { img in
                     defer { group.leave() }
-                    guard let img = img, let data = img.jpegData(compressionQuality: 0.82) else { return }
+                    guard let img = img, let data = Self.fit(img, size).jpegData(compressionQuality: 0.82) else { return }
                     try? data.write(to: url)
                     lock.lock(); out.append(["id": id, "path": url.path]); lock.unlock()
+                    /* 好一張先送一張：同一批裡有張要從 iCloud 下載，別張不用等它 */
+                    self.notifyListeners("thumb", data: ["id": id, "path": url.path, "size": size])
                 }
                 request(a, network: false) { img in
                     if img != nil { finish(img) } else { request(a, network: true, done: finish) }
@@ -455,6 +518,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     // MARK: 匯出原檔
 
     @objc func export(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         let ids = (call.getArray("ids") as? [String]) ?? []
         work.async {
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
@@ -563,6 +627,7 @@ public class PhotoLibraryPlugin: CAPPlugin, CAPBridgedPlugin, PHPhotoLibraryChan
     // MARK: 權限相關
 
     @objc func manageLimited(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         DispatchQueue.main.async {
             guard let vc = self.bridge?.viewController else { call.resolve(); return }
             self.startObserving()

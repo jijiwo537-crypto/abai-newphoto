@@ -1,7 +1,7 @@
-import fs from 'node:fs';import ts from 'typescript';
+import fs from 'node:fs';import {fileURLToPath} from 'node:url';import {build} from 'esbuild';
 /* 產生選取框像素檢查頁。跑法：bash tests/webkit/selection-frame.sh */
 const out=process.argv[2];
-const js=ts.transpileModule(fs.readFileSync(new URL('../../utils/selectionFrame.ts',import.meta.url),'utf8'),{compilerOptions:{module:'ESNext',target:'ES2022'}}).outputText.replace(/export const/g,'const');
+const js=(await build({entryPoints:[fileURLToPath(new URL('../../utils/selectionFrame.ts',import.meta.url))],bundle:true,write:false,format:'esm',platform:'neutral'})).outputFiles[0].text.replace(/export \{[\s\S]*?\};/,'');
 fs.writeFileSync(out,`<!doctype html><meta name=viewport content="width=device-width"><body style="margin:0;background:#000"><script>${js}
 window.R=[];const N='http://www.w3.org/2000/svg';
 const mk=(kind,i,x,y,w,h,z)=>{const host=document.createElement('div');host.style.cssText='position:absolute;left:0;top:0;zoom:'+z;const s=document.createElementNS(N,'svg'),r=document.createElementNS(N,'rect');s.append(r);host.append(s);document.body.append(host);r.setAttribute('fill','none');r.setAttribute('stroke','#fff');

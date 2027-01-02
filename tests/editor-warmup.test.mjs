@@ -73,3 +73,19 @@ test('不規則慢幀能逐件預熱，逾時仍要避開手勢和同一幀才�
   await Promise.all([a, b]);
   tick(45);
 });
+
+test('馬上要用的排到最前面，其餘照原本順序', async t => {
+  const saved = [globalThis.window, globalThis.requestAnimationFrame];
+  const { editorTurn, editorQueue } = await loadUtility('editorWarmup');
+  const frames = [], order = [];
+  globalThis.window = new EventTarget();
+  globalThis.requestAnimationFrame = cb => frames.push(cb);
+  t.after(() => { [globalThis.window, globalThis.requestAnimationFrame] = saved; });
+  let time = performance.now();
+  const jobs = [editorTurn().then(() => order.push('濾鏡')), editorTurn().then(() => order.push('特效')), editorTurn(() => false, true).then(() => order.push('遮色片'))];
+  assert.equal(editorQueue().waiting, 3);
+  for (let i = 0; i < 40 && order.length < 3; i++) { frames.shift()?.(time += 17); await new Promise(r => setTimeout(r, 2)); }
+  assert.deepEqual(order, ['遮色片', '濾鏡', '特效']);
+  await Promise.all(jobs);
+  frames.shift()?.(time += 17);
+});

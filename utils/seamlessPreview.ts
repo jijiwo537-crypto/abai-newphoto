@@ -3,7 +3,7 @@ import { seamGeometry, seamImageTransform, type SeamPhoto, type SeamRect } from 
 import { configureWebglWide, get2dWide } from './colorSpace';
 import { seamPixelsInWorker, seamPixelStats, smallPixels, stripPixels } from './seamPixels';
 export type SeamTexture = { image: CanvasImageSource; width: number; height: number } | null;
-export type SeamView = { width:number;height:number;xx:number;xy:number;x0:number;yx:number;yy:number;y0:number;isolated?:boolean;sealEdges?:boolean;radii?:number[];dims?:number[];crops?:{tx:number;ty:number;scale:number;angle:number}[];viewport?:number[];clip?:number[];clipGuard?:[number,number];other?:{xx:number;xy:number;x0:number;yx:number;yy:number;y0:number;clip:number[]} };
+export type SeamView = { /** 拆圖層用：skip＝除了這一格以外的樣子；only＝只要這一格佔的範圍（白色，透明度＝它的份量） */skip?:number;only?:number;width:number;height:number;xx:number;xy:number;x0:number;yx:number;yy:number;y0:number;isolated?:boolean;sealEdges?:boolean;radii?:number[];dims?:number[];crops?:{tx:number;ty:number;scale:number;angle:number}[];viewport?:number[];clip?:number[];clipGuard?:[number,number];other?:{xx:number;xy:number;x0:number;yx:number;yy:number;y0:number;clip:number[]} };
 
 /**
  * 原尺寸的來源貼圖加上實體像素的 viewport 繪製。融合只改 uniform；拖動和靜止用一模一樣的畫質路線
@@ -116,6 +116,12 @@ class SeamGpu {
       // the per-pixel owner branch, where neighbouring corner fragments would
       // obtain undefined edge widths.
       float roundCoverage=1.;
+      // 只要這一格的形狀（一般佈局）：直的邊照實際蓋住幾分之幾個像素算，跟平常兩倍密度縮下來的柔邊一樣
+      if(isolated&&only==${i}){
+        vec2 q=clamp(min(raw-b.xy,b.xy+b.zw-raw)/aa+.5,0.,1.);coverage=q.x*q.y;
+        if(radius${i}>0.){vec2 v=abs(raw-(b.xy+b.zw*.5))-(b.zw*.5-radius${i});float sd=length(max(v,vec2(0.)))+min(max(v.x,v.y),0.)-radius${i};coverage=1.-smoothstep(-aa*.5,aa*.5,sd);}
+        sum=vec3(coverage);
+      }
       if(isolated&&radius${i}>0.){vec2 q=abs(p-(b.xy+b.zw*.5))-(b.zw*.5-radius${i});float sd=length(max(q,vec2(0.)))+min(max(q.x,q.y),0.)-radius${i};roundCoverage=1.-smoothstep(-aa*.5,aa*.5,sd);}
       if(!fused?owner==${i}:(p.x>=b.x&&p.y>=b.y&&p.x<=b.x+b.z&&p.y<=b.y+b.w)){
         float wx=(e.x>0.?smoothstep(b.x,b.x+2.*e.x,p.x):1.)*(e.z>0.?1.-smoothstep(b.x+b.z-2.*e.z,b.x+b.z,p.x):1.);
@@ -138,18 +144,18 @@ class SeamGpu {
         // averaging brightens mixed photo edges and makes the whole seam feel washed
         // out; keep encoded, color-managed RGB and only blend inside the feather band.
         vec3 rgb=encoded*a+vec3(18./255.)*(1.-a);
-        float weight=wx*wy;
+        float weight=wx*wy;if(skip==${i}||only>=0){rgb=vec3(1.);linearSource=vec3(1.);a=1.;}
         if(isolated){
           // Real gaps/rounded corners; straight cell edges have one owner.
           vec4 bounds=limits${i};bool inside=all(greaterThanEqual(p,bounds.xy))&&all(lessThan(p,bounds.zw));
           if(!inside&&!sealEdges)weight=0.;
-          weight*=roundCoverage;
+          weight*=roundCoverage;if(skip==${i}||only>=0)weight=0.;
           sum+=linearSource*a*weight;coverage+=a*weight;
-        }else{sum+=rgb*weight;coverage+=weight;}
+        }else{total+=weight;if(skip==${i}||only>=0&&only!=${i})weight=0.;sum+=rgb*weight;coverage+=weight;}
       }
     }`).join('\n');
     const fs=shader(gl.FRAGMENT_SHADER,`#version 300 es
-      precision highp float;in vec2 uv;out vec4 color;uniform vec2 size;uniform vec3 viewX;uniform vec3 viewY;uniform vec2 pixels;uniform bool fused;uniform bool isolated;uniform bool sealEdges;
+      precision highp float;in vec2 uv;out vec4 color;uniform vec2 size;uniform vec3 viewX;uniform vec3 viewY;uniform vec2 pixels;uniform bool fused;uniform bool isolated;uniform bool sealEdges;uniform int skip;uniform int only;
       uniform bool zones;uniform bool second;uniform vec4 clip;uniform vec4 otherClip;uniform vec2 clipGuard;uniform vec3 otherX;uniform vec3 otherY;
       ${uniforms}
       vec3 toP3(vec3 v){vec3 linear=mix(v/12.92,pow((v+.055)/1.055,vec3(2.4)),step(vec3(.04045),v));
@@ -165,16 +171,16 @@ class SeamGpu {
         bool guardB=second&&all(greaterThanEqual(uv,otherClip.xy-clipGuard))&&all(lessThanEqual(uv,otherClip.zw+clipGuard));
         if(zones&&!guardA&&!guardB){color=vec4(0.);return;}
         vec3 vx=zones&&!a&&b?otherX:viewX,vy=zones&&!a&&b?otherY:viewY;
-        vec2 p=clamp(vec2(dot(uv,vx.xy)+vx.z,dot(uv,vy.xy)+vy.z),vec2(.00001),size-vec2(.00001));
+        vec2 raw=vec2(dot(uv,vx.xy)+vx.z,dot(uv,vy.xy)+vy.z),p=clamp(raw,vec2(.00001),size-vec2(.00001));
         // One framebuffer pixel step in layout space (uv spans the viewport).
         vec2 dpx=vec2(vx.x,vy.x)/pixels.x,dpy=vec2(vx.y,vy.y)/pixels.y;float aa=max(length(dpx),length(dpy));
         float nearest=1.e30;int owner=-1;if(!fused){${owners}}
-        vec3 sum=vec3(0.);float coverage=0.;${layers}
+        vec3 sum=vec3(0.);float coverage=0.,total=0.;${layers}
         // T-junctions and antialiased cell bands can contribute a coverage
         // sum slightly above one. Clamp only output alpha; clamping the RGB
         // divisor changes image tone as the fusion width moves.
         float divisor=isolated?max(.000001,min(1.,coverage)):max(.000001,coverage);
-        color=vec4(isolated?toEncoded(sum/divisor):sum/divisor,isolated?min(1.,coverage):1.);}`);
+        color=vec4(isolated?toEncoded(sum/divisor):sum/divisor,isolated?min(1.,coverage):only>=0?coverage/max(.000001,total):skip>=0?(coverage>.0005?1.:0.):1.);}`);
     p=gl.createProgram()!;gl.attachShader(p,vs);gl.attachShader(p,fs);gl.linkProgram(p);gl.deleteShader(vs);gl.deleteShader(fs);
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p)||'Program');
     this.programs.set(count,p);return p;
@@ -210,6 +216,7 @@ class SeamGpu {
     const loc=gl.getAttribLocation(p,'position');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
     gl.uniform2f(uniform('size'),w,h);gl.uniform2f(uniform('pixels'),target.width,target.height);
     gl.uniform1i(uniform('fused'),amount>=0?1:0);
+    gl.uniform1i(uniform('skip'),view.skip??-1);gl.uniform1i(uniform('only'),view.only??-1);
     gl.uniform1i(uniform('isolated'),view.isolated?1:0);
     gl.uniform1i(uniform('sealEdges'),view.sealEdges?1:0);
     gl.uniform3f(uniform('viewX'),view.xx,view.xy,view.x0);gl.uniform3f(uniform('viewY'),view.yx,view.yy,view.y0);

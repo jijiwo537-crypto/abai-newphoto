@@ -120,7 +120,7 @@ export const alphaNow = (src: string): boolean | null => {
   const known = alphaBySrc.get(src);
   if (known !== undefined) return known;
   const im = new Image(); im.src = src;
-  if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); alphaBySrc.set(src, v); return v; }
+  if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); alphaBySrc.set(src, v); im.removeAttribute('src'); return v; }
   return null;
 };
 

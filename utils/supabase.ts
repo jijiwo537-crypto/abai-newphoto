@@ -27,6 +27,7 @@
  * 使用者「尚未設定」，其他功能照常用。
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { IS_QA_APP } from './appVariant';
 
 /* 預設值。要換專案的話改這兩行就好。 */
 const DEFAULT_URL = 'https://jckvrssjsvkvtbelxnco.supabase.co';
@@ -42,7 +43,8 @@ const publishableKey =
   clean(env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || env.VITE_SUPABASE_KEY) ||
   DEFAULT_PUBLISHABLE_KEY;
 
-export const isAuthReady = !!(url && publishableKey);
+/* 獨立測試 App 不登入：不會碰到使用者的帳號，也不會有登入回跳 */
+export const isAuthReady = !IS_QA_APP && !!(url && publishableKey);
 
 /* 萬一有人把 service_role 貼進前端，開發時就在主控台大聲喊一次。
    （新版叫 sb_secret_...，舊版的 JWT 裡會寫 "role":"service_role"） */

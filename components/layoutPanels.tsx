@@ -1,8 +1,9 @@
+import { editorTurn } from '../utils/editorWarmup';
 /* 從 components/GridLayoutTool.tsx 原封搬出的頂層純邏輯（R32 第三步，工具自動挑選：沒有畫面、沒有 React），原文一字不改 */
 import { isFancyKind, fancyCanRandom, fancyHasParams, fancyPack, FANCY_PARAM, FANCY_SIZE_DEFAULT, fancyHasJit, fancyJitDefault } from '../utils/fancyShapes';
 import { isScoreKind, scoreCanRandom } from '../utils/scoreShapes';
 import { swatchEdge } from '../utils/swatch';
-import { scoreRandomFeedback, SCORE_RANDOM_BTN } from '../utils/scoreFeedback';
+import { scoreRandomFeedback, CROSS_RANDOM_BTN } from '../utils/scoreFeedback';
 import { BUBBLE_KINDS } from '../utils/bubbleShapes';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { TEXT_SHADOW_DEFAULTS } from '../utils/textDeco';
@@ -121,6 +122,19 @@ export const warmGlyphIconsWhenIdle = () => {
   })();
 };
 export let fontLabelMeasure: CanvasRenderingContext2D | null = null;
+/* 一百七十幾個字體名稱的寬度：第一次打開文字頁現場量要 90ms（12/30 WebKit 實測）→ 量過就記著，而且先趁空檔量好 */
+const fontLabelWidths = new Map<string, number>();
+const fontLabelWidth = (family: string, label: string) => {
+  const key = family + '|' + label; let w = fontLabelWidths.get(key);
+  if (w === undefined) { const c = fontLabelMeasure || (fontLabelMeasure = document.createElement('canvas').getContext('2d')); if (!c) return 0; c.font = `700 9px ${family}`; w = c.measureText(label).width; fontLabelWidths.set(key, w); }
+  return w;
+};
+let fontLabelsWarm = false;
+export async function warmFontLabels() {
+  if (fontLabelsWarm) return; fontLabelsWarm = true;
+  const family = getComputedStyle(document.body).fontFamily;
+  for (let i = 0; i < FONTS.length; i += 12) { await editorTurn(); for (const f of FONTS.slice(i, i + 12)) fontLabelWidth(family, f.label); }
+}
 /* React.memo：選字體、換分頁時只有狀態真的變了的那一兩顆重畫（不是一百多顆全部重畫） */
 export const FontCard = React.memo<{
   font: { name: string; label: string; category: FontCategory };
@@ -154,10 +168,8 @@ export const FontCard = React.memo<{
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return;
     const avail = el.clientWidth - 12;
-    const c = fontLabelMeasure || (fontLabelMeasure = document.createElement('canvas').getContext('2d'));
-    if (!c || avail <= 0) return;
-    c.font = `700 9px ${getComputedStyle(el).fontFamily}`;
-    const w = c.measureText(font.label).width;
+    if (avail <= 0) return;
+    const w = fontLabelWidth(getComputedStyle(el).fontFamily, font.label);
     setLabelPx(w > avail ? Math.max(6, Math.floor(9 * avail / w * 10) / 10) : 9);
   }, [font.label]);
 
@@ -823,7 +835,7 @@ export const ShapeEditorPanel: React.FC<{
                             };
                             return <div className="px-2 w-full space-y-4" style={{ order: 0 }}>
                               {fancyCanRandom(kind) && <button onClick={(e) => { scoreRandomFeedback(e.currentTarget); set({ seed: 1 + Math.floor(Math.random() * (P ? 999998 : 1e9)) }); }}
-                                className={SCORE_RANDOM_BTN}>隨機排列</button>}
+                                className={CROSS_RANDOM_BTN}>隨機排列</button>}
                               {P && slider('數量', cnt, P.count[0], P.count[1], (v: number) => set({ count: Math.round(v) }))}
                               {box && slider('大小', sz, 0, 100, (v: number) => set({ size: Math.round(v) }))}
                               {hasJit && slider('隨機大小', jit, 0, 100, (v: number) => set({ jit: Math.round(v) }))}
@@ -831,7 +843,7 @@ export const ShapeEditorPanel: React.FC<{
                           })()}
                           {scoreCanRandom(layer.shape) && <div className="px-2 order-1 w-full">
             <button onClick={(e) => { scoreRandomFeedback(e.currentTarget); onChange({ scoreSeed: 1 + Math.floor(Math.random() * 1e9) } as any); }}
-              className={SCORE_RANDOM_BTN}>
+              className={CROSS_RANDOM_BTN}>
               隨機音符
             </button>
           </div>}

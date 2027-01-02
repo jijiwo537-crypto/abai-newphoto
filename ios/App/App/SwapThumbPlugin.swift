@@ -67,6 +67,8 @@ final class ABAISwapThumbView: UIView {
     var onGone: (() -> Void)?
     /// 測試用：畫了幾格、兩格之間最久隔多久、從哪時開始
     private(set) var ticks = 0, slowest: CFTimeInterval = 0, began: CFTimeInterval = 0, lasted: CFTimeInterval = 0, peak: CGFloat = 0
+    /// 測試用：哪幾格慢了（拿起後第幾毫秒、隔了多久）
+    private(set) var hitches: [[Double]] = []
     var over = false { didSet { scale.target = over ? 0.9 : 1; alphaSpring.target = over ? 0.8 : 1 } }
 
     init(image: UIImage, size: CGFloat) {
@@ -77,8 +79,6 @@ final class ABAISwapThumbView: UIView {
         picture.layer.borderColor = UIColor.white.cgColor; picture.layer.borderWidth = 2
         /* 旋轉時邊緣要平滑 */
         picture.layer.allowsEdgeAntialiasing = true; layer.allowsEdgeAntialiasing = true
-        layer.shadowColor = UIColor.black.cgColor; layer.shadowOpacity = 0.34; layer.shadowRadius = 9; layer.shadowOffset = CGSize(width: 0, height: 5)
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: 8).cgPath
         addSubview(picture)
     }
     required init?(coder: NSCoder) { nil }
@@ -100,7 +100,7 @@ final class ABAISwapThumbView: UIView {
     }
     fileprivate func tick(_ l: CADisplayLink) {
         let now = l.targetTimestamp, dt = last > 0 ? min(1.0 / 20, now - last) : l.duration
-        if last > 0 { slowest = max(slowest, now - last) }; last = now; ticks += 1
+        if last > 0 { slowest = max(slowest, now - last); if now - last > 0.012, hitches.count < 60 { hitches.append([(CACurrentMediaTime() - began) * 1000, (now - last) * 1000]) } }; last = now; ticks += 1
         if let (how, t0, s0, a0) = ending {
             /* 放開：停在原地。換成功＝快速縮進照片裡；沒換＝慢一點點，縮小淡出 */
             let p = min(1, CGFloat((CACurrentMediaTime() - t0) / (how == .swap ? 0.09 : 0.14))), e = 1 - pow(1 - p, 3)
@@ -127,6 +127,7 @@ public class SwapThumbPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "SwapThumbPlugin"
     public let jsName = "ABAISwapThumb"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "watch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "begin", returnType: CAPPluginReturnPromise),
@@ -152,6 +153,8 @@ public class SwapThumbPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// 拼圖打開時先裝好（手指已經按著才裝就收不到了），關掉時拿掉
+    /// 網頁端先問「在不在」才會用這個外掛（見 nativeBridge 的 nativePlugin）；沒有這個回應就會一直退回網頁畫
+    @objc func available(_ call: CAPPluginCall) { call.resolve(["available": true]) }
     @objc func watch(_ call: CAPPluginCall) {
         let on = call.getBool("on") ?? true
         DispatchQueue.main.async {
@@ -186,7 +189,7 @@ public class SwapThumbPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             v.onGone = { [weak self, weak v] in
                 guard let self, let v else { return }
-                self.record = ["ticks": v.ticks, "ms": v.lasted * 1000, "slowest": v.slowest * 1000, "peak": Double(v.peak), "tracked": self.tracked, "maxHz": UIScreen.main.maximumFramesPerSecond]
+                self.record = ["ticks": v.ticks, "ms": v.lasted * 1000, "slowest": v.slowest * 1000, "peak": Double(v.peak), "tracked": self.tracked, "hitches": v.hitches, "work": MainGapProbe.shared.since(v.began), "maxHz": UIScreen.main.maximumFramesPerSecond]
                 if self.thumb === v { self.thumb = nil }
             }
             win.addSubview(v); self.thumb = v; v.start()

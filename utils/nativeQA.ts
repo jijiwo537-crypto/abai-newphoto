@@ -1,4 +1,9 @@
 import { shellSteps } from "./nativeQAShell";
+import { zoomSteps } from "./nativeQAZoom";
+import { rareSteps } from "./nativeQARare";
+import { dotSteps } from "./nativeQADot";
+import { QA_BACKUP, isProtect, protectOrder, selectsStep } from "./qaProtect";
+import { IS_QA_APP } from "./appVariant";   // 獨立測試 App 裡沒有使用者的作品，留下的草稿都是測試自己的
 import { crosspageSteps, snapSpeedCheck, swapLiftCheck } from "./nativeQACrosspage";
 /* iOS 模擬器自動測試（對應 ios/App/App/QAPlugin.swift、.github/workflows/ios.yml）。
  *
@@ -44,7 +49,7 @@ const NAT_FLAGS = ['abaiNativeCollage', 'abaiNativeCollageGlobal', 'abaiNativeCo
 let NAT_MODE: '0' | '1' = '1';
 const natRestore = () => { try { for (const k of NAT_FLAGS) localStorage.setItem(k, NAT_MODE); localStorage.setItem('abaiqa:natSet', String(Date.now())); } catch { /* 無痕 */ } };
 
-export const QA_RULES_VERSION = 21;
+export const QA_RULES_VERSION = 22;
 /** 這一版只跑這幾項（找閃退原因用）；過了 until 自動恢復整套 */
 const QA_FOCUS: { only: string[]; until: string } = { only: [], until: '2026-12-06T00:00:00+08:00' };
 let crumbsBetween: (t0: number, t1: number) => string[] = () => [];
@@ -773,8 +778,10 @@ const QA_TOOL_OF: [RegExp, string[], string[]][] = [
   [/^(deepBeauty|transferNative)$/, [C + 'BeautyStudio.tsx'], CORE],
   [/^(deepMatch|matchSameAsPreview|capMatch)$/, [C + 'ColorMatchStudio.tsx'], CORE],
   [/^(art|deepArt|artSameAsPreview)$/, [C + 'ArtStudio.tsx'], CORE],
-  [/^(dot|dotLine|dotSameAsPreview)$/, [C + 'DotArtStudio.tsx'], CORE],
-  [/^camera/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
+  [/^zoomFeel-edit$/, [C + 'ImageEditor.tsx'], CORE], [/^zoomFeel-beauty$/, [C + 'BeautyStudio.tsx'], CORE], [/^zoomFeel-match$/, [C + 'ColorMatchStudio.tsx'], CORE],
+  [/^zoomFeel-art$/, [C + 'ArtStudio.tsx'], CORE], [/^zoomFeel-dot$/, [C + 'DotArtStudio.tsx'], CORE], [/^zoomHero$/, [C + 'ImageEditor.tsx', C + 'BeautyStudio.tsx', C + 'ColorMatchStudio.tsx'], CORE],
+  [/^(dot|dotLine|dotSameAsPreview|dotPages)$/, [C + 'DotArtStudio.tsx', 'utils/dotLayout.ts'], CORE],
+  [/^(camera|camGlass)/, [C + 'CameraInterface.tsx'], ['core', 'camera']],
   [/^frameCrisp$/, [C + 'CollageTool.tsx', C + 'GridLayoutTool.tsx'], ['core', 'layer']],
   /* 12/22：創意拼圖整張改由原生照片層畫 → 那一組原生程式改了也要重跑 */
   [/^(collage|creative|tuneCollage|fxAfterTuneCollage|deepCollage|rawAndVideoStress-collage|video$|realVideoCollage|nativeComposeAudit|nativeComposeAnim|globalTileAudit)/, [C + 'CollageTool.tsx'], ['core', 'video', 'layer']],
@@ -813,7 +820,9 @@ async function scenarioPro(run: string) {
   }
   if (!/qa(Backup|Restore)UserData/.test(run)) {
     for (let k = 0; k < 8 && typeof (window as any).__abaiQAResume !== 'function'; k++) await sleep(500);
-    if (typeof (window as any).__abaiQAResume === 'function' && !r29 && proLoad()?.run !== run) {
+    /* 12/28 使用者：「之後都不用問我手機上的專案存好了沒，現在都是測試版，你可以隨意覆蓋」→ 名字帶 -over 的這一輪不停下來：
+       照下面那段先接回、存成草稿（不刪東西），存不進去（專案滿了）才放棄 */
+    if (typeof (window as any).__abaiQAResume === 'function' && !r29 && proLoad()?.run !== run && !run.includes('-over') && !IS_QA_APP) {
       /* 12/24：手機上有一份還沒存的編輯，不是這一輪測試留下的 → 可能是使用者的。以前會「接回再存」，那次專案滿 18 個存不進去、
          測試又照跑，最後用「不儲存」離開，把使用者的草稿清掉了。現在什麼都不按、整輪不跑，留給使用者自己決定 */
       const why = '手機上有一份還沒存的編輯（不是測試留下的）：整輪沒有跑，也沒有動它。請先在 App 裡存好或放棄，再重跑';
@@ -836,13 +845,17 @@ async function scenarioPro(run: string) {
   if (!st || st.run !== run) {
     st = { run, rounds, idx: 0, current: null, results: [], roundMem: {}, startMB: await memMB(), projects: await projectIds(), began: Date.now() };
     note(`開始，共 ${rounds} 輪；可用記憶體 ${st.startMB}MB`);
-  } else if (st.current && st.current.id === 'webKillReload' && r29) {
+  } else if (st.current && (st.current.id === 'webKillReload' || st.current.id === 'webKillCrosspage') && r29) {
     /* R29 後半：這次重新載入是測項自己要求的，不算閃退，改成驗收重載後的狀態 */
     const c = st.current; const lines: string[] = []; let ok = true;
     const g1 = r29.loads === 1; if (!g1) ok = false; lines.push(`${g1 ? '✓' : '✗'} 網頁程序被關掉後重新載入 ${r29.loads} 次（要剛好 1 次、不連續重載）`);
     const g2 = !r29.editorOpen; if (!g2) ok = false; lines.push(`${g2 ? '✓' : '✗'} 重載後停在首頁，沒有自動跳進編輯器（自動開同一份草稿可能再閃退）`);
     const g3 = !!r29.prompt; if (!g3) ok = false; lines.push(`${g3 ? '✓' : '✗'} 有問「要繼續上次的編輯嗎？」`);
-    try {
+    try { const qa = await nativePlugin<any>('ABAIQA'); const k = await qa?.killReport?.();
+      if (k) { const g5 = k.before > 0 && k.left === 0; if (!g5) ok = false; const back = (k.rows as number[][]).filter(v => v[1] > 0).slice(-1)[0];
+        lines.push(`${g5 ? '✓' : '✗'} 關掉前掛著 ${k.before} 塊原生按鈕，網頁一重新開始剩 ${k.left} 塊（要 0）；之後的變化 ${(k.rows as number[][]).map(v => `${v[0]}毫秒:${v[1]}`).join('→')}${back ? '' : '（沒有再出現）'}`); }
+    } catch (e: any) { ok = false; lines.push(`✗ 讀原生紀錄出錯：${String(e?.message ?? e)}`); }
+    if (!r29.cross) try {
       const T = await import('./toolDraft'); const d: any = T.hasDraft() ? await Promise.race([T.loadDraft(), sleep(20000).then(() => null)]) : null;
       const exp = JSON.stringify(d?.state ?? {}).match(/"exposure":(-?\d+(\.\d+)?)/)?.[1];
       const g4 = exp !== undefined && Math.abs(+exp - r29.exposure) < 0.5; if (!g4) ok = false;
@@ -1792,7 +1805,7 @@ async function scenarioPro(run: string) {
   const hdJudge = async (label: string, name: string, lines: string[]) => {
     const a = `${name}-held~hd`, b = `${name}-settled~hd`; if (!hdKeys.delete(a) || !hdKeys.delete(b)) return true;
     try {
-      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number; dx?: number; dy?: number; gain?: number };
+      const s = await (heldApi as any).screenSharp({ a, b }) as { ratio: number; tiles: number; all: number; dx?: number; dy?: number; gain?: number; why?: string };
       if (s.tiles < 3) { lines.push(`（清晰度 ${label}：這一塊沒有紋理，不能比）`); return true; }
       /* 整張錯開：按著／放手、網頁／原生換手時照片都不能動，1 個像素都不行（使用者：「位置也小幅度的改變了的感覺」） */
       const moved = !!(s.dx || s.dy), at = moved ? `；✗ 整張錯開 (${s.dx},${s.dy}) 像素（挪回去差少 ${Math.round((s.gain ?? 0) * 100)}%）` : '；位置一樣';
@@ -1803,7 +1816,7 @@ async function scenarioPro(run: string) {
       /* 12/25：系統快照拍網頁那層會變糊或變利（同一版：真螢幕 89～118% 全過，快照卻量到 121～135%）→ 快照時這個比較只記錄，要真螢幕才判 */
       const snap = web && !hdReal, good = !moved && (big || snap || (s.ratio >= lo && s.ratio <= hi));
       if (hostRec() && !name.includes('-stop')) { lines.push(`（清晰度、位置由 Mac 看真螢幕判定：${name}；系統快照 ${Math.round(s.ratio * 100)}%${at.replace('✗ ', '')}，只供參考）`); return true; }
-      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : snap ? '系統快照拍不準網頁那層，只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}`);
+      lines.push(`${good ? '✓' : '✗'} ${web ? '網頁跟原生' : '按著跟放手'}一樣清楚、位置一樣（${label}）：${web ? '網頁是原生' : '按著是放手'}的 ${Math.round(s.ratio * 100)}%（${big ? '放大看只記錄' : snap ? '系統快照拍不準網頁那層，只記錄' : `要 ${Math.round(lo * 100)}～${Math.round(hi * 100)}%`}，比了 ${s.tiles} 塊，${hdReal ? '真螢幕' : '系統快照'}）${at}${good || !s.why ? '' : `；〔${s.why}〕`}`);
       return good;
     } catch (e: any) { lines.push(`（清晰度 ${label}：比對失敗 ${String(e?.message ?? e)}）`); return true; }
   };
@@ -1917,11 +1930,15 @@ async function scenarioPro(run: string) {
   };
   /* 12/22 真螢幕錄影的共用工具。系統要使用者在手機上按一次「錄製螢幕」：整輪一開始先問好，之後每一項直接用；沒問到就最多等 15 秒。
      __abaiRecKeep＝後面還有要錄影的項目，系統的錄影先不停（停了再開可能又跳詢問） */
-  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|creativePinchFilm|editCollagePinchFilm|crossReal)$/;
+  const REC_ITEMS = /^(collageOverlaySwap|collageGlassSwap|collageMotionLeave|collageSwitch|collageOneLayer|creativePinchFilm|editCollagePinchFilm|crossReal|crossRatioRide|crossMenuFilm)$/;
   const recKeep = () => !!(window as any).__abaiRecKeep || !!(window as any).__abaiReal;
-  const recBegin = async (qr: any) => { const r = await Promise.race([Promise.resolve(qr?.recStart?.({ keepOld: true })).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean } | null; return !!r?.ok; };
+  let recWhy = '';
+  let recDenied = false;   // 這一輪開頭問「錄製螢幕」沒有等到允許
+  const recBegin = async (qr: any) => { const r = await Promise.race([Promise.resolve(qr?.recStart?.({ keepOld: true })).catch(() => null), sleep(15000).then(() => null)]) as { ok?: boolean; why?: string } | null; recWhy = r?.ok ? '' : r?.why || '等不到允許'; return !!r?.ok; };
   const recEnd = async (qr: any, label: string, more: object = {}) => await Promise.race([Promise.resolve(qr?.recStop?.({ label, keep: recKeep(), ...more })).catch(() => null), sleep(45000).then(() => null)]) as any;
   const recArea = (el: Element) => { const r = el.getBoundingClientRect(), x = Math.max(0, r.left), y = Math.max(0, r.top); return { sw: window.innerWidth, x, y, w: Math.min(window.innerWidth, r.right) - x, h: Math.min(window.innerHeight, r.bottom) - y }; };
+  /** 真螢幕每一格只能看到一張拼圖（外框是完整長方形）。照片、色塊大小差一格就會變十字形 */
+  const recOneBox = (v: any) => { const d = (v?.doubles ?? []) as any[], n = v?.boxed ?? 0; return { ok: n > 20 && !d.length, text: `真螢幕逐格看外框 ${n} 格：疊出兩張、照片超出來 ${d.length} 格${d.slice(0, 6).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}${d.filter((_, i) => i % Math.ceil(d.length / 6) === 0).map(x => `〔${x.i}：空角 ${x.empty}、外框 ${x.box}／${x.size}、底 ${x.bg}、四角 ${x.corners}、橫 ${x.rows}、直 ${x.cols}〕`).join('')}` }; };
   /** 局部一閃：畫面本來沒在動時，一塊都不能閃；過場移動中，網點、條紋剛好移半格也會像一閃，佔到 12% 以上才算（整層不見是 5% 以上的大塊，另外由整張比對抓）。
       guides＝這一項會拖東西：對齊時本來就會短暫出現一條貫穿畫布的虛線（只有一塊寬、很多塊長），不算閃 */
   const recFlashes = (v: any, guides = false) => {
@@ -2370,12 +2387,12 @@ async function scenarioPro(run: string) {
       if (rapid) {
         /* 12/7 實機清單「創意拼圖連按柔光閃退」：使用者是快速連按，不是一個一個等。柔光 ↔ 原始 每 0.15 秒切一次（20 下），
            再前 8 個特效每 0.3 秒換一個（兩輪）；每一段後記可用記憶體，閃退時最後的足跡會停在哪一下 */
-        const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'), none = document.querySelector('[data-fx-card=""]') as HTMLElement | null;
+        const soft = cards.find(c => c.getAttribute('data-fx-card') === 'softLight'), none = () => document.querySelector('[data-fx-card=""]') as HTMLElement | null;
         /* 12/8 使用者回報：連按柔光時照片四周黑邊閃白（WebView 每切一次不透明會先畫一格白底）。量連按期間切了幾次（舊版沒有這個數字就略過） */
         const flips = async () => { try { const t = await nativePlugin<{ timing(): Promise<any> }>('NativeCollageLayer').then(a => a.timing()); return typeof t?.opaqueFlips === 'number' ? t.opaqueFlips as number : null; } catch { return null; } };
         const flip0 = await flips();
-        if (soft && none) for (let i = 0; i < 20; i++) { crumb(`快速連按：柔光 ↔ 原始 第 ${i + 1} 下`); click(i % 2 ? none : soft); await sleep(150); }
-        await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft && none ? '' : '（找不到柔光或原始，略過）'}：可用 ${await memMB()}MB`);
+        if (soft) for (let i = 0; i < 20; i++) { crumb(`快速連按：柔光 ↔ 原始 第 ${i + 1} 下`); click(i % 2 ? none() ?? soft : soft); await sleep(150); }
+        await sleep(2500); lines.push(`柔光 ↔ 原始 20 下（每 0.15 秒）${soft ? '' : '（找不到柔光，略過）'}：可用 ${await memMB()}MB`);
         for (let round = 0; round < 2; round++) for (const c of cards) { crumb(`快速連按：第 ${round + 1} 輪 ${c.getAttribute('data-fx-card') || '原圖'}`); click(c); await sleep(300); }
         await sleep(3000); lines.push(`前 8 個特效每 0.3 秒換一個（兩輪）：可用 ${await memMB()}MB`);
         const flip1 = await flips(), flipN = flip0 != null && flip1 != null ? flip1 - flip0 : null;
@@ -2882,23 +2899,25 @@ async function scenarioPro(run: string) {
       return { ok, detail: out.join('；') };
     } },
     /* 12/25 點陣存檔跟預覽：點的位置、大小（濃淡）、光暈都要一樣。點很密的時候預覽曾經把點放大，存出來會比較淡 */
-    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、很長的直圖）', run: async (): Promise<StepOut> => {
+    { id: 'dotSameAsPreview', name: '點陣文字：存出來的點跟預覽一樣（一般、最密、發光、間距 1～3、很長的直圖）', run: async (): Promise<StepOut> => {
       const out: string[] = []; let ok = true; const files = await photos(1); (window as any).__abaiQAFiles = () => files;
       const judge = (good: boolean, text: string) => { if (!good) ok = false; out.push(`${good ? '✓' : '✗'} ${text}`); note(`點陣存檔 ${good ? '✓' : '✗'} ${text}`); };
       const q = <T extends Element>(s: string) => document.querySelector<T>(s), dots = () => q<HTMLCanvasElement>('canvas[data-dot-art-canvas]'), sum = () => { const t = q('[data-dot-art-text]')?.textContent || ''; return `${t.length}:${t.slice(-400)}`; };
       const stable = async () => { let last = '', same = 0; await waitFor(() => { const now = dots() && dots()!.width > 100 ? sum() + dots()!.width : ''; same = now && now === last ? same + 1 : 0; last = now; return same >= 6; }, 90000, '點陣畫好').catch(e => { const c = dots(); throw new Error(`${e.message}（畫布 ${c?.width}×${c?.height}、字 ${sum().length}、${[...document.querySelectorAll('p')].map(x => x.textContent).filter(x => /無法|處理/.test(x || '')).join()}、按鈕 ${buttons().slice(0, 8).map(b => (b.textContent || b.getAttribute('aria-label') || '').trim().slice(0, 8)).join('|')}）`); }); };
       const slide = async (label: RegExp, v: number) => { const b = buttons().find(x => label.test((x.textContent || '').trim())); if (!b) throw new Error(`找不到 ${label}`); click(b); await sleep(400); const r = [...document.querySelectorAll<HTMLInputElement>('input[type=range]')].filter(visible).at(-1)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); await sleep(700); await stable(); };
+      const spread = async (x: number, y: number) => { const b = buttons().find(e => /間距$/.test((e.textContent || '').trim()))!; click(b); await sleep(400); for (const [n, v] of [['橫向', x], ['直向', y]] as const) { const r = document.querySelector<HTMLInputElement>(`[data-dot-art-controls] input[aria-label="${n}"]`)!; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(r, String(v)); r.dispatchEvent(new Event('input', { bubbles: true })); await sleep(500); } await sleep(500); await stable(); };
       /* 兩張都先找出「點」的外框，再縮到同一個大小比：不用知道存檔留了多少邊 */
-      const frame = (d: Uint8ClampedArray, w: number, h: number) => { let l = w, t = h, r = -1, b = -1, top = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > top) top = d[i]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > top * (top > 250 ? .8 : .3)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; } return { l, t, w: r - l + 1, h: b - t + 1 }; };
+      const frame = (d: Uint8ClampedArray, w: number, h: number, only = false) => {   // only＝只有點、沒有光暈：點細到一個像素時最邊緣那排很淡，門檻要低才抓得到
+         let l = w, t = h, r = -1, b = -1, top = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > top) top = d[i]; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > top * (only ? .2 : top > 250 ? .8 : .3)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; } return { l, t, w: r - l + 1, h: b - t + 1 }; };
       try {
-        const reopen = async () => { await backHome(); await sleep(900); const tall = await photos(1, { w: 900, h: 3000 }); (window as any).__abaiQAFiles = () => tall; enterTool(TOOL_ENTRY.dot)(); await settle(); await stable(); await slide(/數量$/, 100); };
+        const reopen = async () => { await backHome(); await sleep(900); const tall = await photos(1, { w: 900, h: 3000 }); (window as any).__abaiQAFiles = () => tall; enterTool(TOOL_ENTRY.dot)(); await settle(); await stable(); await slide(/密度$/, 100); };
         enterTool(TOOL_ENTRY.dot)(); await settle(); await stable();
-        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/數量$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['很長的直圖', reopen]];
+        const looks: [string, () => Promise<void>][] = [['一般', async () => {}], ['最密', () => slide(/密度$/, 100)], ['最密＋發光', () => slide(/發光$/, 60)], ['間距 2＋發光', async () => { await spread(2, 2); }], ['間距 3＋發光', async () => { await spread(3, 3); }], ['橫 1 直 3', async () => { await slide(/發光$/, 0); await spread(1, 3); }], ['很長的直圖', reopen], ['很長的直圖＋間距 3', async () => { await spread(3, 3); }]];
         for (const [name, set] of looks) {
           crumb(`點陣存檔：${name}`); await set();
           const c = dots()!, glow = q<HTMLCanvasElement>('canvas[data-dot-art-glow]'), pad = Math.round(c.width * .12), W = c.width + pad * 2, H = c.height + pad * 2;
           const sheet = document.createElement('canvas'); sheet.width = W; sheet.height = H; const g = sheet.getContext('2d', { willReadFrequently: true })!; g.imageSmoothingQuality = 'high';
-          g.drawImage(c, pad, pad); const A = frame(g.getImageData(0, 0, W, H).data, W, H); g.clearRect(0, 0, W, H);
+          g.drawImage(c, pad, pad); const A = frame(g.getImageData(0, 0, W, H).data, W, H, true); g.clearRect(0, 0, W, H);
           if (glow && glow.width && getComputedStyle(glow).display !== 'none') { const a = c.getBoundingClientRect(), b = glow.getBoundingClientRect(), k = c.width / a.width; g.globalAlpha = Number(getComputedStyle(glow).opacity); g.drawImage(glow, pad + (b.left - a.left) * k, pad + (b.top - a.top) * k, b.width * k, b.height * k); g.globalAlpha = 1; }
           g.drawImage(c, pad, pad); const mine = g.getImageData(0, 0, W, H).data;
           click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const im = await waitFor(() => { const i = q<HTMLImageElement>('[data-export-screen] img'); return i && i.complete && i.naturalWidth > 0 ? i : null; }, 60000, '成品'); const file = await createImageBitmap(await (await fetch(im.src)).blob());
@@ -2908,7 +2927,11 @@ async function scenarioPro(run: string) {
           /* 外框只量得到整數像素；點很疏的時候，對歪半個像素就會被當成不一樣。四個邊各微調最多一個像素，找最吻合的位置再比 */
           const at = { x: A.l - B.l * sx, y: A.t - B.t * sy, w: file.width * sx, h: file.height * sy }, put = (o: typeof at) => { g.clearRect(0, 0, W, H); g.drawImage(file, o.x, o.y, o.w, o.h); return compare(g.getImageData(0, 0, W, H).data); };
           const rough = put(at); let best = rough; for (const step of [.5, .25]) for (const k of ['x', 'y', 'w', 'h'] as const) for (const s of [step, -step]) for (let n = 0; n < 2; n++) { const o = { ...at, [k]: at[k] + s }, v = put(o); if (v >= best) break; best = v; at[k] = o[k]; } put(at);
-          sheet.width = sheet.height = 1; const ratio = a2 / a1;
+          /* 理論值：亮點數 × 點的面積，看預覽、存檔哪一邊畫多了、畫少了 */
+          const [gw] = (c.dataset.dotArtCanvas || '0').split(',').map(Number), lit = Array.from(q('[data-dot-art-text]')?.textContent || '').reduce((n, ch) => { let v = ch.charCodeAt(0) - 0x2800; if (v < 0 || v > 255) return n; for (; v; v >>= 1) n += v & 1; return n; }, 0), all = (d: Uint8ClampedArray) => { let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i]; return n / 255; };
+          let direct = 0;
+          if (!name.includes('發光') && gw) { const side = Math.sqrt(all(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data) / lit), t = document.createElement('canvas'); t.width = file.width; t.height = file.height; const tg = t.getContext('2d')!; tg.drawImage(file, 0, 0); const side2 = Math.sqrt(all(tg.getImageData(0, 0, t.width, t.height).data) / lit); t.width = 1; direct = side2 * side2 * sx * sy / (side * side); note(`點陣存檔 ・ ${name}：平均一點的邊長 預覽 ${side.toFixed(3)}（畫布 ${c.width}×${c.height}）、存檔 ${side2.toFixed(3)}（${file.width}×${file.height}）、外框比例 ${sx.toFixed(4)}×${sy.toFixed(4)} → 存檔縮到預覽 ${(side2 * Math.sqrt(sx * sy)).toFixed(3)}`); }
+          sheet.width = sheet.height = 1; const ratio = direct || a2 / a1;   // 點比一個像素還小時，系統把成品縮小來比會自己變濃；直接比兩邊點的面積才準
           judge(Math.abs(ratio - 1) < .06 && block / blocks < 8, `${name}：成品 ${file.width}×${file.height}，濃淡是預覽的 ${(ratio * 100).toFixed(0)}%、逐區差 ${(block / blocks).toFixed(2)}（微調對齊前 ${rough.toFixed(2)}）`); file.close();
           click([...document.querySelectorAll<HTMLButtonElement>('[data-export-screen] button')].find(x => /繼續編輯/.test(x.textContent || ''))!); await waitFor(() => !q('[data-export-screen]'), 8000, '回到編輯'); await sleep(900);
         }
@@ -3048,8 +3071,35 @@ async function scenarioPro(run: string) {
     { id: 'video', name: '影片匯出：創意拼圖 2 張', run: videoExport },
     { id: 'camera', name: '相機：觀景窗流暢度、快門延遲、RAW', run: cameraProfile },
     { id: 'cameraRecover', name: '相機：對焦自己恢復、被打斷自己回來、變焦平順、照片方向', run: cameraRecover },
+    { id: 'bigLut', name: '匯入 80MB 的 129 階濾鏡檔：讀得進來、顏色對、畫面不卡、記憶體不會衝高；內建濾鏡 F20、F23 原生輸出跟濾鏡檔一樣', run: async () => {
+      const lines: string[] = []; let ok = true; const say = (v: boolean, t: string) => { if (!v) ok = false; lines.push(`${v ? '✓' : '✗'} ${t}`); };
+      const qa = await nativePlugin<any>('ABAIQA').catch(() => null), { importCustomLut, loadCustomLuts, removeCustomLut } = await import('./customLuts'), { fileSrc } = await import('./nativeBridge');
+      let source: any, bytes = 0;
+      if (qa?.bigCube) { const f = await qa.bigCube(); bytes = f.bytes; source = { name: 'qa.cube', url: fileSrc(f.path) }; }
+      else { const n = 129, v = Array.from({ length: n }, (_, i) => [((i / 128) ** 2).toFixed(10), (1 - i / 128).toFixed(10)]), parts = [`LUT_3D_SIZE ${n}\n`]; for (let b = 0; b < n; b++) { let s = ''; for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) s += `${v[r][0]} ${v[g][1]} ${v[b][0]}\n`; parts.push(s); } source = new File(parts, 'qa.cube'); bytes = source.size; }
+      const before = loadCustomLuts(), free0 = await memMB().catch(() => 0); let least = +free0 || 1e9, gap = 0, last = performance.now(), on = true; const watch = (t: number) => { gap = Math.max(gap, t - last); last = t; if (on) requestAnimationFrame(watch); }; requestAnimationFrame(watch);
+      const mem = setInterval(() => { void memMB().then(v => { if (+v) least = Math.min(least, +v); }).catch(() => {}); }, 150), t0 = performance.now();
+      try { const got = await importCustomLut(source, before), ms = performance.now() - t0; on = false; let worst = 0, i = 0; for (let b = 0; b < 64; b++) for (let g = 0; g < 64; g++) for (let r = 0; r < 64; r++) for (const v of [(r / 63) ** 2, 1 - g / 63, (b / 63) ** 2]) worst = Math.max(worst, Math.abs(got.data[i++] - v * 255));
+        say(got.size === 64 && worst < 1, `${(bytes / 1e6).toFixed(0)}MB 的檔案 ${(ms / 1000).toFixed(1)} 秒讀完，跟原本的顏色最多差 ${worst.toFixed(2)}（滿分 255）`); say(gap < 120, `讀的時候畫面最長一格 ${gap.toFixed(0)} 毫秒`); if (+free0) say(+free0 - least < 150, `讀的時候多用 ${(+free0 - least).toFixed(0)}MB`);
+        const left = await removeCustomLut(got.entry.id, loadCustomLuts()); say(left.length === before.length, '測試用的濾鏡已刪掉'); } catch (e: any) { say(false, `匯入失敗：${e?.message || e}`); }
+      on = false; clearInterval(mem);
+      const { loadCameraLut } = await import('./cameraLuts'); const img = await loadCameraLut('./luts/f24.png?v=2').catch(() => null); say(img?.naturalWidth === 512, 'F23 的濾鏡檔讀得到');
+      for (const [id, url, name] of [['f24', './luts/f24.png?v=2', 'F23'], ['f25', './luts/f25.png?v=2', 'F24'], ['f21', './luts/f21.webp?v=3', 'F20']]) if (qa?.nativeRender) { try { // 存檔走原生整條輸出：要套得上，而且跟濾鏡檔的顏色一樣
+        const img = await loadCameraLut(url);
+        const { blobToNativeFile } = await import('./nativeImage'), { loadLut } = await import('./photoFx'); await loadLut(id, url, true);
+        const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d', { willReadFrequently: true })!, m = g.createImageData(512, 512); for (let i = 0; i < 512 * 512; i++) { const x = i % 512, y = i >> 9; m.data.set([Math.round((x & 63) / 63 * 255), Math.round((y & 63) / 63 * 255), Math.round(((y >> 6) * 8 + (x >> 6)) / 63 * 255), 255], i * 4); } g.putImageData(m, 0, 0);
+        const path = await blobToNativeFile(await new Promise<Blob>((r, j) => c.toBlob(b => b ? r(b) : j(Error('toBlob')), 'image/png')), 'png'), out = await qa.nativeRender({ path, fx: { lut: id, lutAmount: 100 } }), got = new Image(); got.src = fileSrc(out.path); await got.decode();
+        g.drawImage(got, 0, 0, 512, 512); const a = g.getImageData(0, 0, 512, 512).data; g.drawImage(img!, 0, 0); const b = g.getImageData(0, 0, 512, 512).data; let sum = 0, worst = 0; for (let i = 0; i < a.length; i++) if (i % 4 < 3) { const d = Math.abs(a[i] - b[i]); sum += d; worst = Math.max(worst, d); } const mean = sum / (512 * 512 * 3); say(mean < 1, `${name} 原生輸出跟濾鏡檔差：平均 ${mean.toFixed(2)}、最多 ${worst}（滿分 255）`); c.width = 0;
+      } catch (e: any) { say(false, `${name} 原生輸出失敗：${e?.message || e}`); } }
+      return { ok, detail: lines.join('；') }; } },
     { id: 'cameraBurst', name: '相機：連拍 5 張（濾鏡＋日期＋原始檔）、快門多快能再按、觀景窗不卡', run: cameraBurst },
     { id: 'cameraKeep', name: '相機：拍完立刻關掉也不會丟、小圖跟成品同構圖（橫拿、小框、前鏡頭）', run: cameraKeep },
+    { id: 'camGlass', limitSec: 90, name: '相機：柔光、朦朧、右下角按鈕是原生玻璃（大小位置不變、按得到、會跟著轉、不殘留）', run: async (): Promise<StepOut> => {
+      const { nativeCamera } = await import('./nativeCamera'); if (!(await (await nativeCamera() as any)?.available?.().catch(() => null))?.available) return { ok: true, skipped: true, detail: '沒有可用的相機' };
+      const { camGlass, overGone } = await import('./nativeQAOver'); const lines: string[] = []; let ok = true; const say = (g: boolean, t: string) => { if (!g) ok = false; lines.push(`${g ? '✓' : '✗'} ${t}`); }, back = async () => { const b = document.querySelector('button[aria-label="返回主頁"]') as HTMLElement | null; if (b) { click(b); await sleep(1500); } };
+      try { click((await waitFor(() => document.querySelector('[data-home-tile="camera"]') as HTMLElement | null, 15000, '主頁的相機按鈕'))!); await waitFor(() => document.querySelector('button[aria-label="拍照"]'), 15000, '快門'); await sleep(2000); await camGlass(say, sleep); await back(); await overGone(say, sleep, 'cam-looks', '回到主頁'); }
+      catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e).slice(0, 160)}`); } finally { await back(); }
+      return { ok, detail: lines.join('；') }; } },
     { id: 'cameraUI', name: '相機：從主頁進去真的按快門、拍完馬上離開', run: cameraUI },
     { id: 'realRaw', name: '真實 RAW：單張修圖＋濾鏡＋特效', run: needAssets(RAW_RE, ' RAW', tool(TOOL_ENTRY.edit, () => real(RAW_RE, 1), /修下一張/, 1, filterAndFx)) },
     { id: 'realRawBatch', name: '真實 RAW：批量（最多 10 張）', run: needAssets(RAW_RE, ' RAW', async () => { const n = (await assets()).filter(usable(RAW_RE)).slice(0, 10).length; return tool(TOOL_ENTRY.edit, () => real(RAW_RE, 10), /修下一張/, n, async () => { await tapText(/^F5$/); })(); }) },
@@ -3219,6 +3269,132 @@ async function scenarioPro(run: string) {
       finally { if (on) await recEnd(qr, 'glassswap'); }
       return { ok, detail: lines.join('；') };
     } },
+    { id: 'collageSwitch', limitSec: 240, name: '創意拼圖切換比例：每樣東西自己走到新位置，畫面上永遠只有一張（不疊影）；切換排版：沒有動畫、不閃，直接換；連按、半路碰畫面、上一步都對', run: async (): Promise<StepOut> => {
+      const f = await photos(1); (window as any).__abaiQAFiles = () => f; const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        const g = window as any, api: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null), qr: any = await nativePlugin<any>('ABAIQA').catch(() => null);
+        if (!(await g.__abaiCollageAddMany?.())) say(false, '上層物件放不上去'); click(document.querySelector('[data-creative-tab="setting"]')!); await sleep(2500);
+        const ratio = (i: number) => document.querySelectorAll<HTMLElement>('[data-photo-ratio-control] button')[i], lay = (n: string) => document.querySelector<HTMLElement>(`[aria-label="${n === 'full' ? '滿版' : `遮罩排版 ${n}`}"]`)!, cv = () => st.querySelector('canvas') as HTMLCanvasElement;
+        const frame = () => { const r = cv().getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }, near = (a: number[], b: number[], t = 1.5) => a.every((v, i) => Math.abs(v - b[i]) < t);
+        /** 網頁那張有沒有洞（有洞＝照片還在另一層畫 → 會分開、疊影） */
+        const sm = document.createElement('canvas'); sm.width = sm.height = 32; const sg = sm.getContext('2d', { willReadFrequently: true })!;
+        const holes = () => { sg.globalCompositeOperation = 'copy'; sg.drawImage(cv(), 0, 0, 32, 32); const d = sg.getImageData(0, 0, 32, 32).data; let n = 0; for (let y = 2; y < 30; y++) for (let x = 2; x < 30; x++) if (d[(y * 32 + x) * 4 + 3] < 250) n++; return n; };
+        g.__abaiSwitch = []; await api?.morph?.({ do: 'stat', reset: true }); const real = await recBegin(qr), gaps: number[] = [];
+        /* ① 比例：按下就動、一格一格走過去；途中沒有蓋任何舊圖，照片、色塊、圖案都在同一張上 */
+        const runs: { label: string; from: number; to: number }[] = [];
+        /* 原生那條：畫面由系統的圖層一格一格走，網頁只在底下換新版面 → 看原生回報的「整張現在在哪」：一直往前走、不往回、走完剛好停在網頁的新位置 */
+        const nativeRuns: number[] = [], rideRatio = async (label: string, b: HTMLElement) => { const pressed = Date.now(), n = g.__abaiSwitch.length, was = frame(), sb = st.getBoundingClientRect(), seen: { at: number; page: number[] }[] = []; click(b); const t0 = performance.now(); let peek = 0;
+          while (performance.now() - t0 < 2500 && g.__abaiSwitch.length === n) { const s = await api?.morph?.({ do: 'stat' }); if (s?.riding && s.page?.length === 4) seen.push({ at: s.at, page: s.page }); peek = Math.max(peek, s?.layers ?? 0); await sleep(8); }
+          const log = g.__abaiSwitch[n]; await sleep(900); runs.push({ label, from: pressed, to: Date.now() - 300 }); const now = frame(), home = [now[0] - sb.left, now[1] - sb.top, now[2], now[3]], total = Math.max(...now.map((v, k) => Math.abs(v - was[k]))), k = now.map((v, i) => Math.abs(v - was[i])).indexOf(total), dir = Math.sign(now[k] - was[k]);
+          let back = 0; for (let i = 1; i < seen.length; i++) if ((seen[i].page[k] - seen[i - 1].page[k]) * dir < -.6) back++; const end = seen.filter(s => s.at >= .9999).pop(), left = await api?.morph?.({ do: 'stat' }); if (log?.start) nativeRuns.push(log.start);
+          say(log?.kind === '比例' && log.by === '原生' && log.start < 260 && log.wait < 1600 && seen.length > 8 && !back && !left?.active && (!end || near(end.page, home, .7)), `${label}：${log?.kind ?? '沒有過渡'}${log?.by ? `（${log.by}）` : `（不是原生：${g.__abaiRatioWhy || log?.why || '不明'}）`}、按下 ${log?.start ?? '?'}ms 開始動（原生備圖 ${log?.prep ?? '?'}ms）、${peek} 個圖層、看了 ${seen.length} 次往回 ${back} 次、全程 ${total.toFixed(0)} 點、${end ? `停的位置跟新版面差 ${Math.max(...end.page.map((v, i) => Math.abs(v - home[i]))).toFixed(2)} 點` : '沒看到停的那刻'}、${log?.wait ?? '?'}ms 收完${left?.active ? '、還蓋著' : ''}`);
+        };
+        const morphRatio = async (label: string, b: HTMLElement, probe = false) => { const pressed = Date.now();
+          const was = frame(), n = g.__abaiSwitch.length, seen: number[][] = [], wide = new Set<string>(); let split = 0, covered = 0, checked = 0, last = 0; click(b); const t0 = performance.now(), first = { ms: 0 };
+          while (performance.now() - t0 < 1500 && g.__abaiSwitch.length === n) {
+            const t = await new Promise<number>(r => requestAnimationFrame(r)); const now = frame(); seen.push(now); if (first.ms && g.__abaiSwitch.length === n) wide.add((cv().parentElement as HTMLElement).style.width); if (!first.ms && !near(now, was, .5)) first.ms = performance.now() - t0; if (last && !probe && first.ms) gaps.push(t - last); last = t;
+            if (probe && g.__abaiSwitch.length === n && seen.length > 1) { checked++; if (holes() || parseFloat(cv().style.opacity || '1') < .5) split++; if ((await api?.morph?.({ do: 'stat' }))?.active) covered++; }
+          }
+          runs.push({ label, from: pressed, to: Date.now() + 60 }); const log = g.__abaiSwitch[n]; const end = frame(); await sleep(900); const now = frame(); let step = 0, back = 0; const total = Math.max(...now.map((v, k) => Math.abs(v - was[k]))), axis = now.map((v, k) => Math.abs(v - was[k])).indexOf(total), dir = Math.sign(now[axis] - was[axis]);
+          for (let i = 1; i < seen.length; i++) { step = Math.max(step, ...seen[i].map((v, k) => Math.abs(v - seen[i - 1][k]))); if ((seen[i][axis] - seen[i - 1][axis]) * dir < -.6) back++; }
+          say(log?.kind === '比例' && log.frames > (probe ? 5 : 14) && !back && near(end, now, .6) && wide.size === 1 && !split && !covered && (probe || step < Math.max(8, total * .3)), `${label}：${log?.kind ?? '沒有過渡'} ${log?.ms ?? '?'}ms 畫了 ${log?.frames ?? 0} 格、按下 ${first.ms.toFixed(0)}ms 開始動、最大一步 ${step.toFixed(0)}／全程 ${total.toFixed(0)} 點、往回跳 ${back} 次${probe ? `、途中查 ${checked} 次：照片在別層 ${split}、蓋著舊圖 ${covered}` : ''}、每格重畫最久 ${log?.cost ?? '?'}ms${wide.size === 1 ? '' : `、途中重新排版 ${wide.size} 種大小（會抖）`}`);
+        };
+        /* ② 排版：備好才換，中間沒有任何過渡的樣子 */
+        const jump = async (label: string, b: HTMLElement) => {
+          const was = frame(), n = g.__abaiSwitch.length, seen: number[][] = []; click(b); const t0 = performance.now(); let after = 0;
+          while (performance.now() - t0 < 1800) { await new Promise(r => requestAnimationFrame(r)); seen.push(frame()); if (g.__abaiSwitch.length > n && ++after > 6) break; }
+          await sleep(500); const now = frame(), log = g.__abaiSwitch[n], mid = seen.filter(v => !near(v, was) && !near(v, now)).length;
+          say(log?.kind === '備好才換' && log.wait < 500 && !mid && !(await api?.morph?.({ do: 'stat' }))?.active, `${label}：${log?.kind ?? '沒紀錄'}${log?.why ? `（${log.why}）` : ''}、按下後 ${log?.wait ?? '?'}ms 換好、中間的樣子 ${mid} 格`);
+        };
+        await rideRatio('比例 1', ratio(1)); await rideRatio('比例 2', ratio(2)); await jump('排版 左', lay('mask-left')); await rideRatio('排版左＋比例 3', ratio(3)); await jump('排版 下', lay('mask-bottom')); await rideRatio('排版下＋比例 1', ratio(1)); await jump('四周包圍', lay('mask-around')); await rideRatio('四周包圍＋比例 4', ratio(4)); await jump('滿版', lay('full')); await rideRatio('滿版＋比例 1', ratio(1)); await jump('排版 右', lay('mask-right')); await rideRatio('排版右＋比例 2', ratio(2));
+        nativeRuns.sort((a, b) => a - b); lines.push(`（原生那條按下到開始動：中間值 ${nativeRuns[nativeRuns.length >> 1] ?? '?'}ms、最久 ${nativeRuns[nativeRuns.length - 1] ?? '?'}ms）`);
+        /* 12/30：圖案會發光的也改由原生動（光自己一個圖層，墊在圖案底下）→ 跟其他作品同一個標準 */
+        g.__abaiCollageSetGlow?.(50); await sleep(1500); await rideRatio('發光＋比例 1', ratio(1)); await rideRatio('發光＋比例 3', ratio(3)); await rideRatio('發光＋比例 2', ratio(2)); g.__abaiCollageSetGlow?.(0); await sleep(1800);
+        /* 12/30：圖案連線、連線又發光也改由原生動 */
+        g.__abaiCollageSetLink?.(true); await sleep(1500); await rideRatio('連線＋比例 1', ratio(1)); await rideRatio('連線＋比例 3', ratio(3)); g.__abaiCollageSetGlow?.(50); await sleep(1500); await rideRatio('連線又發光＋比例 2', ratio(2)); await rideRatio('連線又發光＋比例 1', ratio(1)); g.__abaiCollageSetGlow?.(0); g.__abaiCollageSetLink?.(false); await sleep(1800);
+        /* 12/30：格紋（有轉角度）、照片遮罩（含連線）也改由原生動 */
+        g.__abaiCollageSetPattern?.('gingham', 'g30'); await sleep(1500); await rideRatio('格紋＋比例 2', ratio(2)); await rideRatio('格紋＋比例 3', ratio(3)); g.__abaiCollageSetPattern?.('none');
+        { const im = new Image(); im.src = URL.createObjectURL(f[0]); await im.decode(); g.__abaiCollageSetMaskPhoto?.(im); g.__abaiCollageSetLink?.(true); await sleep(2000); await rideRatio('照片遮罩＋連線＋比例 1', ratio(1)); await rideRatio('照片遮罩＋連線＋比例 2', ratio(2)); g.__abaiCollageSetLink?.(false); g.__abaiCollageSetMaskPhoto?.(null); await sleep(1800); const u = im.src; im.removeAttribute('src'); URL.revokeObjectURL(u); }
+        /* 12/30：物件壓在圖案底下也改由原生動；還由網頁每格重畫的（全部照片特效…）：照原本的標準 */
+        g.__abaiCollageSetBelow?.(true); await sleep(1500); await rideRatio('物件在圖案底下＋比例 2', ratio(2)); await rideRatio('物件在圖案底下＋比例 3', ratio(3)); await rideRatio('物件在圖案底下＋比例 2 再一次', ratio(2)); g.__abaiCollageSetBelow?.(false); await sleep(1800);
+        await g.__abaiCollageSetPhotoFx?.(null, false, { grain: 30 }); await sleep(2500); await morphRatio('全部照片特效（網頁畫）＋比例 1', ratio(1)); await morphRatio('全部照片特效（網頁畫）＋比例 3', ratio(3), true); await morphRatio('全部照片特效（網頁畫）＋比例 2', ratio(2)); await g.__abaiCollageSetPhotoFx?.({}, false, null); await sleep(2500);
+        if (real) { const v = await recEnd(qr, 'switch', { area: recArea(st), oneBox: true }), sp = (v?.spikes ?? []) as any[]; { const o = recOneBox(v); say(o.ok, o.text); }
+          /* 比例動畫正在走的那半秒，每一塊本來就一直變：照「移動中」的規則判（佔 12% 以上才算閃）。原生只看整張平均動多少，畫面素的時候會誤以為沒在動。其他時間一塊都不准閃 */
+          for (const f of (v?.flashes ?? []) as any[]) { const at = (v.wall ?? 0) + f.ms, on = v.wall ? runs.find(q => at >= q.from && at <= q.to) : undefined; if (on) f.moving = true; f.when = on ? `${on.label}開始後 ${Math.round(at - on.from)}ms` : '不在動畫中'; }
+          const fl = recFlashes(v); say(fl.ok, fl.text.slice(2)); if (v?.flashes?.length) lines.push(`（閃的時間：${(v.flashes as any[]).slice(0, 8).map(f => `第 ${f.i} 格 ${f.when}`).join('、')}）`); say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push(`（真螢幕錄影沒開成：${recWhy}，閃爍沒有檢查到）`);
+        const real2 = await recBegin(qr);
+        /* ③ 連續快按：接著現在的樣子走，最後停在最後按的那個 */
+        await api?.morph?.({ do: 'stat', reset: true }); let leap = 0, looks = 0, prev: number[] | null = null, prevT = 0, watch = true; const spy = async () => { while (watch) { const s = await api?.morph?.({ do: 'stat' }), t = performance.now(), q = s?.riding && s.page?.length === 4 ? s.page as number[] : null; if (q) looks++; if (q && prev && t - prevT < 40) leap = Math.max(leap, ...q.map((v, k) => Math.abs(v - prev![k]))); if (q || !s?.riding) { prev = q; prevT = t; } await sleep(4); } }; void spy();
+        for (const [i, ms] of [[1, 90], [2, 130], [3, 60], [4, 200], [1, 40], [0, 160], [3, 0]] as [number, number][]) { click(ratio(i)); await sleep(ms); } await sleep(1600); watch = false; const chain = await api?.morph?.({ do: 'stat' });
+        say((chain?.turns ?? 0) >= 2 && looks > 10 && leap < 90 && !chain?.active && ratio(3).className.includes('bg-white'), `連續快按 7 下比例：原生走了 ${chain?.rides ?? 0} 趟、半路接著走 ${chain?.turns ?? 0} 次、看了 ${looks} 次相鄰最多差 ${leap.toFixed(0)} 點、停在最後按的${chain?.active ? '、還蓋著' : ''}`);
+        for (const [b, ms] of [[ratio(1), 120], [lay('mask-top'), 80], [ratio(4), 60], [lay('mask-right'), 200], [ratio(2), 0]] as [HTMLElement, number][]) { click(b); await sleep(ms); } await sleep(1800); let s = await api?.morph?.({ do: 'stat' }); say(!s?.active && ratio(2).className.includes('bg-white'), `比例、排版交錯快按：最後${s?.active ? '還蓋著舊圖' : '收乾淨'}`);
+        /* ④ 上一步 */
+        const un = document.querySelector<HTMLElement>('[aria-label="上一步"],[aria-label="復原"],[title="復原"]'); if (un) await jump('上一步', un); else lines.push('（找不到上一步的按鈕，跳過）');
+        if (real2) { const v = await recEnd(qr, 'switch2', { area: recArea(st), oneBox: true }), sp = (v?.spikes ?? []) as any[]; { const o = recOneBox(v); say(o.ok, `連按：${o.text}`); } say(!!v?.n && !sp.length, `連按時真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); lines.push(`（連按來回切，同一塊本來就會變過去又變回來，區塊只供參考：${recFlashes(v).text.slice(2, 160)}）`); }
+        gaps.sort((a, b) => a - b); const p90 = gaps[Math.floor(gaps.length * .9)] ?? 0; say(gaps.length > 25 && p90 <= 25, `網頁畫的比例動畫每格中間值 ${(gaps[gaps.length >> 1] ?? 0).toFixed(1)}ms、p90 ${p90.toFixed(1)}ms、最慢 ${(gaps[gaps.length - 1] ?? 0).toFixed(0)}ms（${gaps.length} 格）`);
+        /* ⑤ 半路碰畫面：立刻到定位 */
+        click(ratio(1)); await sleep(150); const r = st.getBoundingClientRect(), at = { bubbles: true, pointerId: 77, pointerType: 'touch', clientX: r.left + 8, clientY: r.top + 8 };
+        st.dispatchEvent(new PointerEvent('pointerdown', at)); const cut = frame(); await sleep(40); st.dispatchEvent(new PointerEvent('pointerup', at)); await sleep(900); say(near(cut, frame(), .6), '半路碰畫面：那一刻就到定位，之後沒有再動');
+        /* ⑥ 停好後交回原生，跟動畫最後一格一樣 */
+        await sleep(900); { const gs: any = await api?.gestureStat?.().catch(() => null); /* 比例動畫已經是原生圖層自己走，只有「全部照片特效」那三趟還由網頁畫、才需要蓋：一趟要蓋一次、掀一次 */ say(!gs?.veiled && (gs?.veilOn ?? 0) >= 3 && gs.veilOn === gs.veilOff, `動畫中蓋住底下那張原生照片：蓋上 ${gs?.veilOn ?? 0} 次、掀開 ${gs?.veilOff ?? 0} 次、現在${gs?.veiled ? '還蓋著' : '沒有蓋著'}`); }
+        const now = g.__abaiLiftNow?.(); say(now?.side === 'native' && now.seq === now.ack && parseFloat(cv().style.opacity || '1') < .5, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
+        const hand = (g.__abaiWmHandoff ?? []).slice(-3) as any[]; say(!!hand.length && hand.every(h => !h.forced), `交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'collageOneLayer', limitSec: 120, name: '創意拼圖拖佔比：照片、遮罩、圖案永遠在同一層（不會分開），放開交回原生不跳', run: async (): Promise<StepOut> => {
+      const f = await photos(2); (window as any).__abaiQAFiles = () => f; const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        const g = window as any, qr: any = await nativePlugin<any>('ABAIQA').catch(() => null); if (!(await g.__abaiCollageAddMany?.())) say(false, '上層物件放不上去');
+        click(document.querySelector('[data-creative-tab="setting"]')!); await sleep(600); click(document.querySelector('[aria-label="遮罩排版 mask-right"]')!); await sleep(2500);
+        const slider = await waitFor(() => document.querySelector<HTMLInputElement>('[data-creative-occupancy] input'), 10000, '佔比'), set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+        const sm = document.createElement('canvas'); sm.width = sm.height = 40; const sg = sm.getContext('2d', { willReadFrequently: true })!;
+        /** 網頁那層有沒有洞（有洞＝照片還是另一層在畫） */
+        const holes = () => { sg.globalCompositeOperation = 'copy'; sg.drawImage(st.querySelector('canvas') as HTMLCanvasElement, 0, 0, 40, 40); const d = sg.getImageData(0, 0, 40, 40).data; let n = 0; for (let y = 2; y < 38; y++) for (let x = 2; x < 38; x++) if (d[(y * 40 + x) * 4 + 3] < 250) n++; return n; };
+        const before = holes(), real = await recBegin(qr), gaps: number[] = []; let bad = 0, n = 0, last = 0;
+        for (const [speed, probe] of [[4, 0], [11, 0], [23, 0], [9, 1]]) {
+          slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })); await sleep(60); last = 0;
+          for (let i = 1; i <= 70; i++) { set.call(slider, String(50 + 45 * Math.sin(i * speed / 60))); slider.dispatchEvent(new Event('input', { bubbles: true })); const t = await new Promise<number>(r => requestAnimationFrame(r)); if (last && !probe) gaps.push(t - last); last = t;
+            if (probe && i % 3 === 0) { n++; if (holes() > 0 || parseFloat((st.querySelector('canvas') as HTMLCanvasElement).style.opacity || '1') < .5) bad++; } }
+          slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })); await sleep(1300);
+        }
+        gaps.sort((a, b) => a - b); const p90 = gaps[Math.floor(gaps.length * .9)] ?? 0; say(!bad, `拖動中同一層：查 ${n} 次、有洞或沒顯示 ${bad} 次（停著時交給原生的有 ${before} 塊）`); say(p90 <= 25, `拖動每格 p90 ${p90.toFixed(1)}ms、最慢 ${(gaps[gaps.length - 1] ?? 0).toFixed(0)}ms`);
+        const hand = (g.__abaiWmHandoff ?? []).slice(-4) as any[]; say(hand.length === 4 && hand.every(h => !h.forced), `放開後交回原生：${hand.map(h => `${h.ms}ms${h.forced ? '（等到逾時）' : ''}`).join('、') || '沒有交回'}`);
+        if (real) { const v = await recEnd(qr, 'occupancy', { area: recArea(st), oneBox: true }), sp = (v?.spikes ?? []) as any[]; { const o = recOneBox(v); say(o.ok, o.text); } say(!!v?.n && !sp.length, `真螢幕錄影 ${v?.n ?? 0} 格：單格異常 ${sp.length} 格${sp.slice(0, 5).map(x => `、第 ${x.i} 格 ${x.ms}ms`).join('')}`); } else lines.push(`（真螢幕錄影沒開成：${recWhy}，閃爍沒有檢查到）`);
+        await sleep(600); const now = g.__abaiLiftNow?.(); say(now?.side === 'native' && now.seq === now.ack, `最後停好：上層 ${now?.side}、第 ${now?.seq} 次／手上 ${now?.ack}`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+      return { ok, detail: lines.join('；') };
+    } },
+    { id: 'collageMotionToggle', limitSec: 150, name: '拼圖反覆快速進出動畫頁：不瞬移；隨機按鈕跟播放列距離不變、播放列退場看得到；離開時動畫播完才停', run: async (): Promise<StepOut> => {
+      const f = await photos(1); (window as any).__abaiQAFiles = () => f; const lines: string[] = []; let ok = true; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+      try {
+        click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); const st = await waitFor(() => document.querySelector('[data-creative-stage]') as HTMLElement | null, 30000, '拼圖畫面'); await sleep(3000);
+        const g = window as any, api: any = await nativePlugin<any>('NativeCollageLayer').catch(() => null); if (!(await g.__abaiCollageAddMany?.())) say(false, '上層物件放不上去'); await sleep(2500);
+        const tab = (n: string) => document.querySelector(`[data-creative-tab="${n}"]`) as HTMLElement, y = (q: string) => document.querySelector(q)?.getBoundingClientRect();
+        /* 每一格記：按鈕、播放列的高度（同時存在時的距離、相鄰兩格差多少） */
+        let on = true, gapLo = 1e9, gapHi = -1e9, step = 0, last = NaN, lastT = 0, leaving = 0; const seen: number[] = [], loop = () => { if (!on) return; const now = performance.now(), b = y('[data-motion-shuffle]'), r = y('[data-motion-bar]');
+          if (b && r) { const d = r.top - b.bottom; gapLo = Math.min(gapLo, d); gapHi = Math.max(gapHi, d); if (leaving) seen.push(r.top); } if (b) { if (Number.isFinite(last) && now - lastT < 25) step = Math.max(step, Math.abs(b.top - last)); last = b.top; lastT = now; } requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+        g.__abaiSlides = []; const home = y('[data-motion-shuffle]')?.bottom ?? 0; await api?.gestureStat?.().catch(() => null);
+        /* ① 正常進、播到一半離開 */
+        click(tab('motion')); await sleep(1500); g.__abaiOutro = null; const t0 = performance.now(); leaving = 1; click(tab('setting')); for (let i = 0; i < 200 && document.querySelector('[data-motion-bar]'); i++) await sleep(20); const gone = performance.now() - t0; leaving = 0;
+        const out = (g.__abaiOutro ?? []) as number[]; say(out.length > 8 && out[out.length - 1] === 1 && out.every((v, i) => !i || v - out[i - 1] < .16), `離開時動畫播到結尾才停：畫了 ${out.length} 格、最後進度 ${out[out.length - 1] ?? '沒播'}`);
+        const levels = new Set(seen.map(v => Math.round(v))).size; say(levels > 8, `播放列離場看得到：${levels} 個不同高度、切頁後 ${Math.round(gone)}ms 收掉`); await sleep(900);
+        /* 進場早就播完、圖案正在呼吸（預設的常駐）時離開：也要慢慢收回，不能退回淡入淡出 */
+        g.__abaiOutro = null; click(tab('motion')); await sleep(5200); g.__abaiOutro = null; click(tab('setting')); await sleep(1300);
+        { const calm = (g.__abaiOutro ?? []) as number[]; say(calm.length > 8 && calm[calm.length - 1] === 1, `圖案呼吸到一半離開也是慢慢收回：畫了 ${calm.length} 格、最後進度 ${calm[calm.length - 1] ?? '沒播（退回淡入淡出）'}`); }
+        /* ② 各種時間點反悔 */
+        for (const ms of [90, 160, 240, 330, 430, 560, 700, 120, 60, 380, 200, 500]) { click(tab(g.__abaiInMotion ? 'setting' : 'motion')); g.__abaiInMotion = !g.__abaiInMotion; await sleep(ms); }
+        if (g.__abaiInMotion) { click(tab('setting')); g.__abaiInMotion = false; } await sleep(2600); on = false;
+        const gs: any = await api?.gestureStat?.().catch(() => null), ran = (g.__abaiSlides ?? []) as string[], bad = ran.filter(s => /：(?!next)/.test(s));
+        say(gapHi - gapLo < 1.5, `按鈕跟播放列的距離：${gapLo.toFixed(1)}～${gapHi.toFixed(1)} 點（要一樣）`); say(step < 14, `按鈕相鄰兩格最多差 ${step.toFixed(1)} 點（不瞬移）`);
+        if (api) say(!bad.length && (gs?.slideTurn ?? 0) >= 2 && (gs?.slideJump ?? 99) < 2.5, `走到一半反悔 ${gs?.slideTurn ?? 0} 次，螢幕上的位置跟接手的起點最多差 ${(gs?.slideJump ?? -1).toFixed(2)} 點；過場 ${ran.join('、')}`);
+        /* ③ 最後停好：沒有播放列、按鈕回到下面、網頁那層跟原生那層只有一層看得到 */
+        const now = g.__abaiLiftNow?.(); { const bar = !!document.querySelector('[data-motion-bar]'), low = y('[data-motion-shuffle]')?.bottom ?? 0, floor = home; say(!bar && Math.abs(low - floor) < 1.5, `最後停在編輯頁：播放列${bar ? '還在' : '收掉了'}、按鈕離底 ${(floor - low).toFixed(1)} 點`); } if (api) say(now?.side === 'native' && now.seq === now.ack, `上層圖在原生手上、是最新的（${now?.side}、${now?.seq}／${now?.ack}）`);
+      } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; } finally { (window as any).__abaiInMotion = false; }
+      return { ok, detail: lines.join('；') };
+    } },
     { id: 'collageMotionLeave', name: '拼圖離開動畫頁：預覽不跳（逐格錄影）', run: async (): Promise<StepOut> => {
       const f = await photos(1); (window as any).__abaiQAFiles = () => f;
       const lines: string[] = []; let ok = true;
@@ -3263,9 +3439,9 @@ async function scenarioPro(run: string) {
             /* 有真螢幕錄影就不開網頁那支逐格錄影：它每格截一次圖，會拖慢畫面、還會在換手那一格誤報 */
             const on = real ? false : await filmStart(st); quiet?.(Date.now() - 80);
             const gm = window as any; gm.__abaiCellMiss = []; const tc = performance.now();
-            const piece = onePiece(label, label.startsWith('動畫頁→') ? 1400 : 2600);   // 進入：第一次要先做貼圖，看久一點
-            /* 離開：0.16 秒溶接＋0.42 秒移動＋換手做完之後（1 秒起），到下一次切頁為止畫面一格都不能再變（進入的話動畫正在播，本來就一直變） —— 晚一拍才換手、半透明疊影都會在這裡現形 */
-            const tapAt = Date.now(); quiet = to => { quiet = null; const r = st.getBoundingClientRect(), a = recArea(st); if (label.startsWith('動畫頁→')) stills.push({ name: `${label}之後`, from: tapAt + 1000, to, sw: window.innerWidth, x: r.left + 6, y: r.top + 6, w: r.width - 12, h: r.height - 12 });
+            const piece = onePiece(label, label.startsWith('動畫頁→') ? 2000 : 2600);   // 進入：第一次要先做貼圖，看久一點
+            /* 離開：動畫播到結尾（最多 0.64 秒）＋0.42 秒移動＋換手做完之後（1.7 秒起），到下一次切頁為止畫面一格都不能再變（進入的話動畫正在播，本來就一直變） —— 晚一拍才換手、半透明疊影都會在這裡現形 */
+            const tapAt = Date.now(); quiet = to => { quiet = null; const r = st.getBoundingClientRect(), a = recArea(st); if (label.startsWith('動畫頁→')) stills.push({ name: `${label}之後`, from: tapAt + 1700, to, sw: window.innerWidth, x: r.left + 6, y: r.top + 6, w: r.width - 12, h: r.height - 12 });
               const top = Math.min(area.y, a.y), bottom = Math.max(area.y + area.h, a.y + a.h); area = { ...area, y: top, h: bottom - top }; };
             click(tap); await sleep(1500);
             const film = on ? await filmStop() : null; await piece;
@@ -3298,7 +3474,7 @@ async function scenarioPro(run: string) {
         if (real) { const v = await recEnd(qr, 'motion', { area, still: stills }), sp = (v?.spikes ?? []) as any[]; if (!v?.n || sp.length) ok = false;
           { const f = recFlashes(v); if (!f.ok) ok = false; lines.push(f.text); }
           for (const w of (v?.still ?? []) as { name: string; frames: number; changed: number; worst: number; at: number }[]) { const bad = w.changed > 0; if (bad) ok = false;
-            lines.push(`${bad ? '✗' : '✓'} ${w.name}畫面就定住（真螢幕）：錄到 ${w.frames} 格、變了 ${w.changed} 格、局部最大差 ${w.worst}${bad ? `（在切頁後第 ${w.at + 1000}ms）` : ''}（要 0 格）`); }
+            lines.push(`${bad ? '✗' : '✓'} ${w.name}畫面就定住（真螢幕）：錄到 ${w.frames} 格、變了 ${w.changed} 格、局部最大差 ${w.worst}${bad ? `（在切頁後第 ${w.at + 1700}ms）` : ''}（要 0 格）`); }
           if (v?.n) lines.push(`（真螢幕錄影平均每秒 ${(v.n / Math.max(.001, v.ms / 1000)).toFixed(0)} 格）`);
           lines.push(!v?.n ? '✗ 真螢幕錄影沒錄到畫面' : `${sp.length ? '✗' : '✓'} 真螢幕錄影：進出四次共 ${v.n} 格／${Math.round(v.ms)}ms，單格異常 ${sp.length} 格${sp.length ? '：' + sp.slice(0, 6).map(x => `第 ${x.i} 格 ${x.ms}ms（前 ${x.a}／後 ${x.b}／前後 ${x.c}${x.black ? '，閃黑' : ''}）`).join('、') : ''}（畫面存成 rec-motion-*）`); }
         const gs: any = await nApi?.gestureStat?.().catch(() => null), ran = (g.__abaiSlides ?? []) as string[], odd = ran.filter(s => s.includes('：'));
@@ -3741,6 +3917,8 @@ async function scenarioPro(run: string) {
       /** 選中的那個物件現在在螢幕哪裡（看它的選取框） */
       const chosen = () => { const el = Array.from(document.querySelectorAll('[data-creative-stage] rect[data-frame-snap]')).filter(x => !x.closest('[data-region-selection-frame]')).map(x => x.getBoundingClientRect()).filter(r => r.width > 12 && r.height > 12)[0]; return el ? { x: el.left + el.width / 2, y: el.top + el.height / 2, w: el.width, h: el.height } : null; };
       const creative = async (n = 3) => { const f = await photos(n); (window as any).__abaiQAFiles = () => f; click(await waitFor(() => findButton(TOOL_ENTRY.collage), 20000, '創意拼圖入口')); const st = await stageOf(); await settle(); await sleep(2500); return st; };
+      /** 等選中的物件交給原生（三層都送到、而且跟現在畫的是同一份），回傳花多久 */
+      const liftReady = async (nat: any) => { const t0 = performance.now(); while (performance.now() - t0 < 4000) { const s = await nat?.liftStat?.().catch(() => null), l = (window as any).__abaiLift; if (!s) return '沒有原生'; if (s.attached && s.shown && s.id === l?.id && !(await sleep(120), false)) { const e = await nat.liftStat(); if (e.gen === s.gen && e.id === s.id) return `${(performance.now() - t0).toFixed(0)} 毫秒內、交出去花 ${l.ms}、其中畫 ${l.drawMs}`; } await sleep(40); } return `4 秒還沒好：${(window as any).__abaiLift?.why ?? '不知道原因'}`; };
       const nothing = async (st: HTMLElement) => { const r = st.getBoundingClientRect(); await tapAt(r.left + 4, r.top + 4); await sleep(900); };
       /** 畫面上點得到照片區照片的一點（由上往下找） */
       const photoSpot = (st: HTMLElement) => { const r = st.getBoundingClientRect(), hit = (window as any).__abaiHitPhoto as ((x: number, y: number) => number | null) | undefined;
@@ -3838,9 +4016,75 @@ async function scenarioPro(run: string) {
             const st = await creative(4), pe = sender(st); await nothing(st); g.__abaiCollageAddText?.(); await sleep(1300);
             const c = (st.querySelector('canvas') as HTMLCanvasElement).getBoundingClientRect(), mx = c.left + c.width / 2, my = c.top + c.height / 2;
             if (!chosen()) { await tapAt(mx, my); await sleep(800); } const a = chosen(); if (!a) return { ok: false, detail: '文字點不到（測試要修）' };
-            pe('down', 41, a.x, a.y); await raf();
-            const end = await snapSpeedCheck({ say, move: (x, y) => pe('move', 41, x, y), pos: chosen, guides: () => document.querySelectorAll('[data-creative-alignment-guides] line').length, home: a, line: mx, frame: raf, sleep });
+            /* 12/28 起：移動、吸附、對齊線都在原生。位置跟線的數量問原生 */
+            const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null), cw = await liftReady(nat); let live: any = null, on = !!nat?.liftStat, base = 0;
+            pe('down', 41, a.x, a.y); await sleep(120); if (on) { live = await nat.liftStat(); say(live.mode === 'drag', `按下去由原生接手（${live.mode}；${g.__abaiLift?.grab ?? '沒問'}；${cw}）`); }
+            const watch = (async () => { while (on) { live = await nat.liftStat().catch(() => live); await sleep(0); } })();
+            const byNative = !!live, end = await snapSpeedCheck({ say, move: (x, y) => pe('move', 41, x, y), pos: byNative ? () => ({ x: c.left + live.cx / live.cw * c.width, y: c.top + live.cy / live.ch * c.height }) : chosen, guides: byNative ? () => live.guides : () => document.querySelectorAll('[data-creative-alignment-guides] line').length,
+              ...(byNative ? { snaps: () => live.snaps - base, clear: () => { base = live.snaps; }, slack: 48 } : {}), home: a, line: mx, frame: raf, sleep });
+            on = false; await watch;
             pe('up', 41, end.x, end.y); await sleep(300); say(!document.querySelector('[data-creative-alignment-guides]'), '放手後對齊線收掉'); const f = chosen(); say(!!f && Math.abs(f.x - mx) < 1, `放手後真的停在中線上（差 ${f ? Math.abs(f.x - mx).toFixed(1) : '?'} 點）`);
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
+        { id: 'collageGrabSharp', name: '創意拼圖：四邊長條往外、往裡都按得到，正中間仍是拖動；把字拉高之後邊緣一樣清楚', limitSec: 90, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); stepProg = lines.join('；'); }, st = await creative(2);
+          for (const [name, add] of [['文字', () => g.__abaiCollageAddText?.()], ['空心星形', () => g.__abaiCollageAddOutline?.()]] as const) {
+            await nothing(st); await add(); await sleep(1200); const c = st.querySelector('canvas')!.getBoundingClientRect(); if (!chosen()) { await tapAt(c.left + c.width / 2, c.top + c.height / 2); await sleep(700); } const a = chosen(); if (!a) { say(false, `${name}：點不到（測試要修）`); continue; }
+            const at = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-grab-pad]')?.dataset.grabPad ?? '', pads = [...document.querySelectorAll<HTMLElement>('[data-grab-pad]')].filter(e => e.getBoundingClientRect().width > 0), miss: string[] = [];
+            for (const e of pads) { const key = e.dataset.grabPad!, p = e.parentElement!.getBoundingClientRect(), dx = key === 'l' ? -1 : key === 'r' ? 1 : 0, dy = key === 't' ? -1 : key === 'b' ? 1 : 0; for (const d of [key === 'b' ? 6 : 16, -3]) if (at(p.left + p.width / 2 + dx * d, p.top + p.height / 2 + dy * d) !== key) miss.push(`${key}${d > 0 ? '外' : '裡'}`); }
+            say(pads.length === 4 && !miss.length && !at(a.x, a.y), `${name}：${pads.length} 個長條往外往裡都按得到${miss.length ? `（沒按到 ${miss.join('、')}）` : ''}、正中間${at(a.x, a.y) ? '被吃掉' : '仍是拖動'}（${pads.map(e => `${e.dataset.grabPad} ${e.getBoundingClientRect().width.toFixed(0)}×${e.getBoundingClientRect().height.toFixed(0)}`).join('、')}）`); }
+          return { ok, detail: lines.join('；') }; } },
+        { id: 'collageLift120', name: '創意拼圖移動、縮放、旋轉物件：原生圖層每秒 120 格、緊跟手指、按著＝放手、放手不跳', limitSec: 240, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); stepProg = lines.join('；'); };
+          const nat = await nativePlugin<any>('NativeCollageLayer').catch(() => null); if (!nat?.liftDrive) return { ok: false, detail: '✗ 這一版沒有原生物件圖層' };
+          const fast = (label: string, d: any) => { const rate = d.ticks / Math.max(1, d.ms) * 1000, want = d.lowPower ? 60 : Math.min(120, d.maxHz || 60);
+            say(!!d.ok && rate > want * .85 && d.slowest < 1000 / want * 3.2, `${label}：每秒 ${rate.toFixed(0)} 格（螢幕上限 ${want}${d.lowPower ? '、省電模式' : ''}）、最久一格 ${Number(d.slowest).toFixed(0)} 毫秒、畫面真的換了 ${d.steps} 次${d.ok ? '' : `；${d.why}`}`); };
+          const drive = (o: any) => Promise.race([nat.liftDrive(o), sleep(o.ms + 2500).then(async () => ({ ok: false, ticks: 0, ms: 1, slowest: 0, off: 99, steps: 0, why: '沒有走完 ' + JSON.stringify(await nat.liftStat()) }))]) as Promise<any>;
+          try {
+            const st = await creative(4), pe = sender(st), m0 = await memMB();
+            for (const [name, add] of [['文字', () => g.__abaiCollageAddText?.()], ['空心發光星形', () => g.__abaiCollageAddOutline?.()], ['貼圖', async () => { await g.__abaiCollageAddMany?.(); }]] as const) {
+              await nothing(st); await add(); await sleep(1300); const c = st.querySelector('canvas')!.getBoundingClientRect();
+              const aim = name === '貼圖' ? { x: c.left + c.width * .6, y: c.top + c.height * .36 } : { x: c.left + c.width / 2, y: c.top + c.height / 2 };
+              if (!chosen()) { await tapAt(aim.x, aim.y); await sleep(700); } const a = chosen(); if (!a) { say(false, `${name}：點不到（測試要修）`); continue; }
+              const ready = await liftReady(nat), s0 = await nat.liftStat(); say(s0.attached && s0.shown, `${name}：選中後交給原生（${ready}、物件圖 ${s0.px}）`); if (!s0.attached) continue;
+              const grab = async (two = false) => { pe('down', 41, two ? a.x - 60 : a.x, a.y); if (two) { await raf(); pe('down', 42, a.x + 60, a.y); } for (let i = 0; i < 20; i++) { await sleep(25); const s = await nat.liftStat(); if (s.mode === (two ? 'pinch' : 'drag')) return true; } return false; };
+              /* 移動 */
+              const went = await grab(); say(went, `${name}：手指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
+              if (went) { /* 只有原生那邊在動的話，網頁會以為手指停著不動、變成長按互換照片（真手指兩邊都收得到）→ 先讓網頁也看到手指動了 */ pe('move', 41, a.x + 12, a.y); await raf(); pe('move', 41, a.x, a.y); await raf();
+                await watchPause(true); const d = await drive({ from: [a.x, a.y], to: [a.x + 70, a.y - 84], ms: 900 }); await watchPause(false); fast(`${name}移動`, d); say(d.off < .6, `${name}移動時跟手指最多差 ${Number(d.off).toFixed(2)} 點（要 <0.6）`);
+                /* 剛好對齊別的東西時會有白色虛線（放手就消失，本來就該這樣）→ 挪開一點再比畫面 */
+                let tx = 70, ty = -84; pe('move', 41, a.x + tx, a.y + ty); await sleep(400); for (let i = 0; i < 10 && (await nat.liftStat()).guides; i++) { tx -= 5; ty -= 4; pe('move', 41, a.x + tx, a.y + ty); await sleep(250); } const s = await nat.liftStat(); lines.push(`（${name}寬：選中時 ${a.w.toFixed(1)} 點、原生記 ${(s.w / s.cw * c.width).toFixed(1)}、圖層 ${s.pic?.map((v: number) => v.toFixed(1))}、放大 ${s.grown}、範圍 ${Number(s.kMin).toFixed(2)}～${Number(s.kMax).toFixed(2)}）`);
+                if (!await heldSame(`${name}移動`, `lift-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x + tx, a.y + ty, Math.max(90, a.w * 1.1)), () => pe('up', 41, a.x + tx, a.y + ty), lines)) ok = false;
+                const e = chosen(); lines.push(`（${name}放手後寬 ${e?.w.toFixed(1)}、圖層 ${(await nat.liftStat()).pic?.map((v: number) => v.toFixed(1))}）`); const ex = c.left + s.cx / s.cw * c.width, ey = c.top + s.cy / s.ch * c.height; say(!!e && Math.hypot(e.x - ex, e.y - ey) < .8, `${name}放手後選取框就在物件上（差 ${e ? Math.hypot(e.x - ex, e.y - ey).toFixed(2) : '?'} 點）`);
+                pe('down', 41, a.x + tx, a.y + ty); await sleep(150); for (let i = 1; i <= 12; i++) { pe('move', 41, a.x + tx - tx * i / 12, a.y + ty - ty * i / 12); await raf(); } await sleep(200); pe('up', 41, a.x, a.y); await sleep(900); }
+              /* 縮放＋旋轉 */
+              await liftReady(nat); const b = chosen() ?? a; a.x = b.x; a.y = b.y; const pinched = await grab(true); say(pinched, `${name}：兩指按下，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`); if (!pinched) { pe('up', 42, a.x + 60, a.y); pe('up', 41, a.x - 60, a.y); await sleep(600); }
+              if (pinched) { await watchPause(true); const to = [a.x - 72, a.y - 34, a.x + 72, a.y + 34], d = await drive({ from: [a.x - 60, a.y, a.x + 60, a.y], to, ms: 1200 }); await watchPause(false); fast(`${name}縮放旋轉`, d);
+                pe('move', 41, to[0], to[1]); pe('move', 42, to[2], to[3]); await sleep(500); const s = await nat.liftStat(), k = Math.hypot(144, 68) / 120, turn = (await import('./pinchTransform')).pinchRotation(0, Math.atan2(68, 144) * 180 / Math.PI).rotation;   // 轉不多時會慢慢跟上（起轉門檻），照同一條規則算
+                say(Math.abs(s.grown - k) < .03 && Math.abs(s.rot - s0.rot - turn) < 1, `${name}大小、角度照手指走（放大 ${Number(s.grown).toFixed(2)} 倍、應 ${k.toFixed(2)}；轉 ${(s.rot - s0.rot).toFixed(1)} 度、應 ${turn.toFixed(1)}）`);
+                if (name === '空心發光星形') say(s.redraws >= 8 && s.stale < .12, `縮放途中換上重畫的 ${s.redraws} 次、線條粗細最多差 ${(s.stale * 100).toFixed(1)}%（要 <12%）`);
+                if (!await heldSame(`${name}縮放旋轉`, `liftz-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x, a.y, Math.max(90, a.w * 1.3)), () => { pe('up', 42, to[2], to[3]); pe('up', 41, to[0], to[1]); }, lines)) ok = false; }
+              /* 拉右邊擠壓：左邊不動，按著＝放手 */
+              await liftReady(nat); { const bars = [...document.querySelectorAll<HTMLElement>('[data-stretch-handle]')].filter(e => e.getBoundingClientRect().width > 0), h = bars.map(e => { const q = e.getBoundingClientRect(); return { e, x: q.left + q.width / 2, y: q.top + q.height / 2 }; }).sort((p, q) => q.x - p.x)[0];
+                if (h) { const real = Element.prototype.setPointerCapture, off = Element.prototype.releasePointerCapture; Element.prototype.setPointerCapture = function () {}; Element.prototype.releasePointerCapture = function () {}; const fire = (type: string, x: number, y: number) => h.e.dispatchEvent(new PointerEvent(type, { pointerId: 41, pointerType: 'touch', bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, isPrimary: true }));
+                  try { const z0 = await nat.liftStat(); fire('pointerdown', h.x, h.y); let on = false; for (let i = 0; i < 20 && !on; i++) { await sleep(25); on = (await nat.liftStat()).mode === 'side'; } say(on, `${name}：按住右邊把手，原生接手（${g.__abaiLift?.grab ?? '沒問'}）`);
+                    if (on) { const R = z0.rot * Math.PI / 180, dx = 34 * Math.cos(R), dy = 34 * Math.sin(R); await watchPause(true); const d = await drive({ from: [h.x, h.y], to: [h.x + dx, h.y + dy], ms: 900 }); await watchPause(false); fast(`${name}擠壓`, d); await sleep(300); const z = await nat.liftStat(), left = (o: any) => [o.cx - o.w / 2 * Math.cos(R), o.cy - o.w / 2 * Math.sin(R)], p = left(z0), q = left(z); say(z.w > z0.w * 1.05 && Math.hypot(p[0] - q[0], p[1] - q[1]) / z.cw * c.width < .5, `${name}擠壓：寬 ${z0.w.toFixed(0)} → ${z.w.toFixed(0)}、左邊差 ${(Math.hypot(p[0] - q[0], p[1] - q[1]) / z.cw * c.width).toFixed(2)} 點、途中重畫 ${z.redraws} 次`);
+                      if (!await heldSame(`${name}擠壓`, `lifts-${name === '文字' ? 't' : name === '貼圖' ? 'i' : 's'}`, () => spot(a.x, a.y, Math.max(90, a.w * 1.3)), () => { fire('pointerup', h.x + dx, h.y + dy); }, lines)) ok = false; }
+                    else { fire('pointerup', h.x, h.y); await sleep(400); } } finally { Element.prototype.setPointerCapture = real; Element.prototype.releasePointerCapture = off; } } }
+              if (!went || !st.isConnected || (await nat.liftStat()).mode !== 'idle') { pe('up', 42, a.x, a.y); pe('up', 41, a.x, a.y); await sleep(600); }
+              if (name === '貼圖' || !ok) lines.push(`（經過：${(g.__abaiLiftTrace || []).slice(-24).join(' | ')}；現在 ${JSON.stringify(g.__abaiLiftNow?.() ?? '')}）`);
+            }
+            /* 按著貼圖不動＝長按互換：原生要放開，手指再拖時只有縮圖動、貼圖留在原地；放回自己身上＝什麼都沒發生 */
+            { await liftReady(nat); const p = chosen(); if (!p) say(false, '長按：沒有選中貼圖（測試要修）'); else { pe('down', 41, p.x, p.y); let on = false; for (let i = 0; i < 10 && !on; i++) { await sleep(20); on = (await nat.liftStat()).mode === 'drag'; } await sleep(500); const m = (await nat.liftStat()).mode; say(on && m === 'idle', `長按貼圖拿起縮圖：原生先接手（${on ? '有' : '沒有'}）、長按成立後放開（${m}）`);
+              const z0 = await nat.liftStat(); for (let i = 1; i <= 10; i++) { pe('move', 41, p.x + 4 * i, p.y + 3 * i); await raf(); } const z1 = await nat.liftStat(); say(Math.hypot(z1.cx - z0.cx, z1.cy - z0.cy) < .01, `拖縮圖時貼圖留在原地`); for (let i = 9; i >= 0; i--) { pe('move', 41, p.x + 4 * i, p.y + 3 * i); await raf(); } pe('up', 41, p.x, p.y); await sleep(1200);
+              const e = chosen(); say(!!e && Math.hypot(e.x - p.x, e.y - p.y) < .8, `放回自己身上：貼圖沒有移動（差 ${e ? Math.hypot(e.x - p.x, e.y - p.y).toFixed(2) : '?'} 點）`); } }
+            /* 很快地連續拖十次、拖到一半多一根手指：不能卡住、不能跑掉 */
+            const q = chosen(); if (q) { let bad = 0; for (let i = 0; i < 10; i++) { const p = chosen() ?? q, dx = i % 2 ? -34 : 34; pe('down', 41, p.x, p.y); await sleep(40); for (let j = 1; j <= 8; j++) { pe('move', 41, p.x + dx * j / 8, p.y); await raf(); } pe('up', 41, p.x + dx, p.y); await sleep(260); const e = chosen(); if (!e || Math.abs(e.x - p.x - dx) > 5) bad++; }
+              say(!bad, `連續快拖 10 次，每次都停在手指放開的地方（${bad} 次不對）`);
+              const p = chosen() ?? q; await liftReady(nat); pe('down', 41, p.x, p.y); await sleep(120); pe('move', 41, p.x + 20, p.y); await raf(); pe('down', 42, p.x + 90, p.y); await sleep(120); pe('move', 42, p.x + 110, p.y); await sleep(120); pe('up', 42, p.x + 110, p.y); await sleep(100); pe('up', 41, p.x + 20, p.y); await sleep(900); const s = await nat.liftStat(); say(s.mode === 'idle' && !!chosen(), `拖到一半加一根手指再放開：正常結束（${s.mode}）`); }
+            await nothing(st); const m1 = await memMB(); if (typeof m0 === 'number' && typeof m1 === 'number') say(m0 - m1 < 200, `可用記憶體 ${m0} → ${m1}MB（不能少超過 200）`);
+            if (g.__abaiLift?.why) lines.push(`（最後一次沒交出去的原因：${g.__abaiLift.why}）`);
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
@@ -3890,6 +4134,47 @@ async function scenarioPro(run: string) {
             if (!await heldSame('很多物件時拖一個', 'many', () => spot(a.x, a.y, 90), () => pe('up', 41, a.x + 60, a.y - 50), lines)) ok = false;
             await nothing(st); const z = await spread(pe, cx, cy, 45, 90); if (!speed(`${n} 個物件，兩指放大`, z, lines)) ok = false;
             if (!await heldSame('很多物件時縮放', 'many-zoom', () => st, () => lift(pe, cx, cy, 90), lines)) ok = false;
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
+        { id: 'collageZoomBusy', name: '創意拼圖：36 張照片＋60 個符號，剛改完東西馬上縮放、拖動也要跟空的時候一樣順', limitSec: 240, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          const tell = (v: number[]) => { const q = [...v].sort((x, y) => x - y); return `平均 ${(q.reduce((x, y) => x + y, 0) / Math.max(1, q.length)).toFixed(1)}、九成五 ${(q[Math.floor(q.length * .95)] ?? 0).toFixed(0)}、最久 ${(q[q.length - 1] ?? 0).toFixed(0)} 毫秒`; };
+          try {
+            const st = await creative(3), r = st.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, pe = sender(st), H = () => g.__abaiCollageHeavy;
+            await nothing(st); { const t = await spread(pe, cx, cy, 45, 90); await lift(pe, cx, cy, 90); lines.push(`空的（對照）縮放：${tell(t)}`); await sleep(1200); }
+            await H().photos([...await photos(20), ...await photos(16)]); H().spread(); await sleep(2500); for (let i = 0; i < 60; i++) { H().symbol('✦✿❀★♡'[i % 5], i); if (i % 6 === 5) await raf(); } await sleep(3000); say(H().count() === 96, `畫面上 ${H().count()} 個物件`);
+            for (const ms of [100, 300, 600, 1000, 2000]) { H().move(3, 2); H().pick(null); await sleep(ms); const t = await spread(pe, cx, cy, 45, 90); await lift(pe, cx, cy, 90); say(t.length > 8 && Math.max(...t) < 34, `改完 ${ms} 毫秒就縮放：${t.length} 格，${tell(t)}${Math.max(...t) > 24 ? `（第 ${t.map((v, i) => v > 24 ? i : -1).filter(i => i >= 0).join('、')} 格）` : ''}`); await sleep(1500); }
+          } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
+        /* 1/1 使用者：同一個專案放很多照片、貼圖、符號，從編輯到存檔都要順。這裡不用手勢（電腦上也量得到）：整張重畫、連續新增、移動、復原各花多久，記憶體有沒有疊高 */
+        { id: 'collageHeavy', name: '創意拼圖放 36 張照片＋60 個符號：重畫、連續新增、移動、復原都要順，記憶體不疊高', limitSec: 300, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any; const say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          const tell = (v: number[]) => { const a = [...v].sort((x, y) => x - y); return `平均 ${(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1)}、九成五 ${a[Math.floor(a.length * .95)].toFixed(0)}、最久 ${a[a.length - 1].toFixed(0)} 毫秒`; };
+          const run = async (n: number, f: (i: number) => void) => { const gaps: number[] = []; await watchPause(true);   /* 測試工具每 0.1 秒截一次整個螢幕，量的時候要停 */ let last = await raf() as unknown as number; last = performance.now(); for (let i = 0; i < n; i++) { f(i); await raf(); const t = performance.now(); gaps.push(t - last); last = t; } await watchPause(false); return gaps; };
+          const cost = (n: number) => { const t: number[] = []; for (let i = 0; i < n; i++) { const a = performance.now(); g.__abaiCollageRepaint?.(); const c = document.querySelector('[data-creative-stage] canvas') as HTMLCanvasElement; c.getContext('2d')!.getImageData(0, 0, 1, 1); t.push(performance.now() - a); } return t.sort((a, b) => a - b)[n >> 1]; };
+          try {
+            await creative(3); const H = () => g.__abaiCollageHeavy, base = cost(5); const fs = [...await photos(20), ...await photos(16)], t0 = performance.now(); await H().photos(fs); H().spread(); await sleep(2500);
+            say(H().count() === 36, `36 張照片都放進去了（${H().count()}，${((performance.now() - t0 - 2500) / 1000).toFixed(1)} 秒、物件照片共 ${H().imageMB()}MB）`);
+            lines.push(`整張重畫：沒有物件 ${base.toFixed(1)}、36 張照片 ${cost(7).toFixed(1)} 毫秒`); { await run(5, () => H().move(3, 1)); await sleep(3000); const mv = await run(160, () => H().move(3, .2)); say(Math.max(...mv) < 60, `36 張時移動一張（網頁自己動）：${tell(mv)}（不能有一格卡到 60 毫秒；留著的照片 ${H().pinnedMB()}MB）`); }
+            { const grab = () => { g.__abaiCollageRepaint?.(); const c = document.querySelector('[data-creative-stage] canvas') as HTMLCanvasElement; return c.getContext('2d')!.getImageData(0, 0, c.width, c.height); };
+              const a = grab(); H().pinOff(true); const b = grab(); H().pinOff(false); let sum = 0, big = 0; for (let i = 0; i < a.data.length; i += 4) { const d = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]), Math.abs(a.data[i + 2] - b.data[i + 2])); sum += d; if (d > 24) big++; } const n = a.data.length / 4;
+              say(sum / n < 1 && big / n < .002, `留著的照片跟原圖畫的看不出差別（平均差 ${(sum / n).toFixed(2)}／255、明顯不同的點 ${(big / n * 100).toFixed(3)}%）`); }
+            const add = await run(60, i => H().symbol('✦✿❀★♡'[i % 5], i)); await sleep(400); say(H().count() === 96 && Math.max(...add) < 130, `連續加 60 個符號：${tell(add)}（剛開始 ${(add.slice(5, 15).reduce((a, b) => a + b, 0) / 10).toFixed(1)}、最後 ${(add.slice(-10).reduce((a, b) => a + b, 0) / 10).toFixed(1)}；共 ${H().count()} 個）`);
+            await sleep(1200); lines.push(`整張重畫：96 個物件 ${cost(7).toFixed(1)} 毫秒`); lines.push(`96 個時移動一個符號：${tell(await run(40, () => H().move(80, 1)))}`); H().pick(null); await sleep(900);
+            const before = H().ids().join(), Q = () => g.__abaiCollageQA; const un = await run(10, () => Q().undo()); await sleep(300); const less = H().ids().join() !== before || Q().hist().idx < Q().hist().n - 1; const re = await run(10, () => Q().redo()); await sleep(600);
+            say(less && H().ids().join() === before, `復原十次、重做十次回到原樣：復原 ${tell(un)}；重做 ${tell(re)}`);
+            /* 草稿：一個都不能少（關掉 App 再接回來靠的就是這份） */
+            { const T = await import('./toolDraft'), t1 = performance.now(); let n = 0; for (let i = 0; i < 40 && n !== 96; i++) { await sleep(500); const d: any = await T.loadDraft().catch(() => null); n = d?.state?.objects?.length ?? 0; } say(n === 96, `草稿裡有 ${n} 個物件（要 96，${((performance.now() - t1) / 1000).toFixed(1)} 秒內存好）`); }
+            /* 匯出：跟預覽同一張畫面，照片有換成夠清楚的，記憶體不爆 */
+            { const small = (im: CanvasImageSource, w: number, h: number) => { const c = document.createElement('canvas'); c.width = 240; c.height = Math.round(240 * h / w); const x = c.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height); return x.getImageData(0, 0, c.width, c.height).data; };
+              H().pick(null); await sleep(600); g.__abaiCollageRepaint?.(); const c = document.querySelector('[data-creative-stage] canvas') as HTMLCanvasElement, want = small(c, c.width, c.height), t1 = performance.now();
+              click(await waitFor(() => findButton(/^儲存$/), 10000, '儲存')); const item = await waitFor(() => findButton(/儲存圖片/), 2500, '儲存圖片').catch(() => null); if (item) click(item);
+              const im = await waitFor(() => [...document.querySelectorAll<HTMLImageElement>('[data-export-screen] [data-export-media] img')].find(x => x.complete && x.naturalWidth > 1) ?? null, 120000, '成品'), sec = (performance.now() - t1) / 1000; await sleep(2500); const pic = new Image(); pic.src = im.currentSrc || im.src; await pic.decode(); const got = small(pic, pic.naturalWidth, pic.naturalHeight); pic.removeAttribute('src');
+              let sum = 0, big = 0; const n = Math.min(want.length, got.length) / 4; for (let i = 0; i < n * 4; i += 4) { const d = Math.max(Math.abs(want[i] - got[i]), Math.abs(want[i + 1] - got[i + 1]), Math.abs(want[i + 2] - got[i + 2])); sum += d; if (d > 48) big++; }
+              { const v = (a: Uint8ClampedArray) => { let s = [0, 0, 0, 0]; for (let i = 0; i < a.length; i++) s[i % 4] += a[i]; return s.map(x => Math.round(x / a.length * 4)).join(','); }; lines.push(`（平均色 預覽 ${v(want)}｜成品 ${v(got)}；預覽畫布 ${c.width}×${c.height}）`); await (await import('./nativeQAOver')).keepShot('heavy-export', { left: 0, top: 0, width: innerWidth, height: innerHeight }); }
+              say(Math.abs(want.length - got.length) < 2000 && sum / n < 6 && big / n < .02 && sec < 60, `96 個物件匯出：${im.naturalWidth}×${im.naturalHeight}、${sec.toFixed(1)} 秒，跟預覽同一張畫面（縮小後平均差 ${(sum / n).toFixed(1)}／255、明顯不同 ${(big / n * 100).toFixed(2)}%）`); }
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
           return { ok, detail: lines.join('；') };
         } },
@@ -4020,15 +4305,16 @@ async function scenarioPro(run: string) {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
         const all: number[] = [];
         for (const [k, start] of [[0, 15], [1, 95], [2, 15]] as const) {
-          await frame(); const times: number[] = []; let sect = ''; const size = () => { const c = document.querySelector<HTMLCanvasElement>('[data-creative-stage] canvas'); return c ? `${c.width}×${c.height}` : '?'; }, was = size();
-          slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+          await frame(); const times: number[] = []; let sect = ''; const size = () => { const c = document.querySelector<HTMLCanvasElement>('[data-creative-stage] canvas'); return c ? `${c.width}×${c.height}` : '?'; }, was = size(); let ready = 0;
+          /* 12/28：真手指是先碰到滑桿、過幾格才開始移動；碰到的那一下就先備好。碰到→備好的時間另外記，不藏起來 */
+          const touch = performance.now(); slider.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); await frame(); await frame(); ready = performance.now() - touch;
           for (let i = 0; i < 24; i++) { g.__abaiSceneSect = null; const t = performance.now();
             set.call(slider, String(start + (start === 15 ? i : -i))); slider.dispatchEvent(new Event('input', { bubbles: true }));
             await frame(); times.push(performance.now() - t);
             if (i === 0) sect = `畫布 ${was} → ${size()} ` + JSON.stringify(g.__abaiSceneSect ?? null, (_k, v) => typeof v === "number" ? Math.round(v * 10) / 10 : v).slice(0, 420); }
           slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await sleep(1500);
-          const good = times[0] <= 50; if (!good) ok = false; all.push(...times.slice(1));
-          lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）〔網頁分段 ${sect}〕`);
+          const good = times[0] <= 50 && ready <= 120; if (!good) ok = false; all.push(...times.slice(1));
+          lines.push(`${good ? '✓' : '✗'} 第 ${k + 1} 段第一格 ${Math.round(times[0])}ms（要 ≤50）、手指碰到後 ${Math.round(ready)}ms 備好（要 ≤120）〔網頁分段 ${sect}〕`);
         }
         all.sort((a, b) => a - b); const p90 = Math.round(all[Math.floor(all.length * 0.9)] ?? 0);
         if (p90 > 25) ok = false; lines.push(`${p90 > 25 ? '✗' : '✓'} 之後每格 p90 ${p90}ms、最慢 ${Math.round(all[all.length - 1] ?? 0)}ms（p90 要 ≤25）`);
@@ -5324,7 +5610,7 @@ async function scenarioPro(run: string) {
             const soft = buttons().find(b => /柔光/.test(b.textContent || '') && visible(b));
             if (soft) { click(soft); let gone = false; for (let i = 0; i < 30 && !gone; i++) { await sleep(100); gone = !state()?.shown; }
               if (!gone) { ok = false; lines.push('✗ 點了柔光：原生沒讓回網頁（柔光不是純顏色，原生畫不出來）'); } else lines.push('✓ 點了柔光：讓回網頁畫特效');
-              const none = buttons().find(b => /^原始$/.test((b.textContent || '').trim()) && visible(b));
+              const none = buttons().find(b => (/^原始$/.test((b.textContent || '').trim()) || !!b.dataset.resetLook) && visible(b));
               if (none) { click(none); let back = false; for (let i = 0; i < 60 && !back; i++) { await sleep(100); const s2 = state(); back = !!s2?.shown && s2.drawn >= s2.seq; }
                 if (!back) { ok = false; lines.push('✗ 按「原始」關掉特效後原生沒再接手'); } else lines.push('✓ 按「原始」後原生再接手'); }
               else lines.push('（找不到「原始」）'); }
@@ -6034,13 +6320,17 @@ async function scenarioPro(run: string) {
         const work = startFrameProbe(), key = `ef-${rows.length}-${Date.now() % 100000}`; let hit = 0, n = 0, on = true, byNative = 0;
         /* 照片由原生那層畫的時候網頁不重畫：改數原生畫好幾版。該更新幾次＝滑桿真的換了幾個值（有的滑桿總共只有 36 格，拖 40 步也只會換 36 次） */
         const nat = () => { const d = (window as any).__abaiEditNativeState; return d?.shown ? d.drawn as number : -1; }; let lastN = nat(), lastV = sl.value;
-        work.begin(); const tick = () => { if (!on) return; const w = work.end(), d = nat(); if (sl.value !== lastV) { lastV = sl.value; n++; } if (d >= 0 && d !== lastN) { hit++; byNative++; } else if (w['GL 繪圖'] || w['2D']) hit++; lastN = d; work.begin(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+        const trace: [number, string, number][] = (window as any).__abaiEditTrace = [], began = performance.now(); let tickAt = began; const stalls: string[] = []; const maskLog: string[] = name.includes('遮色片') ? (window as any).__abaiMaskLog = [] : [];
+        work.begin(); const tick = () => { if (!on) return; const w = work.end(), d = nat(), nowT = performance.now(); if (nowT - tickAt > 40 && stalls.length < 6) stalls.push(`第 ${Math.round(tickAt - began)} 毫秒起停 ${Math.round(nowT - tickAt)}（${Object.entries(w).filter(([, v]) => v).map(([q, v]) => `${q} ${typeof v === 'number' ? Math.round(v * 10) / 10 : JSON.stringify(v)}`).join('、') || '沒有繪圖'}）`); tickAt = nowT; if (sl.value !== lastV) { lastV = sl.value; n++; } if (d >= 0 && d !== lastN) { hit++; byNative++; } else if (w['GL 繪圖'] || w['2D']) hit++; lastN = d; work.begin(); requestAnimationFrame(tick); }; requestAnimationFrame(tick);
         const el = box(); let same = true; const lines: string[] = [];
         const fl = await dragSlider(sl, N, undefined, async phase => {
           if (phase === 'held') { on = false; work.end(); if (el) { await sleep(300); await heldGrab(`${key}-held`, el, true); } }
           if (phase === 'settled' && el) { await sleep(500); if (await heldGrab(`${key}-settled`, el, true)) same = await heldDiff(name, key, lines, true);
             /* 清晰度那個數字在平的色塊上量到的是「有沒有加防斷層的細雜點」（不到 1 階）：整塊最多差 2 階以內看不出來，算一樣 */
-            if (!same) { const m = /區塊最大 ([\d.]+)/.exec(lines[lines.length - 1] || ''); if (m && +m[1] <= 2) same = true; } } }).finally(() => { on = false; work.close(); });
+            if (!same) { const m = /區塊最大 ([\d.]+)/.exec(lines[lines.length - 1] || ''); if (m && +m[1] <= 2) same = true; } } }).finally(() => { on = false; work.close(); (window as any).__abaiEditTrace = null; (window as any).__abaiMaskLog = undefined; }); if (maskLog.length) note(`遮色片每一步「${name}」（${began.toFixed(0)} 開始）：${maskLog.slice(0, 4).join('｜')}；準備過程 ${((window as any).__abaiMaskWarmWhy ?? []).join('、')}`);
+        /* 原生畫好幾版：數每一個不同的版號。以前每個網頁畫格只看一次最新版號，同一格裡上屏兩版會少算（12/30 實機：高光上屏 37 版只數到 30） */
+        const paints = new Set(trace.filter(v => v[1] === '畫').map(v => v[2])).size; if (byNative && paints > byNative) { hit += paints - byNative; byNative = paints; }
+        if (stalls.length || hit < n * .9 || fl.first > 40) { const of = (q: string) => trace.filter(v => v[1] === q).map(v => v[2]), sum = (a: number[]) => a.length ? `${a.length} 次、中位 ${[...a].sort((x, y) => x - y)[a.length >> 1].toFixed(0)}、最久 ${Math.max(...a).toFixed(0)}（前六 ${a.slice(0, 6).map(v => v.toFixed(0)).join(' ')}）` : '0 次'; const mw = (window as any).__abaiMaskWarm; note(`修圖慢在哪「${name}」：${name.includes('遮色片') ? `遮色片提早準備 ${mw ? `在拖之前 ${(began - mw.at).toFixed(0)} 毫秒完成（${String(mw.key).slice(-60)}）` : '沒做'}；` : ''}背景算色表 ${sum(of('烤'))}；主執行緒準備 ${sum(of('備'))}；送到原生 ${sum(of('送'))}；上屏 ${of('畫').length} 次；停頓 ${stalls.join('、') || '沒有'}；第一格 ${JSON.stringify((fl as any).slowWhy ?? '')}`); }
         if (!same) diffs.push(lines.join('；'));
         rows.push({ name, f: fl, hit, n, same, byNative });
         if ((window as any).__qaDry) console.log(`PROFCUT ${name}`);
@@ -6064,6 +6354,7 @@ async function scenarioPro(run: string) {
         const adj = buttons().filter(b => b.className.includes('w-16') && b.getBoundingClientRect().top > innerHeight * .5);
         for (const b of adj) { const name = (b.textContent || '').replace(/\s+/g, ' ').trim().slice(-10); crumb(`修圖逐一量：調節 ${name}`); b.scrollIntoView({ block: 'nearest', inline: 'center' }); click(b); await sleep(500);
           await measure(`調節 ${name}`); await undoAll(); }
+        (window as any).__abaiMaskWarmWhy = [];
         await tab('mask');
         for (const [t, tn] of [['linear', '線性'], ['radial', '放射'], ['brush', '筆刷'], ['luma', '明度範圍']] as const) {
           if (!wanted(`${tn}遮色片 曝光`) && !wanted(`${tn}遮色片 色溫`)) continue;
@@ -6893,9 +7184,9 @@ async function scenarioPro(run: string) {
       },
     });
   }
-  steps.push(...shellSteps(only, memMB), ...crosspageSteps({ tapAt, sleep, settle, memMB, photos, recBegin, recEnd, enterLayout: enterTool(TOOL_ENTRY.layout) }));
+  steps.push(...shellSteps(only, memMB), ...zoomSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome, heldGrab, heldDiff }), ...rareSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...dotSteps({ sleep, settle, photos, enter: t => enterTool(TOOL_ENTRY[t])(), backHome }), ...crosspageSteps({ touchHeader: only.includes('touchHeader'), tapAt, sleep, settle, memMB, photos, recBegin, recEnd, backHomeQA: backHome, enterLayout: enterTool(TOOL_ENTRY.layout) }));
   if (only.includes('editorHotspots')) steps.push({ id: 'editorHotspots', name: '流暢度：修圖指定濾鏡與遮色片', run: editorHotspots });
-  if (only.length) steps.splice(0, steps.length, ...steps.filter(x => only.some(o => x.id.startsWith(o))));
+  steps.splice(0, steps.length, ...protectOrder(steps, only.length ? steps.filter(x => only.some(o => selectsStep(x.id, o))) : steps));
   const total = steps.length * rounds;
   const realAsked = only.includes('realScreen');
   if (only.includes('hostRec')) {
@@ -6913,13 +7204,14 @@ async function scenarioPro(run: string) {
     const r = await Promise.race([Promise.resolve(qr?.recStart?.({})).catch((e: unknown) => ({ ok: false, why: String(e) })), sleep(120000).then(() => null)]) as { ok?: boolean; why?: string } | null;
     if (r?.ok) { await Promise.race([Promise.resolve(qr.recStop({ label: 'ask', keep: true })).catch(() => null), sleep(8000)]); note('錄螢幕：已允許');
       if (realAsked) { (window as any).__abaiReal = !!(await Promise.race([Promise.resolve(qr.recStart({ quiet: true, keepOld: true })).catch(() => null), sleep(8000).then(() => null)]))?.ok; note(`真螢幕模式：${(window as any).__abaiReal ? '開始（清晰度、位置用真螢幕量；跟手只記錄）' : '沒開成，照舊用系統快照'}`); } }
-    else note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`);
+    else { recDenied = true; note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`); }
   }
+  (window as any).__abaiQAOldSave = true;
   for (; st.idx < total; st.idx++) {
     const round = Math.floor(st.idx / steps.length) + 1, step = steps[st.idx % steps.length];
     (window as any).__abaiRecKeep = steps.slice(st.idx % steps.length + 1).some(x => REC_ITEMS.test(x.id));
     if (st.idx % steps.length === 0 && st.roundMem[round] == null) { st.roundMem[round] = await memMB(); note(`── 第 ${round} 輪開始，可用記憶體 ${st.roundMem[round]}MB`); }
-    const fp = smartSkip ? await qaFingerprintOf(step.id) : null;
+    const fp = smartSkip && !isProtect(step.id) ? await qaFingerprintOf(step.id) : null;
     if (fp) {
       const prev = passedLoad()[step.id];
       /* 連續乾淨通過 3 次以上的項目：有效期 30 天（一直沒問題的不用常跑）；其他 14 天 */
@@ -6930,6 +7222,11 @@ async function scenarioPro(run: string) {
         note(`⏭ ${step.name}（第 ${round} 輪）　略過：相關程式沒改，上次乾淨通過（${days} 天前）`);
         continue;
       }
+    }
+    /* 12/30：沒等到「錄製螢幕」的允許還照跑，有兩項只看網頁就算過了 → 要錄真螢幕的直接標成沒測到，不花時間、也不算過 */
+    if (recDenied && REC_ITEMS.test(step.id)) {
+      st.results.push({ round, id: step.id, name: step.name, ok: false, sec: 0, detail: '✗ 沒測到：手機上沒有按「錄製螢幕」，真螢幕沒錄到' }); proSave(st);
+      note(`❌ ${step.name}（第 ${round} 輪）　沒測到：沒有按「錄製螢幕」`); continue;
     }
     st.current = { id: step.id, name: step.name, round, at: Date.now() }; proSave(st);
     /* 原生全開模式：有些項目結束時會把自己用的開關關掉，每一項開始前重新打開 */
@@ -6963,6 +7260,7 @@ async function scenarioPro(run: string) {
     /* 12/21：有設上限的項目（會等系統回應的捏合錄影）超過上限就算卡住、報最後做到哪一步，後面的項目照樣跑 */
     stepProg = '';
     try { const lim = step.limitSec; r = lim ? await Promise.race([step.run(), sleep(lim * 1000).then((): StepOut => ({ ok: false, detail: `✗ 測試卡住超過 ${lim} 秒（最後做到：${stepProg || '還沒開始'}）` }))]) : await step.run(); } catch (e: any) { r = { ok: false, detail: `失敗：${String(e?.message ?? e)}` }; }
+    if (!(window as any).__abaiHostRec && REC_ITEMS.test(step.id) && !r.skipped && /真螢幕錄影[：]?沒開成/.test(r.detail)) r = { ...r, ok: false, detail: `✗ 真螢幕沒錄到，這一項不能算過；${r.detail}` };
     await watchPause(false);
     /* 12/24：逾時被放棄的項目還在背景跑、系統錄影也沒停 → 後面的項目被拖慢（r29B 玻璃那項每格 60ms 就是接在卡住的捏合後面量的）。先把它的錄影收掉 */
     if (/測試卡住超過/.test(r.detail)) { (window as any).__abaiFilmAll = false; try { await Promise.race([Promise.resolve((window as any).__abaiRecStop?.()), sleep(12000)]); } catch { /* 沒在錄 */ } note('（上一項逾時：後面項目的流暢度可能受影響，要單獨重跑才算數）'); }
@@ -6989,6 +7287,7 @@ async function scenarioPro(run: string) {
     { const hero = document.querySelector<HTMLImageElement>('.home-hero-art img');
       if (hero && !r.skipped && !res.crash) { for (let w = 0; w < 20 && !(hero.complete && hero.naturalWidth); w++) await sleep(100);
         if (!hero.naturalWidth) { res.ok = false; res.detail += '；✗ 回主頁後主視覺沒畫出來（放掉像素誤傷畫面上那張）'; } } }
+    if (!r.skipped && !res.crash) { const th = (await import('./nativeGallery')).thumbsHeldMB(); if (th > 40) { res.ok = false; res.detail += `；✗ 回主頁後相簿縮圖還留著 ${th}MB（要 ≤40）`; } else if (th) res.detail += `；（相簿縮圖留 ${th}MB）`; }
     { const im = heapImgMB(); if (im > 30 && !r.skipped && !res.crash) { res.ok = false; res.detail += `；✗ 回主頁後解碼的照片還佔 ${im}MB（要 ≤30；開它的：${heapImgTop()}；拼圖畫面還在：${!!document.querySelector('[data-creative-stage]')}、跨頁畫面還在：${!!document.querySelector('[data-grid-preview-viewport]')}、分級圖還記著：${JSON.stringify((window as any).__abaiTierHeld?.() ?? null)}）`; } else if (im > 0) res.detail += `；（回主頁後解碼的照片 ${im}MB）`; }
     const gpuAfter = gpuTraceMB();
     /* 12/24：用過毛玻璃、馬賽克後，回主頁還留著 45～137MB 貼圖 → 從此超過 20MB 就算沒過，並列出是誰的 */
@@ -7018,8 +7317,9 @@ async function scenarioPro(run: string) {
       else delete m[step.id];
       passedSave(m);
     }
+    if (step.id === QA_BACKUP && !r.ok) { note('✗ 使用者的草稿沒有備份成功：後面的測試都不跑'); st.idx = total - 1; }
     st.current = null; proSave(st);
-    note(`${r.skipped ? '⏭' : r.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
+    note(`${r.skipped ? '⏭' : res.ok ? '✅' : '❌'} ${step.name}（第 ${round} 輪）　${res.sec} 秒；網頁畫布最高 ${res.canvasMB}MB、回主頁後還佔 ${res.canvasAfterMB}MB${leak}；GPU 貼圖最高 ${gpuPeak}MB、回主頁後還佔 ${gpuAfter}MB${gpuPeakTop ? `（最高時吃最多的：${gpuPeakTop}）` : ''}；App 程序可用記憶體最低 ${res.minMB ?? '?'}MB；${res.detail}`);
     for (const x of r.extra || []) note(`${x.ok ? '✅' : '❌'} ${x.name}（第 ${round} 輪）　${x.detail}`);
   }
   /* 12/24：測試存出來的專案以前一直留著，把使用者 18 個專案的名額佔滿。收尾只刪「開跑前沒有、開跑後才出現」的 */
@@ -7672,13 +7972,14 @@ export async function runNativeQA(forced?: string) {
   running = true;
   if (!qa) buf.push('plugin ABAIQA not reachable from web; logging through window.__abaiQALog');
   /* 測試時不要被「這版沒有原生功能」之類的提示框卡住，提示內容照樣記下來 */
+  (window as any).__abaiRawAlert ??= window.alert.bind(window); (window as any).__abaiQARefs = true;   // 測試加的仿色參考圖不存進使用者的圖庫
   window.alert = (m?: unknown) => log(`alert: ${String(m)}`);
   window.addEventListener('error', e => log(`js error: ${e.message}`));
   window.addEventListener('unhandledrejection', e => log(`js rejection: ${String((e as PromiseRejectionEvent).reason?.message ?? (e as PromiseRejectionEvent).reason)}`));
   /* 模擬的手指也要送進原生（真手指原生自己收得到）。以前每個測試各送各的，漏送的項目等於沒測到原生縮放（51c35fe9 tuneCollageZoom） */
   { const api = nativePlugin<any>('NativeCollageLayer').catch(() => null); let nat: any = null; void api.then(a => { nat = a; });
     for (const [ev, type] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up']] as const)
-      window.addEventListener(ev, e => { if (e.isTrusted || e.pointerType !== 'touch' || !nat?.qaTouch || !(e.target instanceof Element) || !e.target.closest('[data-creative-stage]')) return;
+      window.addEventListener(ev, e => { if (e.isTrusted || e.pointerType !== 'touch' || !nat?.qaTouch || !(e.target instanceof Element) || !(e.target.closest('[data-creative-stage]') || e.target.closest('[data-stretch-handle]') && document.querySelector('[data-creative-stage]'))) return;   // 四邊的把手畫在畫面框外面（真手指原生一樣收得到）
         void nat.qaTouch({ type, id: e.pointerId, x: e.clientX, y: e.clientY }).catch(() => {}); }, true); }
   log(`start ${scenario}`);
   if (scenario === 'template-cold-scroll') {

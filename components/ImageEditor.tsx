@@ -1,3 +1,4 @@
+import {usePictureOutput} from '../utils/pictureOutput';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { haptic } from '../utils/haptics';
@@ -15,7 +16,7 @@ import { setSaveContext } from '../utils/nativePhotos';
 import { isNative } from '../utils/native';
 import { autoMasks, isAutoMask, clearMaskCaches } from '../utils/masks';
 import { openGlassMenu } from '../utils/nativeGlass';
-import { waitEntranceStart, setPreThumbBuilder } from '../utils/importHero';
+import { waitEntranceStart, setPreThumbBuilder, importHeroActive, importHeroFlying, settleImportHero } from '../utils/importHero';
 import { nativeEncodeBase, type NativeOut } from '../utils/nativeFinish';
 import { nativeAssetIdOf, nativePathOf, fileSrc, rememberNativePath } from '../utils/nativeBridge';
 import { rawDevelopPreview, rawDevelopFull, rawDevelopPixels, rawDevelopLinear, rawDevelopSize, rawDevelopRender, stampDateOnto, type RawLook, type RawBaseParams } from '../utils/nativeCamera';
@@ -25,14 +26,18 @@ import { ms as motionMs, sec as motionSec } from '../utils/motionTimings';
 import { exposureEv } from '../utils/photoToneMath';
 import { nativeImage, blobToNativeFile, nativeImageSize, nativeDownsample, nativeIoReady, pixelsToNativeFile, removeNativeFilesLater } from '../utils/nativeImage';
 import { useNativeHdrPreview } from '../utils/nativePreview';
-import { useNativeEditPreview, NATIVE_EDIT_CUBE, nativeEditShown } from '../utils/nativeEditPreview';
+import { useNativeEditPreview, NATIVE_EDIT_CUBE, nativeEditShown, nativeEditZooms, nativeEditZoomVeto, nativeCurve, cubeBase64 } from '../utils/nativeEditPreview';
 import { PrimariesPanel, COLOUR_PANEL_H } from './PrimariesPanel';
+import { PanelWarmup } from './PanelWarmup';
 import { EditBar, EditBarTab, EDIT_BAR_H } from './EditBar';
 import { BeautyStudio, type StudioResult } from './BeautyStudio';
 import type { StudioView, StudioViewApi } from './studioAlign';
+import type { StudioLook } from './StudioLook';
+/** 烤得進色表的調整（只看單一像素的顏色）。陰影、亮部要看附近的明暗，不在裡面 */
+const LOOK_COLOUR = ['brightness', 'exposure', 'contrast', 'whites', 'blacks', 'temp', 'tint', 'sat', 'vib', 'curves', 'hsl', 'grade'];
 import { ColorMatchStudio } from './ColorMatchStudio';
 import { TemplatePanel } from './TemplatePanel';
-import { ComposeStudio, COMPOSE_WARMUP_CLASSES } from './ComposeStudio';
+import { ComposeStudio, COMPOSE_WARMUP_CLASSES, looksBlank, noteComposeSave } from './ComposeStudio';
 import { safeScale, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
 import { buildTransfer, exportFullRes, requireFullSize } from '../utils/fullResExport';
 import { photoDims, dimsText, studioWarmOk } from '../utils/photoDims';
@@ -48,7 +53,7 @@ import { LutGpu } from '../utils/lutGpu';
 import { preferWebgl2, surfaceGl, isWebgl2, type GpuImage } from '../utils/fxSurfaceGl';
 import { FX_DEFS, FX_DEFAULTS, applyGlEffects, releaseLargeFxBuffers, presentFxSource, disposeFxSurface, hasActiveFx, startFx, warmFx, type FxDef } from '../utils/glEffects';
 import {warmLowfiLut} from '../utils/lowfiLut';
-import { editorTurn, watchEditorTouches } from '../utils/editorWarmup';
+import { editorTurn, editorQueue, watchEditorTouches } from '../utils/editorWarmup';
 import { isPhotoInteractionBusy, awaitPhotoIdle, deferHeavyWork as deferHeavyWorkIdle } from '../utils/photoInteractionIdle';
 import { orderEffectCards } from '../utils/effectDisplayOrder';
 import {effectControlValue,effectStoredValue,effectControlMin,effectControlStep,isContinuousEffectControl} from '../utils/effectControlValues';
@@ -71,7 +76,7 @@ import { canvasToUrl, revokeUrls, revokeUrlsLater } from '../utils/blobUrl';
 import { canExportHeic, exportHeic, exportHeicFromUrl } from '../utils/heicExport';
 import { PREMIUM_GLASS, SAVE_MENU_GLASS, SAVE_MENU_BUTTON } from '../utils/premiumGlass';
 import { motion, AnimatePresence } from 'motion/react';
-import { TransformWrapper, TransformComponent, ReactZoomPanPinchRef } from "react-zoom-pan-pinch";
+import { ZoomStage, type ZoomStageApi } from './ZoomStage';
 import { ChevronLeft } from 'lucide-react';
 import ExifReader from 'exifreader';
 import { Icon } from './Icon';
@@ -89,16 +94,18 @@ import { generateBaseCorrectionLut, processPixels, copyPixelDither, sharpenDetai
 import { processPixelsParallel, releasePixelPool } from '../utils/pixelParallel';
 import { BATCH_MAX, BATCH_RAW_MAX } from '../utils/batchLimit';
 import { registerTrim, trimMemory } from '../utils/memoryPressure';
+import { TOOL_ZOOM_SHOWN } from '../utils/toolZoom';
 import { makeToneStage, applyToneStage, applySaturation, makeToneFast, vibranceGain } from '../utils/photoToneMath';
 import { buildLocalBase, startLocalBase, makeLocalGain, sampleLocalBase, type LocalBase } from '../utils/localTone';
 
 import { fastBlur } from '../utils/boxBlur';
 import { RAW_TOOL, rawKeyOf, type Curves, type EditorParams, type HslAdjust, HSL_BANDS, HSL_SLIDERS, DEFAULT_HSL, isHslIdentity, DEFAULT_CURVES, toneSig, DEFAULT_PARAMS, withDefaults } from '../utils/editorParams';
 import { selectNatively, selectFailText } from '../utils/subjectSelect';
+import { useHint, HintBody } from './HintPill';
 import { type Category, STUDIO_CATS, SELF_CONTAINED_TABS, type MaskDragType, type CurveChannel, type LegacyKind, type ToolDef, MASK_TOOLS, MASK_TYPES, autoMaskSupported, MASK_TYPE_TOOLS, MASK_TYPE_TOOL_LIST, MASK_GLYPH_URL, MASK_GLYPH_ICON, isColourPanelTool, ADJUST_TOOLS, SOFT_LIGHT_TOOLS, HALATION_TOOLS, GRAIN_TOOLS, NO_EFFECT_PARAMS, EFFECT_TOOLS, effectAmountId, EFFECT_OWN_KEYS, hasLiveEffect, glowOnly, resetAllEffectParams, EFFECT_DETAIL_CAT, FX_OWNER, FX_TOOLS, FX_ROOT_PARAM, LEAK_TOOLS } from '../utils/editorTools';
 import { maskTonePixels, applyBakedCpu, warmMaskTone, MASK_WARM_PARTS } from '../utils/editorMaskPixels';
 import { hslToRgb, SRC_IDS, IDENTITY_BASE_LUT, IDENTITY_CURVE_LUTS, filmBakeRun, filmBakeParams, precomputeSharpenDetail, patternIds, generateNoisePattern } from '../utils/editorPixels';
-import { DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from '../utils/editorHistory';
+import { fixLutNumbers, DRAFT_HISTORY_MAX, isObj, safeClone, validSnap, cleanIndexed, validHistoryItem, HIST_STASH_MAX, DRAFT_OTHER_HISTORY_MAX, type HistStash, windowOf, fitHistoryToList, type HistoryItem } from '../utils/editorHistory';
 import { LUT_CACHE, LUT_LOADING, LUT_IN_FLIGHT, THUMB_DPR, type ThumbEntry, compareBitmaps, prepareCompareBitmap, dropCompareBitmaps, thumbWorkerLuts, qaStat, type PreThumbs, preThumbPx, thumbsAlike, loadLutIntoCache, afterPaint, runThumbChunks } from '../utils/editorThumbs';
 import { type ImageEditorProps, type BufferSet, type FastSliderProps, formatExifDate } from '../utils/editorLogic';
 import { MaskGlyph, FastSlider, putThumb, putThumbPixels, putThumbAsync, ThumbCanvas, EditorExportCard } from './editorParts.tsx';
@@ -187,7 +194,8 @@ export function warmFilterThumbLuts(list: { id: string; name: string; url: strin
   })();
 }
 
-export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histKey, imageSrc, batchSrcs, onAddPhotos, lutList: builtInLutList, onSave, onCancel, onHome, onRequestExit, onImportNew, originalFile, initialState, compactBottomBar = false, fullTabs = false, raw: rawProp = null, rawMap, stampDate }) => {
+export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histKey, imageSrc, batchSrcs, onAddPhotos, lutList: builtInLutList, onSave, onCancel, onHome, onRequestExit, onImportNew, originalFile, initialState: savedState, compactBottomBar = false, fullTabs = false, raw: rawProp = null, rawMap, stampDate }) => {
+  const initialState = useMemo(() => fixLutNumbers(savedState, [...builtInLutList, ...loadCustomLuts()].map(l => l.id)), [savedState]);   // 濾鏡號碼換成現在的
   /* 關掉編輯器：照片網址對應的編號表清掉（見 SRC_IDS） */
   useEffect(() => {
     editorsMounted++;
@@ -201,8 +209,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }, []);
   const [customLuts, setCustomLuts] = useState<CustomLut[]>(loadCustomLuts);
   const lutList = useMemo(() => [...builtInLutList, ...customLuts], [builtInLutList, customLuts]);
+  const lutIdsRef = useRef<string[]>([]); lutIdsRef.current = lutList.map(l => l.id);
   knownLutList = lutList;
   const customLutInputRef = useRef<HTMLInputElement>(null);
+  /** 正在讀濾鏡檔（大檔案要一兩秒）：「新增濾鏡」的加號換成轉圈 */
+  const [lutImporting, setLutImporting] = useState(false);
   const filePickerOpenRef = useRef(false);
   const filterHoldRef = useRef<{ id: string; timer: number; fired: boolean; x: number; y: number } | null>(null);
   if (import.meta.env.DEV) (window as any).__editorRenders = ((window as any).__editorRenders || 0) + 1;
@@ -343,6 +354,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const userHalationRef = useRef<number>(50);
   const [showOriginal, setShowOriginal] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'processing' | 'success'>('idle');
+
   const saveRequestRef = useRef(0);
   const saveBusyRef = useRef(false);
   /** 存檔中就等存完（背景工作在每一步之前都先等一下：不跟存檔搶記憶體、搶原生佇列） */
@@ -352,7 +364,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   });
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const editorHeaderRef = useRef<HTMLElement | null>(null);
-  const [exportFormat, setExportFormat] = useState<'png' | 'jpg' | 'heic'>('png');
+  const picture = usePictureOutput();
+  const exportFormat=picture.renderFormat, setExportFormat=picture.setFormat;
   const [encodedExports, setEncodedExports] = useState<string[]>([]);
   const encodedExportsRef = useRef<string[]>([]);
   useEffect(() => () => revokeUrls(encodedExportsRef.current), []);
@@ -674,7 +687,12 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const next = h.future.pop(); if (!next || !cur) return;
     h.past.push(cur); h.at = 0; setDraftGeo(next); setDraftHistTick(t => t + 1);
   };
+  const enterComposeRef = useRef<() => void>(() => {});
+  const composeWaitRef = useRef<{ src: string; from: Category; at: number; seen?: boolean } | null>(null), composeWaitTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(composeWaitTimer.current), []);
   const composePreviewRef = useRef<HTMLCanvasElement | HTMLImageElement | null>(null);
+  /** 把還沒畫的馬上畫到畫布上（平常是等下一格）。進構圖前用 */
+  const paintNowRef = useRef<() => void>(() => {});
   const composeStageLimitRef = useRef<{width:number;height:number}|null>(null);
   const releaseComposePreview = () => {
     const snapshot = composePreviewRef.current;
@@ -1158,6 +1176,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const live = liveRef.current;
     return {
       ...latest,
+      lutIds: lutIdsRef.current,
       /* 柔光／朦朧／噪點／光暈的開關（以前沒存：接回來效果的參數在、開關卻是關的） */
       fx: live ? {
         isSoftActive: live.isSoftActive, isBlurActive: live.isBlurActive, isGrainActive: live.isGrainActive, isHalationActive: live.isHalationActive,
@@ -1603,11 +1622,26 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     for (const k of MASK_SNAP_KEYS) next[k] = (m as any)[k];
     return next;
   };
-  const addMask = (type: MaskType) => {
+  /* 主體、人物：先在原地辨識，找到才真的新增並切到調整；找不到就留在原本的畫面，用小膠囊告訴使用者
+     （以前先新增、切畫面，找不到再拿掉退回來：整個介面會閃一下，還多記一步「上一步」） */
+  const autoHint = useHint(), autoPickRef = useRef(0);
+  const cancelAutoPick = () => { autoPickRef.current++; autoHint.clear(); };
+  const pickAutoMask = async (type: MaskType) => {
+    const n = ++autoPickRef.current, id = newMaskId(), kind = type as 'subject' | 'person';
+    autoHint.busy(kind === 'person' ? '正在選取人物' : '正在選取主體');
+    const ok = await buildAutoMask(id, type, null);
+    const why = autoMaskWhy.current.get(id); autoMaskWhy.current.delete(id); autoMaskFailed.current.delete(id);
+    if (n !== autoPickRef.current) { autoMasks.delete(id); return; }
+    if (!ok) { autoHint.say(selectFailText(why ?? '', kind)); return; }
+    autoHint.clear(); addMask(type, id);
+  };
+  const addMask = (type: MaskType, ready?: string) => {
+    if (isAutoMask(type) && !ready) { void pickAutoMask(type); return; }
+    if (!ready) cancelAutoPick();
     const p = paramsRef.current;
     // 還沒畫出來的那一個（選了種類又改選別種）就不留了
     const masks = withActiveStored(p).filter(m => m.maskCreated);
-    const m = freshMask(type, newMaskId());
+    const m = freshMask(type, ready ?? newMaskId());
     const list = [...masks, m];
     const next = loadMask({ ...p, maskShowOverlay: true }, m, list, list.length - 1);
     setMaskPicking(false);
@@ -1616,7 +1650,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     setActiveToolId(MASK_DEFAULT_TOOL[type]);
     hideMaskLive();
     commitMaskParams(next);
-    if (isAutoMask(type)) void buildAutoMask(m.maskId, type, null, true);
   };
   /* ── 自動選取（主體、人物）──
      照片縮到長邊 1536 交給 iOS 的影像分析（原生 subjectMask），拿回灰階遮罩存進 autoMasks（以遮色片編號）。
@@ -1624,7 +1657,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   const autoMaskJobs = useRef(new Map<string, Promise<boolean>>());
   /** 分析過但沒找到的：不再自動重試（使用者自己再新增一次才會再分析） */
   const autoMaskFailed = useRef(new Set<string>());
-  const buildAutoMask = (maskId: string, kind: MaskType, img: CanvasImageSource & { width: number; height: number } | null, notify = false): Promise<boolean> => {
+  const autoMaskWhy = useRef(new Map<string, unknown>());
+  const buildAutoMask = (maskId: string, kind: MaskType, img: CanvasImageSource & { width: number; height: number } | null): Promise<boolean> => {
     const running = autoMaskJobs.current.get(maskId);
     if (running) return running;
     const job = (async () => {
@@ -1648,6 +1682,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         autoMasks.set(maskId, bmp);
         /* 遮罩到了：這個遮色片的版本加一（快取失效、重畫）；不記進上一步／下一步 */
         const p = paramsRef.current;
+        if (p.maskId !== maskId && !(p.masks || []).some(m => m.maskId === maskId)) return true;   // 還沒新增（先辨識再新增）
         const bump = (m: MaskSnap) => m.maskId === maskId ? { ...m, maskAutoV: (m.maskAutoV || 0) + 1 } : m;
         const next: any = { ...p, masks: (p.masks || []).map(bump) };
         if (p.maskId === maskId) next.maskAutoV = (p.maskAutoV || 0) + 1;
@@ -1655,10 +1690,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         flushParamsSync();
         return true;
       } catch (e: any) {
-        autoMaskFailed.current.add(maskId);
-        /* 沒選到：把這個遮色片拿掉（右邊清單不會多一顆沒作用的按鈕），再告訴使用者 */
-        if (!img && notify) removeMaskById(maskId);
-        if (!img && notify) window.alert(selectFailText(e, kind as 'subject' | 'person'));
+        autoMaskFailed.current.add(maskId); autoMaskWhy.current.set(maskId, e);
         return false;
       } finally { autoMaskJobs.current.delete(maskId); }
     })();
@@ -1701,18 +1733,6 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         ov.style.display = 'block';
       } else ov.style.display = 'none';
     }
-  };
-  /** 拿掉指定編號的遮色片（自動選取失敗時用）：是選中的那一個就走一般的刪除，否則從清單裡移掉 */
-  const removeMaskById = (id: string) => {
-    const p = paramsRef.current;
-    if (p.maskId === id) { deleteMask(); return; }
-    const masks = withActiveStored(p);
-    const idx = masks.findIndex(m => m.maskId === id);
-    if (idx < 0) return;
-    const { active } = maskList(p);
-    const rest = masks.filter((_, i) => i !== idx);
-    const na = Math.max(0, Math.min(active > idx ? active - 1 : active, rest.length - 1));
-    commitMaskParams(loadMask(p, rest[na], rest, na));
   };
   const deleteMask = () => {
     uiFirstRef.current = true;
@@ -1800,6 +1820,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     maskDeselectedRef.current = v; setMaskDeselectedState(v); uiFirstRef.current = true; isDirtyRef.current = true;
   };
   useEffect(() => { if (activeCategory !== 'mask') setMaskDeselected(false); }, [activeCategory]);
+  /* 辨識途中離開遮色片、換照片：這一次就不算了 */
+  useEffect(() => cancelAutoPick, [activeCategory, safeIdx]);
   useEffect(() => { setMaskParamOpen(null); }, [activeCategory, params.maskId, params.maskType, maskPicking, maskDeselected]);
   useEffect(() => { if (activeCategory !== 'mask' || maskPicking || maskDeselected) setMaskCapOpen(false); }, [activeCategory, maskPicking, maskDeselected, params.maskId]);
   /* 換選取（或剛新增）的時候，清單裡那一格捲到看得到的地方 */
@@ -2754,10 +2776,17 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const { width, height } = pre;
     if (!gpu || gpu.lost || !gpu.fits(width, height)) return null;
     const sourceKey = `${preKey}|${width}x${height}`;
+    const log = (window as any).__abaiMaskLog as string[] | undefined;   // 測試：這一次重傳了什麼、鑰匙從哪裡開始不同、各花多久
+    const apart = (a: string, b: string) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return a ? `第 ${i} 字「${a.slice(Math.max(0, i - 24), i + 24)}」→「${b.slice(Math.max(0, i - 24), i + 24)}」` : '原本是空的'; };
+    const t0 = log ? performance.now() : 0, was = maskGpuSrcRef.current, wasSel = maskLiveSelKeyRef.current;
     if (maskGpuSrcRef.current !== sourceKey && gpu.setSourceImage(pre, width, height)) maskGpuSrcRef.current = sourceKey;
+    const t1 = log ? performance.now() : 0;
     if (maskGpuSrcRef.current !== sourceKey || !gpu.setLut(maskLutFor(m).tex, 33)) return null;
+    const t2 = log ? performance.now() : 0;
     const sel = liveAlpha(m, width, height, pre, false, preKey);
-    return gpu.drawMasked(sel, maskLiveSelKeyRef.current);
+    const t3 = log ? performance.now() : 0, out = gpu.drawMasked(sel, maskLiveSelKeyRef.current);
+    if (log && log.length < 8) log.push(`${Math.round(t0)}：底圖 ${(t1 - t0).toFixed(0)}、色表 ${(t2 - t1).toFixed(0)}、選取 ${(t3 - t2).toFixed(0)}、畫 ${(performance.now() - t3).toFixed(0)} 毫秒${was !== sourceKey ? `；底圖重傳 ${apart(was, sourceKey)}` : ''}${wasSel !== maskLiveSelKeyRef.current ? `；選取重算 ${apart(wasSel, maskLiveSelKeyRef.current)}` : ''}`);
+    return out;
   };
   const maskWarmRef = useRef(0);
   useEffect(() => {
@@ -2767,21 +2796,31 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     let dead = false;
     const idle = () => !isInteractingRef.current && !activeDragRef.current && !maskSliderLiveRef.current
       && !maskPaintingRef.current && !isDirtyRef.current;
+    /* 測試：這一輪準備卡在哪（最近 24 筆） */
+    const why = (what: string) => { const g = window as any; const l = g.__abaiMaskWarmWhy as string[] | undefined; if (l) { l.push(`${Math.round(performance.now())} ${what}`); if (l.length > 24) l.shift(); } };
+    let asked = false;
+    { const q = editorQueue(); why(`開始（前面排 ${q.waiting} 個${q.blocked ? '、手勢擋著' : ''}）`); }
     void (async () => {
       for (let step = 0, tries = 0; step < 2 && tries < 40; tries++) {
-        await editorTurn(() => dead);
+        await editorTurn(() => dead, true);
         if (dead) return;
-        if (!idle()) { await new Promise(r => setTimeout(r, 120)); continue; }
-        if (step === 0) { if (!maskGpu()) return; step = 1; continue; }   // 建 GPU、編著色器自己一格
+        if (!idle()) { why('手還沒空'); await new Promise(r => setTimeout(r, 120)); continue; }
+        if (step === 0) { if (!maskGpu()) { why('沒有顯示卡'); return; } step = 1; why('輪到'); continue; }   // 建 GPU、編著色器自己一格
         const p = paramsRef.current, m = snapOf(p), base = maskNoActiveRef.current;
         if (!m.maskCreated) return;
         const { list, active } = maskList(p);
-        if (!base?.width || maskPreKeyOf(p, base.width, base.height, list, active) !== maskNoActiveKeyRef.current) { await new Promise(r => setTimeout(r, 120)); continue; }
+        if (!base?.width || maskPreKeyOf(p, base.width, base.height, list, active) !== maskNoActiveKeyRef.current) {
+          /* 剛畫好、還沒調整的遮色片不必重畫畫面，底圖就一直沒留下來 → 第一次拖才臨時準備，那一格停 60～70 毫秒。
+             等一下還是沒有就請它重畫一次（畫出來一模一樣，只是順便留底圖） */
+          why(base?.width ? '底圖對不上' : '沒有底圖');
+          if (!asked && tries > 1) { asked = true; isDirtyRef.current = true; }
+          await new Promise(r => setTimeout(r, asked ? 32 : 60)); continue;
+        }
         try { maskComposite(m, base, maskNoActiveKeyRef.current); } catch { /* 用到時照樣會自己準備 */ }
         // 後續的 2D 路徑不可誤用離屏暖機結果。
         maskLiveSrcRef.current = null;
         maskLiveKeyRef.current = '';
-        step = 2;
+        why('好了'); step = 2; (globalThis as any).__abaiMaskWarm = { at: performance.now(), key: `${maskGpuSrcRef.current}`, sel: maskLiveSelKeyRef.current };   // 專業測試看有沒有趕上
       }
       /* 還沒有任何調整時，上面那次沒跑到「算調整」那一段：分小塊先跑熱（整個編輯階段只做一次） */
       while (maskWarmRef.current < MASK_WARM_PARTS) {
@@ -4546,15 +4585,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     if (selection.count > 9) { alert('一次最多可以匯入 9 個濾鏡檔'); return; }
     let nextLuts = customLuts;
     const errors: string[] = [];
+    setLutImporting(true);
     for (let i = 0; i < selection.count; i++) {
       try {
-        const file = await selection.read(i); // 原生檔案逐一讀，最多只暫存一份大檔
+        const file = await selection.read(i); // 逐一處理；大檔案由背景分段讀，不整份放進記憶體
         const { entry, data, size } = await importCustomLut(file, nextLuts);
         lutDataRef.current[entry.id] = { data, size };
         nextLuts = [...nextLuts, entry];
       } catch (e) { errors.push(e instanceof Error ? e.message : '無法匯入濾鏡'); }
+      finally { selection.done?.(i); }
       if (i + 1 < selection.count) await new Promise<void>(resolve => window.setTimeout(resolve, 0));
     }
+    setLutImporting(false);
     if (nextLuts !== customLuts) {
       setCustomLuts(nextLuts);
       setLutReadyTick(t => t + 1);
@@ -6450,6 +6492,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     userHalationRef.current = 50;
 
     const initialItem: HistoryItem = { 
+      /* 第一筆也要記是哪張照片：沒記的話，第一步就做仿色／人像（會換照片）時，退到底照片不會換回來 */
+      srcs: [...srcListRef.current],
       params: JSON.parse(JSON.stringify(DEFAULT_PARAMS)), 
       selectedLutIdx: 0,
       isSoftActive: false,
@@ -6680,6 +6724,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       return bakeEditorCubeAsync(nativeCubeParams(p), data?.data ?? null, data?.size ?? 0, curveLutsFnRef.current(p.curves));
     },
     extras: nativeExtras,
+    /* 縮放照片：手指由原生直接接（120 格）。進場的照片還蓋在上面時先由網頁帶（兩張一起動） */
+    zoom: () => zoomRef.current ? { on: !importHeroActive(), cam: zoomRef.current.cam(), max: zoomRef.current.max } : null,
+    onZoom: e => { const z = zoomRef.current; if (!z) return; if (e.phase === 'refuse') z.takeOver(); else if (e.phase === 'end' && !z.busy()) { z.setCam({ k: e.k ?? 1, tx: e.tx ?? 0, ty: e.ty ?? 0 }); if (e.id === undefined) z.takeOver(); } },
     warm: () => warmColourBakers(),
     release: () => releaseColourBakers(),
     bake: () => {
@@ -7018,6 +7065,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         setLoadingLutId(cur => (cur === doneId ? null : cur));
     };
 
+    paintNowRef.current = () => {
+        const b = buffers.current.preview, a = bufferAliasRef.current;
+        const ready = buffersSrcRef.current === activeSrcRef.current || (!!a && a.key === buffersSrcRef.current && a.for === activeSrcRef.current);
+        if (displayCanvasRef.current && b?.source && b.dest && ready) try { render(paramsRef.current, mergeFreezeRef.current?.lutIdx); } catch { /* 下一格照常會畫 */ }
+    };
     const tick = () => {
         if (!isActive) return;
         if (filePickerOpenRef.current) { rafId = requestAnimationFrame(tick); return; }
@@ -7289,7 +7341,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     /* 像素已經讀出來後立即釋放來源畫布。12MP 的一張 RGBA 畫布約 48MB；
        舊版匯出時同時保留多份，iOS 會因此收走 WebGL context。 */
     c.width = 1; c.height = 1;
-    if (geoSource instanceof HTMLCanvasElement && geoSource !== c) {
+    /* 只清自己組出來的那張；呼叫的人傳進來的（人像、仿色帶濾鏡顯示時傳的就是畫布）不能動，他後面還要用 */
+    if (geoSource instanceof HTMLCanvasElement && geoSource !== c && (geoSource as unknown) !== img) {
       geoSource.width = 1; geoSource.height = 1;
     }
 
@@ -8273,7 +8326,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   /* 儲存旁邊 ⋯：App 裡用原生黑色液態玻璃面板（見 utils/nativeGlass 的 openGlassMenu）；網頁版照舊打開網頁的面板 */
   const toggleExportMenu = (el?: HTMLElement | null) => {
     if (!el) { setExportMenuOpen(v => !v); return; }
-    void openGlassMenu(el, [{ id: 'format', type: 'choice', title: '匯出格式', value: exportFormat, options: [{ label: 'JPG', value: 'jpg' }, { label: 'PNG', value: 'png' }, { label: 'HEIC', value: 'heic', enabled: canExportHeic() }] }], (_id, v) => setExportFormat(v as 'png' | 'jpg' | 'heic'))
+    void openGlassMenu(el, picture.items, picture.change)
       .then(ok => { if (!ok) setExportMenuOpen(v => !v); });
   };
   const exportMenuEl = (cls: string) => (
@@ -8680,7 +8733,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      使用者放大過或推到一邊之後才進來的話，畫面對不上、也不好下筆。
      resetTransform 自己會判斷「本來就在原位就不動」，所以沒縮放過的人
      不會看到任何動畫。 */
-  const zoomRef = useRef<ReactZoomPanPinchRef | null>(null);
+  const zoomRef = useRef<ZoomStageApi | null>(null);
   /** 遮色片頁：取消選中（而且不是在選新種類）時預覽可以縮放；一選回某個遮色片就推回原位 */
   const maskZoomable = activeCategory === 'mask' && maskDeselected && !maskPicking;
   useEffect(() => {
@@ -9331,6 +9384,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     }
     requestLeaveRef.current();
   };
+  const hostHist = useRef({ undo, redo }); hostHist.current = { undo, redo };
   const studioEmbed = useMemo(() => ({
     // 只複製同一來源未構圖、未加效果的像素，工具可獨立釋放自己的副本。
     previewFor: (src: string, w: number, h: number) => {
@@ -9344,6 +9398,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     onCancel: () => studioActs.current.cancel(),
     onSave: () => studioSaveActs.current.save(),
     onBack: () => studioSaveActs.current.back(),
+    onUndo: () => hostHist.current.undo(),
+    onRedo: () => hostHist.current.redo(),
     /* 前後對比：這張照片最一開始的樣子（合併、人像、仿色交回來的都不算），跟其他分頁的前後對比同一張 */
     getOriginalSrc: () => thumbSrcOfRef.current(srcListRef.current[safeIdxRef.current]),
     onMore: (el?: HTMLElement | null) => toggleExportMenu(el),
@@ -9375,7 +9431,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     const z = zoomRef.current, w = z?.instance.wrapperComponent;
     if (!z || !w) return;
     const r = w.getBoundingClientRect();
-    const k = Math.max(0.5, Math.min(5, v.k));
+    const k = Math.max(1, Math.min(5, v.k));
     z.setTransform(v.bx - (1 - k) * r.left, v.by - (1 - k) * r.top, k, 0);
   }, [activeCategory]);
   const studioNoop = useCallback(() => {}, []);
@@ -9433,13 +9489,25 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     return () => { clearTimeout(t); if (id) { if (ric) (window as any).cancelIdleCallback?.(id); else clearTimeout(id); } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSrc, activeCategory, studioSrc]);
+  /* 按返回退到「這個工具一開始拿到的那張」：照片退回去了，工具裡卻還留著剛剛做的（以為還是同一張）→
+     仿色退到底畫面還是有仿色。所以這時候工具要從頭開始：正在看的馬上換，藏在後面的等閒下來（或點進去的那一下）才換 */
+  useLayoutEffect(() => {
+    const back = () => (['beauty', 'match'] as const).filter(k => studioLastOutRef.current[k] && studioSrc[k] === activeSrc);
+    const fresh = (ks: readonly ('beauty' | 'match')[]) => { if (!ks.length) return; for (const k of ks) delete studioLastOutRef.current[k]; setStudioGen(g => { const n = { ...g }; for (const k of ks) n[k]++; return n; }); };
+    fresh(back().filter(k => k === activeCategory)); if (!back().length) return;
+    const t = window.setTimeout(() => fresh(back()), 1200); return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSrc, activeCategory]);
   /* 工具重新掛上（換了照片、第一次進去）的那一下，它的照片還沒解碼好，整塊是黑的。
      記下每個工具「這一份」是不是已經畫出照片了；還沒的話先不把它翻到前面，
      下面編輯器自己的預覽（同一個框）繼續顯示，畫好的那一格才換過去。 */
   const beautyKey = `beauty-${beautySrc}-${studioGen.beauty}`, matchKey = `match-${matchSrc}-${studioGen.match}`;
   const [studioPainted, setStudioPainted] = useState<{ beauty: string; match: string }>({ beauty: '', match: '' });
-  const beautyPainted = useCallback(() => setStudioPainted(v => v.beauty === beautyKey ? v : { ...v, beauty: beautyKey }), [beautyKey]);
-  const matchPainted = useCallback(() => setStudioPainted(v => v.match === matchKey ? v : { ...v, match: matchKey }), [matchKey]);
+  /* 舊照片那一份晚到的「畫好了」不算：蓋掉新的那一筆，這一頁會一直以為還沒好（看得到照片、筆刷卻沒反應，要等 6 秒保底） */
+  const studioKeyNow = useRef({ beauty: '', match: '' }); studioKeyNow.current = { beauty: beautyKey, match: matchKey };
+  const studioDone = (k: 'beauty' | 'match', key: string) => { if (studioKeyNow.current[k] !== key) { const g = globalThis as any; g.__abaiStudioLate = (g.__abaiStudioLate || 0) + 1; return; } setStudioPainted(v => v[k] === key ? v : { ...v, [k]: key }); };
+  const beautyPainted = useCallback(() => studioDone('beauty', beautyKey), [beautyKey]);
+  const matchPainted = useCallback(() => studioDone('match', matchKey), [matchKey]);
   /* 保底：真的一直沒回報（例如圖解不開）也不能卡在編輯器畫面。
      不能太短：編輯過的照片是一張新的大圖，iPhone 上解碼要一兩秒 —— 0.7 秒就硬翻過去的話，
      工具的照片還沒畫出來，看到的就是一整塊黑。等待時編輯器自己的預覽一直在（同一個框），所以多等不會黑 */
@@ -9456,18 +9524,45 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
      要去的那個工具的介面照常顯示；等它用新照片畫好了，才把蓋著的那張收掉。 */
   const holdForStudio = !!studioHold && studioHold !== activeCategory && (activeCategory === 'beauty' || activeCategory === 'match');
   const studioKeyOf = (k: 'beauty' | 'match') => (k === 'beauty' ? beautyKey : matchKey);
+  /* 套了濾鏡、調節、特效再進人像或仿色：照片帶著它們顯示（使用者 12/31）。工具自己處理的仍是沒套的像素，
+     成品照舊由編輯器套一次，不會套兩次。顏色烤成一張表即時查；要看整張的特效用存檔那一套算完整的（見 utils/studioLookGl） */
+  const lookOn = activeCategory === 'beauty' || activeCategory === 'match' || !!studioHold;
+  const lookKey = useMemo(() => {
+    if (!lookOn) return '';
+    const lut = lutList[selectedLutIdx], film = !!lut?.url && (params.lutAmount ?? 100) !== 0, 
+      /* 遮色片還沒建立、只是「要不要顯示範圍」這種看法上的開關：不影響照片，不算有套東西 */
+      same = (k: string) => k === 'maskShowOverlay' || k.startsWith('mask') && !params.maskCreated || JSON.stringify((params as any)[k]) === JSON.stringify((DEFAULT_PARAMS as any)[k]);
+    const colour = LOOK_COLOUR.some(k => !same(k)), whole = Object.keys(params).some(k => !LOOK_COLOUR.includes(k) && k !== 'lutAmount' && !k.startsWith('raw') && !same(k));
+    return film || colour || whole ? `${whole ? 'full' : 'colour'}|${film ? lut!.id : ''}|${JSON.stringify(params)}` : '';
+  }, [lookOn, params, selectedLutIdx, lutList]);
+  const studioLook = useMemo<StudioLook | null>(() => {
+    if (!lookKey) return null;
+    const p = paramsRef.current, lut = lutList[selectedLutIdx], film = lut && lut.url ? lutDataRef.current[lut.id] : null; if (lut && lut.url && !film) return null;
+    generateBaseCorrectionLut(p.exposure, p.contrast, p.brightness, baseCorrectionLutRef.current); const curves = getCurveLuts(p.curves);
+    const cube = bakeColorLut((s, d, w, h) => processPixels(s, d, w, h, p, film ? film.data : null, film ? film.size : 0, baseCorrectionLutRef.current, null, false, curves, null), 65);
+    return { key: lookKey, cube, full: lookKey.startsWith('full') ? c => renderOneCanvas(c as unknown as HTMLImageElement, { ...liveRef.current!, params: paramsRef.current, geo: studioGeoKeyRef.current.geo }) : null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookKey]);
+  const beautyLook = activeCategory === 'beauty' || studioHold === 'beauty' ? studioLook : null, matchLook = activeCategory === 'match' || studioHold === 'match' ? studioLook : null;
+  const beautyLookReady = useCallback((on: boolean) => setLookReady(v => v.beauty === on ? v : { ...v, beauty: on }), []);
+  const matchLookReady = useCallback((on: boolean) => setLookReady(v => v.match === on ? v : { ...v, match: on }), []);
+  /* 有套濾鏡或特效：連「帶著濾鏡的那張」也畫好了才翻過去，不會先閃一下沒套的 */
+  const [lookReady, setLookReady] = useState({ beauty: false, match: false }), looked = !!studioLook;
   const studioShown = (k: 'beauty' | 'match') => (activeCategory === k
-    && (studioPainted[k] === studioKeyOf(k) || studioForce === studioKeyOf(k) || (holdForStudio && !!studioPainted[k])))
+    && ((studioPainted[k] === studioKeyOf(k) && (!looked || lookReady[k])) || studioForce === studioKeyOf(k) || (holdForStudio && !!studioPainted[k])))
     || studioHold === k;
   useEffect(() => {
     if (!holdForStudio || studioInstalling) return;
     const k = activeCategory as 'beauty' | 'match';
     const fresh = (k === 'beauty' ? beautySrc : matchSrc) === activeSrc;
-    if (fresh && studioPainted[k] === studioKeyOf(k)) { studioHoldRef.current = ''; setStudioHold(''); }
+    if (fresh && studioPainted[k] === studioKeyOf(k) && (!looked || lookReady[k])) { studioHoldRef.current = ''; setStudioHold(''); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [holdForStudio, studioInstalling, studioPainted, beautyKey, matchKey, activeSrc, activeCategory]);
+  }, [holdForStudio, studioInstalling, studioPainted, looked, lookReady, beautyKey, matchKey, activeSrc, activeCategory]);
+  if (typeof (globalThis as any).__abaiQAFiles === 'function') (globalThis as any).__abaiStudioWait = { cat: activeCategory, painted: studioPainted, beautyKey, matchKey, looked, lookReady, hold: studioHold, installing: studioInstalling };   // 測試：為什麼還沒翻過去
+  const studioOnTop = activeCategory === 'beauty' || activeCategory === 'match' ? studioShown(activeCategory) ? activeCategory : '' : '';
+  useEffect(() => { if (studioOnTop) window.dispatchEvent(new Event(TOOL_ZOOM_SHOWN)); }, [studioOnTop]);   // 原生縮放那一層換這一頁用
   /** 剛離開、編輯器還沒畫好：工具只留照片（studio-hold），其他介面已經是編輯器的 */
-  const studioHostCls = (k: 'beauty' | 'match') => studioHold === k && activeCategory !== k ? 'studio-hold' : studioShown(k) ? '' : 'vis-off';
+  const studioHostCls = (k: 'beauty' | 'match') => studioHold === k && activeCategory !== k ? 'studio-hold' : studioShown(k) ? '' : activeCategory === k ? 'studio-wait' : 'vis-off';
   /* 人像／仿色照目前的構圖顯示（見 studioGeo）。在構圖分頁拖動時先不跟（它們藏在後面，不用每一格重排） */
   const studioGeoKeyRef = useRef<{ key: string; geo: GeoParams }>({ key: '', geo });
   if (activeCategory !== 'compose') {
@@ -9476,13 +9571,13 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
   }
   const studioGeo = studioGeoKeyRef.current.geo;
   const beautyEl = useMemo(() => (
-    <BeautyStudio key={beautyKey} imageSrc={beautySrc} geo={studioGeo} embedded={beautyEmbed} align={studioAlign} onPainted={beautyPainted}
+    <BeautyStudio key={beautyKey} imageSrc={beautySrc} geo={studioGeo} embedded={beautyEmbed} align={studioAlign} look={beautyLook} onLookReady={beautyLookReady} onPainted={beautyPainted}
       onCancel={studioNoop} onHome={studioNoop} onImportNew={studioNoop} onSendToEditor={studioNoop} />
-  ), [beautyKey, beautySrc, studioGeo, beautyEmbed, studioNoop, studioAlign, beautyPainted]);
+  ), [beautyKey, beautySrc, studioGeo, beautyEmbed, studioNoop, studioAlign, beautyPainted, beautyLook, beautyLookReady]);
   const matchEl = useMemo(() => (
-    <ColorMatchStudio key={matchKey} imageSrc={matchSrc} geo={studioGeo} embedded={matchEmbed} align={studioAlign} onPainted={matchPainted}
+    <ColorMatchStudio key={matchKey} canUndoHost={historyIndex > 0} canRedoHost={historyIndex < history.length - 1} imageSrc={matchSrc} geo={studioGeo} embedded={matchEmbed} align={studioAlign} look={matchLook} onLookReady={matchLookReady} onPainted={matchPainted}
       onCancel={studioNoop} onHome={studioNoop} onImportNew={studioNoop} />
-  ), [matchKey, matchSrc, studioGeo, matchEmbed, studioNoop, studioAlign, matchPainted]);
+  ), [matchKey, matchSrc, studioGeo, matchEmbed, studioNoop, studioAlign, matchPainted, matchLook, matchLookReady, historyIndex, history.length]);
 
   /** 模板與疊圖層分頁：滑桿列與小分類列都收起來，整塊控制區給它自己的面板 */
   /** 前後對比鍵。float：浮在預覽右下角（單張；批量時滑桿列收起來的那幾頁浮在縮圖列上方）；row：批量時放在滑桿那一列的右邊 */
@@ -9670,17 +9765,18 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
       setDragPointIdx(idx);
       setIsInteracting(true);
       lastRenderDurationRef.current = 12; // 重設時間，避免慢速節流延續下來
+      startNativeCurve(idx);
   };
   
   const handleCurveMove = (e: React.MouseEvent | React.TouchEvent) => {
-    if (dragPointIdx === -1) return;
+    if (dragPointIdx === -1 || curveNativeRef.current.on) return;   // 原生接手了：網頁不動
     const clientX = 'touches' in e ? e.touches[0].clientX : (e as React.MouseEvent).clientX;
     const clientY = 'touches' in e ? e.touches[0].clientY : (e as React.MouseEvent).clientY;
     const svg = document.getElementById('curvesSvg');
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
-    let x = Math.max(0, Math.min(200, Math.round((clientX - rect.left) * (200 / rect.width))));
-    let y = Math.max(0, Math.min(200, Math.round(200 - (clientY - rect.top) * (200 / rect.height))));
+    let x = Math.max(0, Math.min(200, (clientX - rect.left) * (200 / rect.width)));
+    let y = Math.max(0, Math.min(200, 200 - (clientY - rect.top) * (200 / rect.height)));
     const x255 = (x / 200) * 255;
     const currentPoints = [...paramsRef.current.curves[currentCurveChannel]];
     if (dragPointIdx > 0 && x255 <= currentPoints[dragPointIdx - 1].x) x = (currentPoints[dragPointIdx - 1].x / 255) * 200 + 1;
@@ -9701,7 +9797,39 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     pts.forEach((p, i) => { const d = dots[i]; if (d) { d.setAttribute('cx', String((p.x / 255) * 200)); d.setAttribute('cy', String(200 - (p.y / 255) * 200)); } });
   };
   
+  /* 12/31 拖曲線由原生接手指（120 格，見 NativePreviewPlugin「拖曲線」）：照片正由原生畫時才接，其他情況（開著特效、RAW）照舊網頁。
+     原生還沒回答「接了」之前網頁照常動，不會有一段沒反應；放手時等它回答完、拿最後的控制點 */
+  const curveNativeRef = useRef<{ on: boolean; ending: boolean; asked: Promise<boolean> | null; film: string }>({ on: false, ending: false, asked: null, film: '' });
+  const curveFilmOf = () => { const lut = lutList[selectedLutIdx], d = lut?.url ? lutDataRef.current[lut.id] : null; return { need: !!lut?.url, key: d ? `${lut!.id}|${lut!.url}|${d.size}` : '', d }; };
+  const sendCurveFilm = async () => { const f = curveFilmOf(), s = curveNativeRef.current; if (!f.d || s.film === f.key) return; const api = await nativeCurve(); if (api?.curveFilm && (await api.curveFilm({ key: f.key, size: f.d.size, data: cubeBase64(f.d.data) })).ok) s.film = f.key; };
+  useEffect(() => { if (activeToolId === 'curves' && isNative()) void sendCurveFilm().catch(() => {}); }, [activeToolId, selectedLutIdx]);
+  const startNativeCurve = (index: number) => {
+      const s = curveNativeRef.current, svg = document.getElementById('curvesSvg'), f = curveFilmOf(); if (s.asked || !svg || !nativeEditShown() || (window as any).__abaiCurveQA === 'off' || f.need && !f.d) return;
+      const ask = async () => {
+          const api = await nativeCurve(); if (!api?.curveBegin) return false;
+          const p = nativeCubeParams(paramsRef.current), r = svg.getBoundingClientRect(), c = getCurveColor(), hex = parseInt(c.length === 4 ? c.slice(1).replace(/./g, '$&$&') : c.slice(1), 16);
+          const res = await api.curveBegin({ rect: [r.left, r.top, r.width, r.height], channel: currentCurveChannel, index, curves: p.curves, film: f.key, r: hex >> 16, g: hex >> 8 & 255, b: hex & 255, dot: window.innerWidth < 768 ? 6 : 4, qa: !!(window as any).__abaiCurveQA,
+              params: { exposure: p.exposure, brightness: p.brightness, contrast: p.contrast, whites: p.whites || 0, blacks: p.blacks || 0, temp: p.temp, tint: p.tint, sat: p.sat, vib: p.vib, lutAmount: p.lutAmount, hsl: p.hsl, ...(p.grade ? { grade: p.grade } : {}) } });
+          if (!res.ok) { if (res.why === 'needFilm') { s.film = ''; void sendCurveFilm().catch(() => {}); } return false; }
+          s.on = true; svg.dataset.native = '1'; return true;
+      };
+      s.asked = ask().catch(() => false);
+  };
+  const takeCurvePoints = (pts: { x: number; y: number }[]) => { const c = { ...paramsRef.current.curves, [currentCurveChannel]: pts }; paramsRef.current = { ...paramsRef.current, curves: c }; isDirtyRef.current = true; paintCurveSvg(pts); };
   const handleCurveEndDrag = () => {
+      const s = curveNativeRef.current, asked = s.asked;
+      if (!asked) { finishCurveDrag(); return; }
+      if (s.ending) return;   // 觸控之後補送的滑鼠放開：同一次放手
+      s.ending = true;
+      void (async () => {
+          const on = await asked, api = on ? await nativeCurve() : null, got = api ? await api.curveTake((window as any).__abaiCurveQA ? { cube: true } : undefined).catch(() => null) : null;
+          if (got?.points) takeCurvePoints(got.points); if (got?.cube) (window as any).__abaiCurveCube = got.cube;
+          const svg = document.getElementById('curvesSvg'); if (svg) delete svg.dataset.native;
+          s.on = s.ending = false; s.asked = null; finishCurveDrag();
+          if (api) requestAnimationFrame(() => requestAnimationFrame(() => { void api.curveDone().catch(() => {}); }));
+      })();
+  };
+  const finishCurveDrag = () => {
       flushParamsSync();
       setDragPointIdx(-1);
       setIsInteracting(false);
@@ -9783,6 +9911,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
          setDragPointIdx(newIdx);
          setIsInteracting(true);
          lastRenderDurationRef.current = 12; // 重設時間，避免慢速節流延續下來
+         startNativeCurve(newIdx);
     }
   };
 
@@ -9831,12 +9960,16 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
     processPixels(b.source, out, b.w, b.h, p, activeLut ? activeLut.data : null, activeLut ? activeLut.size : 0, base as any, b.sharpenDetail, false, getCurveLuts(p.curves), localFor(p, b.source, b.w, b.h, `qa|${b.w}x${b.h}|${srcIdent()}`));
     const c = document.createElement('canvas'); c.width = b.w; c.height = b.h; c.getContext('2d')!.putImageData(new ImageData(out, b.w, b.h), 0, 0); return c;
   };
+  /* 每一頁的內容做成函式：平常只有打開的那一頁會畫；PanelWarmup 趁空檔把其他頁先建立一次（第一次點才不會慢） */
+  const tabPanels: Record<string, () => React.ReactNode> = {};
+  const tabPanel = (id: string, make: () => React.ReactNode) => { tabPanels[id] = make; return activeCategory === id ? make() : null; };
   return (
     <div className={`safe-top ${compactBottomBar ? 'relative w-full h-[100dvh]' : 'fixed inset-0'} bg-[#080808] z-[60] flex flex-col font-sans text-white overflow-hidden no-callout`}
          onMouseMove={dragPointIdx !== -1 ? (e) => handleCurveMove(e) : undefined}
          onMouseUp={dragPointIdx !== -1 ? handleCurveEndDrag : undefined}
          onTouchMove={dragPointIdx !== -1 ? (e) => handleCurveMove(e) : undefined}
          onTouchEnd={dragPointIdx !== -1 ? handleCurveEndDrag : undefined}
+         onTouchCancel={dragPointIdx !== -1 ? handleCurveEndDrag : undefined}
     >
       <style>{`
         .no-callout {
@@ -9938,6 +10071,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             filter: drop-shadow(0 0 4px rgba(255,255,255,0.6)); 
             transition: filter 0.2s; 
         }
+        #curvesSvg[data-native] > path, #curvesSvg[data-native] .curve-point { opacity: 0; }
         .curve-point.active { filter: drop-shadow(0 0 12px #fff); }
         /* 進場、退場都用這條 easeOutQuint：起步快、收尾很柔。
            退場曾經改成它的鏡射（easeIn）好變成「進場的倒放」，但 easeIn
@@ -10001,7 +10135,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                   </div>
               </div>
               <div data-export-actions className="bg-black flex flex-col gap-3 px-6 pb-6 pt-2">
-                   <SaveButton onSaved={savedProjectRef.current?.output === (finalImages[0] ?? finalImage) && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} review urls={encodedExports.length ? encodedExports : finalImages.length ? finalImages : (finalImage ? [finalImage] : [])} />
+                   <SaveButton picture={picture} onSaved={savedProjectRef.current?.output === (finalImages[0] ?? finalImage) && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} review urls={encodedExports.length ? encodedExports : finalImages.length ? finalImages : (finalImage ? [finalImage] : [])} />
                    <div className="flex items-center justify-center gap-4">
                    <button 
                        onClick={() => { void revealBack(() => setSaveState('idle')); }}
@@ -10150,26 +10284,24 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         onPointerUpCapture={onBoxPointerUp}
         onPointerCancelCapture={onBoxPointerUp}
       >
-        <TransformWrapper
+        <ZoomStage
           ref={zoomRef}
-          initialScale={1}
-          minScale={0.5} 
-          maxScale={5} 
-          doubleClick={{ disabled: true }}
-          wheel={{ step: 0.3 }}
-          pinch={{ step: 240 }}
-          panning={{ velocityDisabled: false }}
-          alignmentAnimation={{ sizeX: 0, sizeY: 0 }}
+          max={5}
+          photo={() => previewFitRef.current}
           /* 遮色片：沒有選中任何一個、也不是在新增的時候，預覽照常可以縮放 */
           disabled={activeCategory === 'mask' && !maskZoomable}
-          onTransformed={(_r, st) => {
+          native={() => nativeEditZooms() && !importHeroActive()}
+          onVeto={nativeEditZoomVeto}
+          onStart={settleImportHero}
+          hold={importHeroFlying}
+          onChange={st => {
             window.clearTimeout(editGestureTimer.current);
             const v = `${st.scale.toFixed(3)},${Math.round(st.positionX)},${Math.round(st.positionY)}`;
             editGestureTimer.current = window.setTimeout(() => { if (!nativeEditShown()) setEditView(v); }, 220);
           }}
         >
-          <TransformComponent wrapperClass="!w-full !h-full absolute inset-0" contentClass="!w-full !h-full flex items-center justify-center p-4">
-            <div className="relative shadow-2xl w-full h-full flex items-center justify-center">
+            {/* 這裡不能有陰影：原生放大照片時網頁這層不動，陰影會變成一圈暗框蓋在照片四周，交接完才消失（12/29 使用者回報、實機量到壓暗 74%） */}
+            <div className="relative w-full h-full flex items-center justify-center">
               {/* 尺寸外層，讓畫布和互動疊層一起縮放、移動 */}
               <div
                 ref={previewFitRef}
@@ -10521,8 +10653,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               )}
               </div>
             </div>
-          </TransformComponent>
-        </TransformWrapper>
+        </ZoomStage>
 
         {/* 遮色片清單（右上角，跟 Lightroom 一樣一個遮色片一格）：＋新增、點一格切換，
             下面是選中那一個的動作：顯示範圍、反轉、刪除。全部只有圖示。
@@ -10758,10 +10889,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             放在照片上緣往下一點的地方（不貼著照片頂邊） */}
         {activeCategory === 'mask' && (() => {
           const mt = params.maskType ?? 'linear';
-          const tip = maskPicking || !maskHasAny ? '選一種遮色片'
+          const tip = autoHint.hint ? <HintBody hint={autoHint.hint} /> : maskPicking || !maskHasAny ? '選一種遮色片'
             : !params.maskCreated ? ({ linear: '在照片上拖曳，拉出線性漸層', radial: '從中心往外拖曳，畫出放射範圍', brush: '在要調整的地方塗抹', color: '點選要選取的顏色', luma: '點選照片，選取那一段亮度' } as Record<string, string>)[mt]
             : mt === 'color' ? '點其他地方可以換一個顏色' : mt === 'luma' ? '點照片可以重新取樣亮度' : '';
-          if (!tip || isInteracting) return null;
+          if (!tip || (isInteracting && !autoHint.hint)) return null;
           // 放在照片下緣往上一點（不貼著照片底邊，也不擋上面的工具列）
           const imgGap = previewFitSize && previewBoxSize.height ? Math.max(0, (previewBoxSize.height - previewFitSize.height) / 2) : 0;
           // 多圖編輯時下緣是縮圖列，提示改放在照片上緣往下一點
@@ -10832,10 +10963,11 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         {/* 合併：把現在畫面上的樣子烤進圖層，烤完才能再疊下一個特效／濾鏡。
              位置跟右下角的前後對比鍵左右對稱。
              只有「現在真的套著特效或濾鏡」時才出現 —— 合併過的參數已經歸零，不算。
+             只在濾鏡、特效這兩頁出現：切到人像、仿色的那一格就要不見（以前會多留一下，字還變成「合併濾鏡」）。
              遮色片、調節、模板這幾頁不出現：那幾頁在做的事跟「烤進圖層」是兩回事，
              按鈕擺在那裡只會讓人以為是在合併遮色片。 */}
         {(hasMergeable || mergedCount > 0)
-          && activeCategory !== 'mask' && activeCategory !== 'adjust' && activeCategory !== 'template' && (
+          && (activeCategory === 'filter' || activeCategory === 'effects') && (
           <button
             aria-label="合併特效"
             data-haptic="tick"
@@ -11324,14 +11456,15 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 const files = Array.from(e.currentTarget.files || []) as File[]; e.currentTarget.value = '';
                 void onCustomLutFiles({ count: files.length, read: async index => files[index] });
               }} />
-            <button onClick={() => void openCustomLutPicker()} data-filter-import data-haptic="press" aria-label="新增濾鏡" className="flex flex-col items-center gap-2 shrink-0 w-[64px]">
-              <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
-                <svg className="absolute left-1/2 top-[22px] -translate-x-1/2 text-white/75" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" /></svg>
+            <button onClick={() => void openCustomLutPicker()} disabled={lutImporting} data-filter-import data-haptic="press" aria-label="新增濾鏡" className="flex flex-col items-center gap-2 shrink-0 w-[64px]">
+              <div className="relative w-full h-[76px] look-card bg-[#111] overflow-hidden">
+                {lutImporting ? <span className="absolute left-1/2 top-[23px] -ml-2 w-4 h-4 rounded-full border-[1.5px] border-white/20 border-t-white/80 animate-spin" />
+                : <svg className="absolute left-1/2 top-[22px] -translate-x-1/2 text-white/75" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" /></svg>}
                 <span className="absolute inset-x-0 top-[43px] text-center text-[9px] font-medium leading-[12px] tracking-[0.01em] text-white/65 whitespace-nowrap">新增濾鏡</span>
               </div>
             </button>
           </>}
-          {activeCategory === 'filter' && lutList.map((lut, idx) => (
+          {tabPanel('filter', () => lutList.map((lut, idx) => (
             <button key={lut.id} data-filter-card={lut.id} data-haptic="tick" className="flex flex-col items-center gap-2 shrink-0 group w-[64px]"
               style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
               onContextMenu={e => e.preventDefault()}
@@ -11356,7 +11489,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               {/* 沒選中時完全不畫邊框 —— 之前用 border-2 border-transparent，
                   那 2px 露出的是後面的底色，在縮圖旁邊看起來就是一圈灰框。
                   選中改用內描邊的 ring，畫在框內，不會影響版面也不會有位移。 */}
-              <div className={`relative w-full h-[76px] rounded-lg transition-all bg-[#111] overflow-hidden ${loadingLutId === lut.id ? 'opacity-50' : 'opacity-100'}`}>
+              <div className={`relative w-full h-[76px] look-card transition-opacity bg-[#111] overflow-hidden ${loadingLutId === lut.id ? 'opacity-50' : 'opacity-100'}`}>
                 {/* 縮圖＝目前這張預覽圖套上這顆濾鏡的樣子。
                     還沒算到的（或濾鏡檔還在下載的）先畫「原始」那一張，整排才不會有空洞。 */}
                 <div className="absolute inset-0 bg-[#1a1a1a]" />
@@ -11379,14 +11512,14 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 )}
               </div>
             </button>
-          ))}
-          {activeCategory === 'adjust' && ADJUST_TOOLS.map(tool => (
-            <button key={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+          )))}
+          {tabPanel('adjust', () => ADJUST_TOOLS.map(tool => (
+            <button key={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
               <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={tool.icon} className="text-lg" fill={activeToolId === tool.id} /></div>
               <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
               <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
             </button>
-          ))}
+          )))}
           {/* 特效改成跟濾鏡同一種卡片：縮圖是這個特效的預設效果，名稱壓在下緣。
                選中的那一顆右上角會多一顆編輯鍵（跟「調節」同一個圖標），按它才展開細項。 */}
           {/* 「原始」：排在最前面，點下去就是把所有特效關掉。
@@ -11394,7 +11527,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
           {activeCategory === 'effects' && (
             <button data-fx-tool="fxNone" data-haptic="tick" onClick={clearAllEffects}
                     className="flex flex-col items-center gap-2 shrink-0 group w-[64px]">
-              <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
+              <div className="relative w-full h-[76px] look-card bg-[#111] overflow-hidden">
                 <div className="absolute inset-0 bg-[#1a1a1a]" />
                 <ThumbCanvas store={fxThumbStore} id={thumbKey(activeSrc, FX_THUMB_BASE)}
                              painters={thumbPainters} attr="data-fx-thumb" name={FX_THUMB_BASE} />
@@ -11409,9 +11542,9 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               </div>
             </button>
           )}
-          {activeCategory === 'effects' && EFFECT_TOOLS.map(tool => (
+          {tabPanel('effects', () => EFFECT_TOOLS.map(tool => (
             <button key={tool.id} data-fx-tool={tool.id} data-haptic="tick" onClick={() => handleEffectToolSelect(tool.id)} className="flex flex-col items-center gap-2 shrink-0 group w-[64px]">
-              <div className="relative w-full h-[76px] rounded-lg bg-[#111] overflow-hidden">
+              <div className="relative w-full h-[76px] look-card bg-[#111] overflow-hidden">
                 {/* 這一格還沒算到就先畫沒套特效的底圖，整排才不會有空洞 */}
                 <div className="absolute inset-0 bg-[#1a1a1a]" />
                 <ThumbCanvas store={fxThumbStore} id={thumbKey(activeSrc, tool.id)}
@@ -11447,7 +11580,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 )}
               </div>
             </button>
-          ))}
+          )))}
           {activeCategory === 'soft' && (
              <div className="flex items-center gap-4">
                 <button 
@@ -11460,7 +11593,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2"></div>
                 {SOFT_LIGHT_TOOLS.map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={effectDetailIcon(tool.label, tool.icon)} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
                         <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11480,7 +11613,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2"></div>
                 {LEAK_TOOLS.map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={effectDetailIcon(tool.label, tool.icon)} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
                         <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11500,7 +11633,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2"></div>
                 {HALATION_TOOLS.map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}><Icon name={effectDetailIcon(tool.label, tool.icon)} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${activeToolId === tool.id ? 'text-white' : 'text-white/20'}`}>{tool.label}</span>
                         <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11515,7 +11648,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
                 </button>
                 <div className="w-[1px] h-8 bg-white/10 mx-2" />
                 {(FX_TOOLS[activeFxId] || []).map(tool => (
-                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                    <button key={tool.id} data-fx-param={tool.id} onClick={() => setActiveToolId(tool.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                         <div className={'w-10 h-10 rounded-full flex items-center justify-center transition-all ' + (activeToolId === tool.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10')}><Icon name={tool.icon} className="text-lg" fill={activeToolId === tool.id} /></div>
                         <span className={'text-[9px] font-bold tracking-tighter whitespace-nowrap ' + (activeToolId === tool.id ? 'text-white' : 'text-white/20')}>{tool.label}</span>
                         <div className={'w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ' + (isParamAdjusted(tool.id) ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50')} />
@@ -11528,7 +11661,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
             if (maskPicking || !maskHasAny || maskDeselected) return (
               <div data-mask-types className="flex items-center gap-2">
                 {MASK_TYPES.filter(([t]) => !isAutoMask(t) || autoMaskSupported()).map(([t, label]) => (
-                  <button key={t} data-mask-type={t} onClick={() => addMask(t)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                  <button key={t} data-mask-type={t} onClick={() => addMask(t)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                     <div className="w-10 h-10 rounded-full flex items-center justify-center transition-all bg-white/5 text-white/40 group-hover:bg-white/10"><MaskGlyph k={t} /></div>
                     <span className="text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap text-white/20">{label}</span>
                     <div className="w-1 h-1 mt-0.5" />
@@ -11537,7 +11670,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               </div>
             );
             const toolBtn = (id: string, label: string, glyph: React.ReactNode, on: boolean, onClick: () => void, dim = false, adjusted = false) => (
-              <button key={id} data-mask-tool={id} disabled={dim} onClick={onClick} className={`flex flex-col items-center gap-1 shrink-0 group w-16 ${dim ? 'opacity-30' : ''}`}>
+              <button key={id} data-mask-tool={id} disabled={dim} onClick={onClick} className={`tool-cell flex flex-col items-center gap-1 shrink-0 group w-16 ${dim ? 'opacity-30' : ''}`}>
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${on ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40 group-hover:bg-white/10'}`}>{glyph}</div>
                 <span className={`text-[9px] font-bold uppercase tracking-tighter whitespace-nowrap ${on ? 'text-white' : 'text-white/20'}`}>{label}</span>
                 <div className={`w-1 h-1 rounded-full mt-0.5 transition-all duration-200 ${adjusted ? 'bg-white opacity-100 scale-100' : 'bg-transparent opacity-0 scale-50'}`} />
@@ -11561,7 +11694,7 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               <div className="flex items-center gap-2">
                 {canEdit && (<>
                   <button data-mask-mode={mode} onClick={switchMode} aria-label={mode === 'adjust' ? '切換到編輯遮色片' : '切換到調節'}
-                    className="flex flex-col items-center gap-1 shrink-0 w-12">
+                    className="tool-cell flex flex-col items-center gap-1 shrink-0 w-12">
                     <div className="relative w-10 h-10 rounded-[12px] flex items-center justify-center bg-white/[0.08] text-white">
                       {/* 調節＝橫的調整圖示；編輯＝同一個逆時針轉 90 度（直式），切換時轉過去 */}
                       <span data-mode-icon className="flex transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)]" style={{ transform: mode === 'edit' ? 'rotate(-90deg)' : 'none' }}>
@@ -11588,10 +11721,10 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         </div>
         {ownPanel && !STUDIO_CATS.includes(activeCategory) && (
           <div key={activeCategory} data-edit-panel={activeCategory} className="flex-1 min-h-0 overflow-hidden bg-[#111] animate-in fade-in duration-200">
-            {activeCategory === 'template' && <TemplatePanel presets={userPresets} activePresetId={presetOn}
+            {tabPanel('template', () => <TemplatePanel presets={userPresets} activePresetId={presetOn}
               previewSrc={templatePreviews.photo === srcIdOf(thumbSrcOf(activeSrc)) ? templatePreviews.images : {}}
               onSavePreset={saveUserPreset}
-              onApplyPreset={applyUserPreset} onDeletePreset={deleteUserPreset} />}
+              onApplyPreset={applyUserPreset} onDeletePreset={deleteUserPreset} />)}
           </div>
         )}
         {/* 分類列：跟拼圖的照片編輯同一個元件（EditBar）。
@@ -11605,20 +11738,43 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
               const bounds = previewFitRef.current?.getBoundingClientRect();
               composeStageLimitRef.current = bounds && Number.isFinite(bounds.width) && Number.isFinite(bounds.height) && bounds.width > 0 && bounds.height > 0
                 ? {width:bounds.width,height:bounds.height} : previewFitSize;
+              /* 12/31 使用者：進構圖時照片會消失變黑。從人像／仿色帶著成品切過來時，畫布要下一格才會畫好，
+                 這裡卻同一刻就去複製它 → 複製到空的（或上一張）。先把還沒畫的畫完再複製；
+                 複製到的還是空的（剛匯入、畫布剛被重設）就改用原圖，原圖也還沒好就讀好再補上，不會停在黑的 */
+              const plain = isGeoIdentity(geo);
+              if (plain && isDirtyRef.current) paintNowRef.current();
               const shown = visibleEditorCanvas();
-              if (shown && isGeoIdentity(geo)) {
+              composePreviewRef.current = null;
+              if (shown && plain && shown.width > 1 && shown.height > 1) {
                 const snapshot = document.createElement('canvas');
                 snapshot.width = shown.width;
                 snapshot.height = shown.height;
                 snapshot.getContext('2d')?.drawImage(shown, 0, 0);
-                composePreviewRef.current = snapshot;
-              } else {
-                composePreviewRef.current = originalImgRef.current;
+                const wait = composeWaitRef.current; if (wait && !looksBlank(snapshot) && !wait.seen) { wait.seen = true; snapshot.width = snapshot.height = 0; composeWaitTimer.current = window.setTimeout(() => enterComposeRef.current(), 120); return; }   // 剛匯入：照片剛畫好，等它真的上了螢幕再切
+                if (looksBlank(snapshot)) { snapshot.width = snapshot.height = 0; noteComposeSave('複製到空的畫布'); } else composePreviewRef.current = snapshot;
               }
+              if (!composePreviewRef.current) {
+                /* 剛匯入就點：等照片真的出現在畫面上再切過去（通常不到 0.3 秒），不會先給一頁黑的。
+                   中間又點了別頁就不切；等太久（3 秒）就用原圖進去 */
+                const im = originalImgRef.current, ready = !!im && im.complete && im.naturalWidth > 0, w = composeWaitRef.current;
+                const src = activeSrcRef.current, from = activeCategoryNowRef.current;
+                if (!w || w.src !== src || w.from !== from) composeWaitRef.current = { src, from, at: performance.now() };
+                const waited = performance.now() - composeWaitRef.current!.at;
+                if (!(ready && (!plain || waited > 3000))) {
+                  if (waited > 8000) { composeWaitRef.current = null; return; }
+                  noteComposeSave('照片還沒出來，等一下');
+                  window.clearTimeout(composeWaitTimer.current);
+                  composeWaitTimer.current = window.setTimeout(() => { if (activeSrcRef.current === src && activeCategoryNowRef.current === from) enterComposeRef.current(); else composeWaitRef.current = null; }, 40);
+                  return;
+                }
+                composePreviewRef.current = im;
+              }
+              composeWaitRef.current = null; window.clearTimeout(composeWaitTimer.current);
               setDraftGeo(geo);
               resetDraftHist();
               setActiveCategory('compose');
             };
+          enterComposeRef.current = enterCompose;
           const effectsOn = ['effects', 'leak', 'soft', 'halation', 'fx'].includes(activeCategory);
           const tabs: [string, string, boolean, () => void][] = [
             ['filter', '濾鏡', activeCategory === 'filter', () => { setActiveCategory('filter'); setActiveToolId('filter_select'); }],
@@ -11670,6 +11826,8 @@ export const ImageEditor: React.FC<ImageEditorProps> = ({ prewarm = false, histK
         /* 「儲存中」從按下去到存進相簿是同一個元素，動畫一路播完（見 HeldBusy） */
         <HeldBusy label={'儲存中'} />
       )}
+      {/* 只備內容重的兩頁：12/31 新舊版各量三次，調節、模板、構圖備不備都一樣快，就不做 */}
+      <PanelWarmup scope="編輯" ready={canvasBounds.width > 0} jobs={['effects', 'filter'].filter(id => id !== activeCategory).map(id => ({ id, render: () => tabPanels[id]?.() }))} />
     </div>
   );
 };

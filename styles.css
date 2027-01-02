@@ -247,6 +247,8 @@ select:focus, select:focus-visible {
 .home-base-surface { background-color: rgb(var(--abai-home-surface-rgb)); }
 
 .home-scroll { overscroll-behavior-y: none; }
+/* 跨頁拼圖沒有選東西時，左右滑交給系統捲動（裡面每一層都要允許，只要有一層是 none 系統就不會接手） */
+[data-grid-preview-viewport][data-sys-scroll="1"], [data-grid-preview-viewport][data-sys-scroll="1"] * { touch-action: pan-x !important; }
 [data-project-panel] { --project-header-height: calc(env(safe-area-inset-top, 0px) + 105px); }
 
 /* Preserve the existing press scale; remove WebKit's dark tap overlay on all eight tiles. */
@@ -423,6 +425,11 @@ html:lang(ja) button .whitespace-nowrap:not(.material-symbols-outlined):not(.mat
 .vis-off, .vis-off * { visibility: hidden !important; transition: none !important; }
 /* 剛離開人像／仿色、編輯器那一格還沒畫好：工具只留下照片那張畫布，其他全部透明 */
 .studio-hold, .studio-hold * { visibility: hidden !important; transition: none !important; pointer-events: none !important; }
+/* 剛點人像／仿色、照片還沒畫好：只有照片那一塊等（後面露出編輯器自己的預覽），下面的工具列同一格就換過去。
+   以前整頁一起等，工具列會消失約 0.14 秒 */
+.studio-wait, .studio-wait * { visibility: hidden !important; transition: none !important; }
+.studio-wait :is([data-beauty-controls], [data-beauty-toolbar], .color-match-panel), .studio-wait :is([data-beauty-controls], [data-beauty-toolbar], .color-match-panel) * { visibility: visible !important; }
+.studio-wait [data-beauty-controls] { background: #080808; }
 /* 仿色的照片外面多包了構圖那兩層（沒有構圖時是 display:contents），所以不能只認「直接子層」 */
 .studio-hold canvas.beauty-paint, .studio-hold [data-color-match-zoom] canvas { visibility: visible !important; }
 
@@ -461,20 +468,34 @@ html:lang(ja) button .whitespace-nowrap:not(.material-symbols-outlined):not(.mat
 @keyframes camFadeOut { 0% { opacity: 1; } 50% { opacity: 1; } 100% { opacity: 0; } }
 
 /* 卡片（模板、濾鏡、特效）的選中框。
-   濾鏡、特效：卡片外面一圈 1.5px，用「向外擴的陰影」畫 —— 陰影沿著卡片自己的圓角走，弧度跟圖片完全一樣，
+   濾鏡、特效：卡片外面一圈 1.35px，用「向外擴的陰影」畫 —— 陰影沿著卡片自己的圓角走，弧度跟圖片完全一樣，
    不會被卡片的 overflow 切掉，也不受點擊縮放、重新繪製影響（outline 在 iPhone 上圓角會變形，點下去時看起來會變粗）。
    模板：卡片貼著整列上下緣，往外畫會被切，所以是一條 1px 的框疊在卡片邊上（不是內陰影：內陰影畫在圖片底下，會被圖片蓋掉一半）。 */
+/* 濾鏡、特效卡片（64×76）的外形：曲率連續的圓角（跟 iPhone 圖示、系統按鈕同一種弧線），直邊慢慢彎進去，交界沒有斷點；圓角 6（以前是 8 的正圓弧）。
+   整張卡片（照片＋下面的黑色字條）一起只裁一次：以前兩層各自裁圓角，角上的半透明像素疊起來會漏出一點照片 */
+.look-card { clip-path: path("M9.172 0L54.828 0C57.469 0 58.79 0 59.98 0.393L60.211 0.449C61.763 1.014 62.986 2.237 63.551 3.789L63.607 4.02C64 5.21 64 6.531 64 9.172L64 66.828C64 69.469 64 70.79 63.607 71.98L63.551 72.211C62.986 73.763 61.763 74.986 60.211 75.551L59.98 75.607C58.79 76 57.469 76 54.828 76L9.172 76C6.531 76 5.21 76 4.02 75.607L3.789 75.551C2.237 74.986 1.014 73.763 0.449 72.211L0.393 71.98C0 70.79 0 69.469 0 66.828L0 9.172C0 6.531 0 5.21 0.393 4.02L0.449 3.789C1.014 2.237 2.237 1.014 3.789 0.449L4.02 0.393C5.21 0 6.531 0 9.172 0Z"); }
+/* 照片在黑色字條底下往內縮 1px：系統把照片、字條分成兩層各自做抗鋸齒，只要照片碰到下面的弧線就會透出一絲亮邊 */
+.look-card canvas, .look-card img, .look-card > .absolute.inset-0 { clip-path: path("M0 0H64V60H63V69C63 72.3 60.3 75 57 75H7C3.7 75 1 72.3 1 69V60H0Z"); }
+/* 沒有黑色字條的卡片（仿色參考圖）：照片不用內縮 */
+.look-card-bare img { clip-path: none; }
 [data-sel-ring="wide"] { display: none; }
 /* 框畫在卡片「外面那一層」（按鈕）上、疊在卡片上方，不畫在卡片自己身上：
    卡片的圓角裁切和框如果切在同一條弧線上，兩邊各只蓋住弧線上像素的一部分，
    中間就透出一圈暗色的鋸齒（iPhone 截圖放大看得到，直邊沒事、四個角怪怪的）。
-   框往外 1.5px、往內多壓 0.5px，把那一圈半透明的像素整個蓋掉；圓角跟卡片同心。 */
+   框往外 1.35px（使用者：1.5 的 0.9 倍）、往內多壓 0.5px，把那一圈半透明的像素整個蓋掉；圓角跟卡片同心。 */
 :has(> div > [data-sel-ring="wide"]) { position: relative; }
 :has(> div > [data-sel-ring="wide"])::after {
   content: ''; position: absolute; pointer-events: none;
-  left: -1.5px; top: -1.5px; width: calc(100% + 3px); height: calc(76px + 3px);
-  border: 2px solid #fff; border-radius: 9.5px; box-sizing: border-box;
+  /* 四邊落在整數像素上（手機一點＝3 像素，1.5 點會卡在半個像素）；框線本身的位置不變 */
+  left: -2px; top: -2px; width: calc(100% + 4px); height: calc(76px + 4px);
+  background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2268%22 height=%2280%22 viewBox=%22-.5 -.5 68 80%22 fill=%22none%22 stroke=%22%23fff%22 stroke-width=%221.85%22%3E%3Cpath transform=%22matrix(.997692 0 0 .998052 .0773 .0769)%22 d=%22M10.936 1L56.064 1C58.925 1 60.355 1 61.645 1.426L61.895 1.487C63.577 2.099 64.901 3.423 65.513 5.105L65.574 5.355C66 6.645 66 8.075 66 10.936L66 68.064C66 70.925 66 72.355 65.574 73.645L65.513 73.895C64.901 75.577 63.577 76.901 61.895 77.513L61.645 77.574C60.355 78 58.925 78 56.064 78L10.936 78C8.075 78 6.645 78 5.355 77.574L5.105 77.513C3.423 76.901 2.099 75.577 1.487 73.895L1.426 73.645C1 72.355 1 70.925 1 68.064L1 10.936C1 8.075 1 6.645 1.426 5.355L1.487 5.105C2.099 3.423 3.423 2.099 5.105 1.487L5.355 1.426C6.645 1 8.075 1 10.936 1Z%22/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat;
 }
+/* 圓角 8 的細框按鈕（兩個拼圖的動畫頁）：角用連續弧線（跟 iPhone 系統按鈕同一種），直邊慢慢彎進去。
+   一般的圓角邊框是直線硬接圓弧，1px 的白框放大看角上像被斜切一刀（使用者 1/2）。
+   一張圖切九格：四個角不縮放、四邊拉長，所以任何大小都一樣粗；邊框的寬度、顏色照舊，版面不變 */
+.soft-frame { border-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2248%22 height=%2248%22 viewBox=%220 0 48 48%22%3E%3Cpath d=%22M36.035 0.5C39.336 0.5 40.987 0.5 42.764 1.062C44.704 1.768 46.232 3.296 46.938 5.236C47.5 7.013 47.5 8.664 47.5 11.965L47.5 36.035C47.5 39.336 47.5 40.987 46.938 42.764C46.232 44.704 44.704 46.232 42.764 46.938C40.987 47.5 39.336 47.5 36.035 47.5L11.965 47.5C8.664 47.5 7.013 47.5 5.236 46.938C3.296 46.232 1.768 44.704 1.062 42.764C0.5 40.987 0.5 39.336 0.5 36.035L0.5 11.965C0.5 8.664 0.5 7.013 1.062 5.236C1.768 3.296 3.296 1.768 5.236 1.062C7.013 0.5 8.664 0.5 11.965 0.5Z%22 fill=%22none%22 stroke=%22%23fff%22/%3E%3C/svg%3E") 14 / 14px stretch; }
+.soft-frame-off { border-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2248%22 height=%2248%22 viewBox=%220 0 48 48%22%3E%3Cpath d=%22M36.035 0.5C39.336 0.5 40.987 0.5 42.764 1.062C44.704 1.768 46.232 3.296 46.938 5.236C47.5 7.013 47.5 8.664 47.5 11.965L47.5 36.035C47.5 39.336 47.5 40.987 46.938 42.764C46.232 44.704 44.704 46.232 42.764 46.938C40.987 47.5 39.336 47.5 36.035 47.5L11.965 47.5C8.664 47.5 7.013 47.5 5.236 46.938C3.296 46.232 1.768 44.704 1.062 42.764C0.5 40.987 0.5 39.336 0.5 36.035L0.5 11.965C0.5 8.664 0.5 7.013 1.062 5.236C1.768 3.296 3.296 1.768 5.236 1.062C7.013 0.5 8.664 0.5 11.965 0.5Z%22 fill=%22none%22 stroke=%22%231a1a1a%22/%3E%3C/svg%3E") 14 / 14px stretch; }
+.soft-frame-dim { border-image: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2248%22 height=%2248%22 viewBox=%220 0 48 48%22%3E%3Cpath d=%22M36.035 0.5C39.336 0.5 40.987 0.5 42.764 1.062C44.704 1.768 46.232 3.296 46.938 5.236C47.5 7.013 47.5 8.664 47.5 11.965L47.5 36.035C47.5 39.336 47.5 40.987 46.938 42.764C46.232 44.704 44.704 46.232 42.764 46.938C40.987 47.5 39.336 47.5 36.035 47.5L11.965 47.5C8.664 47.5 7.013 47.5 5.236 46.938C3.296 46.232 1.768 44.704 1.062 42.764C0.5 40.987 0.5 39.336 0.5 36.035L0.5 11.965C0.5 8.664 0.5 7.013 1.062 5.236C1.768 3.296 3.296 1.768 5.236 1.062C7.013 0.5 8.664 0.5 11.965 0.5Z%22 fill=%22none%22 stroke=%22rgba(255,255,255,.1)%22/%3E%3C/svg%3E") 14 / 14px stretch; }
 [data-sel-ring="thin"] { position: absolute; inset: 0; border: 1px solid #fff; border-radius: inherit; pointer-events: none; }
 
 /* ── 返回的過場（utils/pageTransition 的 slideBack）──────────────────────
@@ -802,3 +823,42 @@ html.booting .home-tile-in, html.booting .home-tile-in > *, html.booting .home-t
 /* 相機「構圖線」開關只有 24 點高：看起來不變，可按範圍上下各多 6 點（設定列間距 12 點，不會碰到隔壁） */
 button[data-shell-hit] { position: relative; }
 button[data-shell-hit]::after { content: ""; position: absolute; left: 0; right: 0; top: -6px; bottom: -6px; }
+
+/* ── 全 App 的滑桿：同一種鈕（白色正圓、直徑 13.5 點；兩個拼圖的循環間隔是 19×15 的膠囊）；底下那條線維持各自原本的粗細和顏色 ───────────────
+   每一根滑桿看得到的線從哪裡到哪裡、佔多高、手指按得到多大，都跟以前一樣（其他東西一點都不會移動）。
+   ‧ --thumb-w：鈕的寬度，utils/sliderTouch.ts 用它算「手指在這裡＝多少」
+   ‧ --line：線多粗。一般 2；有顏色意義的（色相、飽和度、明度）6、線上保留漸層
+   ‧ .loop-slider＝兩個拼圖的「循環間隔」：線 3.67、走過的地方變白（--fill 0…1）（原生那根見 ABAILoopSlider）
+   ‧ 舊的各種樣式散在好幾個元件裡，所以這裡用 !important 蓋過去：以後要改只改這一份 */
+input[type=range] { --thumb-w: 13.5px !important; --thumb-h: 13.5px; --line: 2px; --line-bg: #333; --line-r: 0px; -webkit-appearance: none !important; appearance: none !important; background: transparent !important; }
+input[type=range].beauty-range { --line-bg: rgba(255,255,255,.2); --line-r: 2px; }
+input[type=range].designer-color-slider { --line: 6px; --line-bg: var(--bar, #333); --line-r: 3px; }
+input[type=range].loop-slider { --thumb-w: 19px !important; --thumb-h: 15px; --line: 3.6667px; --line-r: 1.8333px; --line-bg: linear-gradient(to right, #fff calc(9.5px + (100% - 19px) * var(--fill, 0)), rgba(255,255,255,.2) calc(9.5px + (100% - 19px) * var(--fill, 0))); }
+/* 看得到的線＝滑桿自己的寬度。以前有的往外多長 7 或 32、線的兩頭再留白，看得到的長度其實就是外層的寬度 */
+.slider-wrap > input[type=range] { left: 0 !important; width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; }
+.slider-wrap > input[type=range].custom-range.dense { left: 9px !important; width: calc(100% - 18px) !important; }
+.slider-wrap > input[type=range].beauty-range { left: -7px !important; width: calc(100% + 14px) !important; }
+input[type=range]::-webkit-slider-runnable-track {
+  -webkit-appearance: none !important; width: 100% !important; height: var(--line) !important; border: 0 !important; border-radius: var(--line-r) !important; box-shadow: none !important;
+  background: var(--line-bg) !important;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none !important; width: var(--thumb-w) !important; height: var(--thumb-h) !important; margin-top: calc((var(--line) - var(--thumb-h)) / 2) !important;
+  border: 0 !important; border-radius: calc(var(--thumb-h) / 2) !important; outline: none !important;
+  background: #fff !important; box-shadow: 0 .5px 2px rgba(0,0,0,.22) !important; transform: none !important;
+  transition: transform 180ms cubic-bezier(.2,.8,.2,1), background-color 180ms, box-shadow 180ms !important;
+}
+/* 按著：App 裡由原生畫（utils/sliderKnob.ts），網頁這顆藏起來、換手時不要有漸變 */
+input[type=range][data-held=native]::-webkit-slider-thumb { opacity: 0 !important; transition: none !important; }
+/* 網頁自己的樣子（電腦）：只放大一點、一樣是白的 */
+input[type=range][data-held="1"]::-webkit-slider-thumb { transform: scale(1.15) !important; }
+
+/* 換成原生玻璃的按鈕（見 utils/nativeOver.ts）：網頁那幾顆只負責排版和接指令，看不見。
+   字一律用粗體量寬度：選到哪一顆，整排的寬度都不變 */
+[data-native-over] [data-over-id]{opacity:0!important;transition:none!important;font-weight:700!important}
+
+/* 圓形按鈕＋名稱（編輯、創意拼圖、跨頁拼圖的調節／特效細項／遮色片／人像／樣式）：
+   「有調過」的小白點不佔位置，圖示和名稱當成一組放在這一格正中間；1.33px（4 個實體像素）是中文字下面那一點空白的補償 */
+.tool-cell { position: relative; top: 1.3333px; }
+.tool-cell > :last-child { position: absolute; left: 50%; margin-left: -2px; top: calc(100% + 4px); }
+

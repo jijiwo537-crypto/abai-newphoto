@@ -196,6 +196,8 @@ export function makePatternPainter(env: makePatternPainterEnv) {
         const attack = attackP * attackP * (3 - 2 * attackP);
         patternAlpha = 1 + ((1 - strength * (1 - pulse)) - 1) * attack;
       }
+      /* 離開動畫頁：慢慢收回全亮（utils/motionOutro） */
+      if (f.calm) patternAlpha += (1 - patternAlpha) * f.calm;
       return {
         lab: f.lab, k: f.k, x: h.x + f.dx * base, y: h.y + f.dy * base + waveY + selectedPatternOffset(f.lab, base), rot: f.rot, a: f.a * patternAlpha, fx: f.fx,
         burst: f.burst || 0,

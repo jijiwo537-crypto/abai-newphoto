@@ -1,3 +1,4 @@
+import { inkBounds } from './inkBounds';
 import { fontStack } from './fonts';
 import { SYMBOLS, IOS_PROBLEM_LONG_SYMBOLS } from './symbols';
 import { hasEmoji, emojiSafeInk } from './stableText';
@@ -267,11 +268,7 @@ export const rasterizeSymbolSticker = (
        fillStyle。保留它的 alpha 輪廓，但把 RGB 強制染成使用者指定顏色。 */
     forceMonochrome(image.data, color || '#fff');
     ctx.putImageData(image, 0, 0);
-    let l = width, r = -1, t = height, b = -1;
-    for (let p = 0; p < width * height; p++) if (image.data[p * 4 + 3]) {
-      const x = p % width, y = Math.floor(p / width);
-      l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y);
-    }
+    const { x0: l, y0: t, x1: r, y1: b } = inkBounds(image.data, width, height);
     if (r < l) { source.width = source.height = 0; return null; }
     const crop = document.createElement('canvas');
     crop.width = r - l + 1; crop.height = b - t + 1;
@@ -356,13 +353,7 @@ const scanInk = (text: string, family: string, requestedSize: number): SymbolInk
       ctx.fillText(text, ax, ay);
       try {
         const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        let x0 = canvas.width, y0 = canvas.height, x1 = -1, y1 = -1;
-        for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
-          if (data[(y * canvas.width + x) * 4 + 3] > 0) {
-            x0 = Math.min(x0, x); y0 = Math.min(y0, y);
-            x1 = Math.max(x1, x); y1 = Math.max(y1, y);
-          }
-        }
+        const { x0, y0, x1, y1 } = inkBounds(data, canvas.width, canvas.height);
         if (x1 >= x0 && y1 >= y0) {
           left = x0 - ax; right = x1 + 1 - ax;
           top = y0 - ay; bottom = y1 + 1 - ay;
@@ -428,11 +419,8 @@ const scanInk = (text: string, family: string, requestedSize: number): SymbolInk
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff';
         ctx.fillText(text, anchorX - tileX, anchorY);
         const data = ctx.getImageData(0, 0, tileWidth, scanHeight).data;
-        for (let p = 0; p < tileWidth * scanHeight; p++) if (data[p * 4 + 3] > 0) {
-          const x = p % tileWidth, y = Math.floor(p / tileWidth);
-          x0 = Math.min(x0, tileX + x); y0 = Math.min(y0, y);
-          x1 = Math.max(x1, tileX + x); y1 = Math.max(y1, y); scannedInk = true;
-        }
+        const q = inkBounds(data, tileWidth, scanHeight);
+        if (q.x1 >= q.x0) { x0 = Math.min(x0, tileX + q.x0); y0 = Math.min(y0, q.y0); x1 = Math.max(x1, tileX + q.x1); y1 = Math.max(y1, q.y1); scannedInk = true; }
       }
       if (scannedInk) {
         left = x0 - anchorX; right = x1 + 1 - anchorX;

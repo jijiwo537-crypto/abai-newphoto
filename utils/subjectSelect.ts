@@ -25,5 +25,5 @@ export async function selectNatively(sw: number, sh: number, draw: (g: CanvasRen
   }
 }
 
-export const selectFailText = (e: unknown, kind: 'subject' | 'person' = 'subject') => kind === 'person' ? '這張照片裡沒有找到人物'
-  : /17/.test(String((e as any)?.message ?? e)) ? '自動選取主體需要 iOS 17 以上' : '這張照片裡沒有找到明顯的主體';
+export const selectFailText = (e: unknown, kind: 'subject' | 'person' = 'subject') => kind === 'person' ? '偵測不到人物'
+  : /17/.test(String((e as any)?.message ?? e)) ? '自動選取主體需要 iOS 17 以上' : '偵測不到主體';

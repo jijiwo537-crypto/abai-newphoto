@@ -49,6 +49,35 @@ const everyObject = (() => {
 })();
 export const CASES: Record<string, any> = {
   'every-object': { layout: 'image-full', canvasRatio: '3:2', holeCount: 0, holes: [], multi: true, objects: everyObject },
+  /* 切換比例的動畫（ratio.cjs） */
+  'ratio-star': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', holes: holesIn(18, 300, 650), objects: [text({}), { id: 'sh', type: 'shape', kind: 'heart', filled: true, color: '#ff375f', glow: 0, glowColor: '#ff375f', x: 100, y: 120, w: 200, h: 180, rot: 12, lineW: 6, dash: 0 }] },
+  'ratio-text': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 12, holeType: 'custom', customText: 'Abai', holeSize: 40, maskColor: '#f4b6c2', holes: holesIn(12, 880, 280) },
+  'ratio-stripes': { layout: 'mask-left', canvasRatio: '3:4', holeCount: 8, holeType: 'square', maskColor: '#ffd6a5', holes: holesIn(8, 300, 650), patternType: 'stripe' },
+  'ratio-dots': { layout: 'mask-top', canvasRatio: '3:4', holeCount: 6, holeType: 'heart', holeSize: 35, holes: holesIn(6, 880, 280), patternType: 'dot', dotSize: 40, dotGap: 30, maskColor: '#c7e8c0' },
+  'ratio-glow': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', glowMode: 'image', holeGlow: 50, holeGlowColor: '#ff5fa2', holes: holesIn(18, 300, 650), objects: [text({})] },
+  'ratio-glow-text': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 10, holeType: 'heart', holeSize: 70, maskColor: '#1f2a44', glowMode: 'image', holeGlow: 100, holeGlowColor: '#ffe14d', holes: holesIn(10, 600, 500) },
+  'ratio-glow-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 14, holeType: 'circle', holeSize: 45, glowMode: 'image', holeGlow: 60, holeGlowColor: '#7df9ff', holes: holesIn(14, 520, 660), maskColor: '#1f2a44' },
+  'ratio-glow-full': { layout: 'image-full', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 40, glowMode: 'image', holeGlow: 80, holeGlowColor: '#ffffff', holes: holesIn(12, 700, 900), maskColor: '#ffffff' },
+  'ratio-link': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', linkMode: 'solid', holes: holesIn(18, 300, 650) },
+  'ratio-link-dash': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 50, maskColor: '#1f2a44', linkMode: 'dash', linkColor: '#ffd60a', holes: holesIn(12, 600, 500) },
+  'ratio-link-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 14, holeType: 'circle', holeSize: 45, linkMode: 'solid', holes: holesIn(14, 520, 660), maskColor: '#1f2a44' },
+  'ratio-link-full': { layout: 'image-full', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 40, linkMode: 'dash', holes: holesIn(12, 700, 900), maskColor: '#ffffff' },
+  'ratio-link-glow': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', linkMode: 'solid', glowMode: 'image', holeGlow: 60, holeGlowColor: '#ff5fa2', holes: holesIn(18, 300, 650) },
+  'ratio-link-glow-dash': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 12, holeType: 'heart', holeSize: 45, linkMode: 'dash', linkColor: '#ffd60a', glowMode: 'image', holeGlow: 80, holeGlowColor: '#7df9ff', holes: holesIn(12, 520, 660), maskColor: '#1f2a44' },
+  'ratio-gingham': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 12, holeType: 'star', holeSize: 40, holes: holesIn(12, 300, 650), patternType: 'gingham', stripeN: 10, stripeDir: 'g0', stripeA: '#e4572e', stripeB: '#ffffff', linkMode: 'solid', maskColor: '#ffd6a5' },
+  'ratio-gingham-tilt': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 6, holeType: 'heart', holeSize: 40, holes: holesIn(6, 880, 280), patternType: 'gingham', stripeN: 24, stripeDir: 'g50', stripeA: '#2a6f97', stripeB: '#f6f1e7' },
+  'ratio-mask-photo': { layout: 'mask-left', canvasRatio: '3:4', holeCount: 14, holeType: 'star', holeSize: 45, holes: holesIn(14, 300, 650), maskShot: true, maskColor: '#ffffff' },
+  'ratio-mask-photo-link': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 10, holeType: 'heart', holeSize: 45, holes: holesIn(10, 600, 400), maskShot: true, linkMode: 'solid', glowMode: 'image', holeGlow: 50, holeGlowColor: '#ffffff', patternType: 'dot', dotSize: 40, dotGap: 30 },
+  'ratio-mask-photo-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 12, holeType: 'circle', holeSize: 45, holes: holesIn(12, 520, 660), maskShot: true, linkMode: 'dash' },
+  'ratio-mask-photo-text': { layout: 'mask-left', canvasRatio: '3:4', holeCount: 10, holeType: 'custom', customText: 'Abai', holeSize: 45, holes: holesIn(10, 300, 650), maskShot: true },
+  'ratio-heart-grid': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 0, holes: [], patternType: 'heart', dotSize: 60, dotGap: 10, maskColor: '#c7e8c0' },
+  'ratio-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 14, holeType: 'circle', holeSize: 45, holes: holesIn(14, 520, 660), maskColor: '#1f2a44', objects: [text({})] },
+  'ratio-below': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', holes: holesIn(18, 300, 650), objects: [text({ id: 'b1', below: true, x: 120, y: 300, w: 620, h: 160, size: 130, color: '#101010' }), { id: 'b2', type: 'shape', kind: 'heart', below: true, filled: true, color: '#ff375f', glow: 30, glowColor: '#ff375f', x: 330, y: 420, w: 380, h: 340, rot: 12, lineW: 6, dash: 0 }, text({})] },
+  'ratio-below-around': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 14, holeType: 'circle', holeSize: 45, linkMode: 'solid', holes: holesIn(14, 520, 660), maskColor: '#1f2a44', objects: [text({ id: 'b1', below: true, x: 120, y: 300, w: 620, h: 160, size: 130, color: '#101010' }), { id: 'b2', type: 'shape', kind: 'heart', below: true, filled: true, color: '#ff375f', glow: 30, glowColor: '#ff375f', x: 330, y: 420, w: 380, h: 340, rot: 12, lineW: 6, dash: 0 }, text({})] },
+  'ratio-below-full': { layout: 'image-full', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 40, glowMode: 'image', holeGlow: 60, holeGlowColor: '#ffe14d', holes: holesIn(12, 700, 900), maskColor: '#ffffff', objects: [text({ id: 'b1', below: true, x: 120, y: 300, w: 620, h: 160, size: 130, color: '#101010' }), { id: 'b2', type: 'shape', kind: 'heart', below: true, filled: true, color: '#ff375f', glow: 30, glowColor: '#ff375f', x: 330, y: 420, w: 380, h: 340, rot: 12, lineW: 6, dash: 0 }, text({})] },
+  'ratio-below-photo': { layout: 'mask-bottom', canvasRatio: '3:4', holeCount: 10, holeType: 'heart', holeSize: 60, holes: holesIn(10, 600, 400), maskShot: true, linkMode: 'dash', linkColor: '#ffd60a', objects: [text({ id: 'b1', below: true, x: 120, y: 300, w: 620, h: 160, size: 130, color: '#101010' }), { id: 'b2', type: 'shape', kind: 'heart', below: true, filled: true, color: '#ff375f', glow: 30, glowColor: '#ff375f', x: 330, y: 420, w: 380, h: 340, rot: 12, lineW: 6, dash: 0 }, text({})] },
+  'ratio-full': { layout: 'image-full', canvasRatio: '3:4', holeCount: 12, holeType: 'heart', holeSize: 40, holes: holesIn(12, 700, 900), maskColor: '#ffffff', objects: [text({})] },
+  'ratio-multi': { layout: 'mask-right', canvasRatio: '3:4', holeCount: 10, holeType: 'star', holeSize: 40, holes: holesIn(10, 300, 650), maskColor: '#f4b6c2', multi: true, objects: [text({})] },
   'mask-right-star': { layout: 'mask-right', canvasRatio: '3:2', holeCount: 18, holeType: 'star', holeSize: 40, maskColor: '#A8C3E6', holes: holesIn(18, 300, 650) },
   'mask-bottom-dots': { layout: 'mask-bottom', canvasRatio: '1:1', holeCount: 12, holeType: 'heart', holeSize: 35, holes: holesIn(12, 880, 280), patternType: 'dot', dotSize: 15, dotGap: 0, maskColor: '#f4b6c2' },
   'around-glow-link': { layout: 'mask-around', canvasRatio: '4:5', holeCount: 10, holeType: 'circle', holeSize: 45, holes: holesIn(10, 520, 660), holeGlow: 60, linkMode: 'solid', maskColor: '#1f2a44' },
@@ -313,4 +342,30 @@ createRoot(document.getElementById('root')!).render(params.has('simple')
   }
   setVideoFrameOverride(vid, null);
   return { results };
+};
+
+/* 切換比例的動畫（utils/ratioStage）：拆成一件一件疊回來，第一格要跟切換前一樣、最後一格要跟切換後一樣；
+   中間每一格，整張裡不能露出任何底色（底色換成洋紅來抓：照片和色塊之間有縫就會看到） */
+(window as any).__abaiRatioCompare = async (target: any, dump = false) => {
+  (window as any).__abaiCreativeProbe.fitBase(); await new Promise(f => setTimeout(f, 400));   // 照片先照 App 的規則鋪滿（測試作品是硬塞的）
+  { const p = (window as any).__abaiCreativeProbe, w = window as any;   // 遮罩照片：畫面準備好之後才放得進去（只放一次）
+    if (st.maskShot && !p.state().maskImageState) { const im = new Image(); im.src = URL.createObjectURL(files[1]); await im.decode(); p.setMaskPhoto(im); await new Promise(f => setTimeout(f, 900)); if (!p.state().maskImageState?.img) return { error: '遮罩照片沒放上去' }; } }
+  const probe = (window as any).__abaiCreativeProbe, { paintRatioPlan } = await import('../../../utils/ratioStage'), S = window.devicePixelRatio || 1;
+  const st0 = probe.state(), out = probe.ratioPlan(target); if (typeof out === 'string') return { why: out }; if (!out.sheet) return { error: '圖案太大張' };
+  const photos = st0.photoRegion?.photos?.length ? st0.photoRegion.photos.map((p: any) => probe.decodedRegionPhotos.get(p.src)) : [st0.imageState.img];
+  const page = out.plan.nodes[0], stage = document.querySelector('[data-creative-stage]')!.getBoundingClientRect(), stop = (r: number[]) => r.map(v => Math.round(v * S));
+  const shot = (e: number, colour?: string) => { const c = document.createElement('canvas'); c.width = Math.ceil(stage.width * S); c.height = Math.ceil(stage.height * S); const under = [page, ...page.kids.filter((k: any) => k.color === '#1A1A1A')], was = under.map(n => n.color); if (colour) under.forEach(n => { n.color = colour; }); paintRatioPlan(c.getContext('2d')!, out.plan.nodes, e, S, out.sheet, (i: number) => photos[i] ?? photos[0]); under.forEach((n, i) => { n.color = was[i]; }); return c; };
+  const cut = (c: HTMLCanvasElement, r: number[]) => { const [x, y, w, h] = stop(r), o = document.createElement('canvas'); o.width = w; o.height = h; o.getContext('2d')!.drawImage(c, -x, -y); return o; };
+  const same = (a: HTMLCanvasElement, r: number[]) => { const now = (window as any).__abaiCreativeProbe, cw = now.offsets().cw, real = now.render(r[2] * S / cw), b = document.createElement('canvas'); b.width = a.width; b.height = a.height; const fits = Math.abs(real.width - a.width) <= 1 && Math.abs(real.height - a.height) <= 1; if (fits) b.getContext('2d')!.drawImage(real, 0, 0); else b.getContext('2d')!.drawImage(real, 0, 0, a.width, a.height);   // 尺寸只差進位的那一個像素：一比一比，拉伸會讓下半張整塊偏移
+    const p = a.getContext('2d')!.getImageData(0, 0, a.width, a.height).data, q = b.getContext('2d')!.getImageData(0, 0, a.width, a.height).data, W = a.width, H = a.height, bad = new Uint8Array(W * H); let far = 0;
+    for (let i = 0; i < W * H; i++) { const d = Math.max(Math.abs(p[i * 4] - q[i * 4]), Math.abs(p[i * 4 + 1] - q[i * 4 + 1]), Math.abs(p[i * 4 + 2] - q[i * 4 + 2])); if (d > 48) { bad[i] = 1; far++; } }
+    /* 真的不一樣＝成塊的：3×3 全都差很多（邊緣反鋸齒最多一個像素寬，不會成塊） */
+    let blocks = 0, at = ''; for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (bad[i] && bad[i - 1] && bad[i + 1] && bad[i - W] && bad[i + W] && bad[i - W - 1] && bad[i - W + 1] && bad[i + W - 1] && bad[i + W + 1]) { blocks++; if (!at) at = `${x},${y}`; } }
+    return { far: +(far / (W * H) * 100).toFixed(3), blocks, at, a: dump ? a.toDataURL() : '', b: dump ? b.toDataURL() : '' }; };
+  const first = same(cut(shot(0), page.a), page.a); let gaps = 0, worst = 0; const mids: string[] = [];
+  for (let i = 0; i <= 24; i++) { const e = i / 24, r = page.a.map((v: number, j: number) => v + (page.b[j] - v) * e), c = cut(shot(e, '#ff00ff'), r); if (dump && i % 6 === 0) mids.push(cut(shot(e), r).toDataURL());
+    const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let y = 2; y < c.height - 2; y++) for (let x = 2; x < c.width - 2; x++) { const k = (y * c.width + x) * 4; if (d[k] > 120 && d[k + 2] > 120 && d[k + 1] < Math.min(d[k], d[k + 2]) - 90) n++; } if (n) { gaps++; worst = Math.max(worst, n); } }
+  const done = cut(shot(1), page.b), end = page.b; probe.setRatio(target); await new Promise(f => setTimeout(f, 1600)); const last = same(done, end);
+  const count = (n: any): number => 1 + [...(n.kids ?? []), ...(n.mask ?? [])].reduce((t, k) => t + count(k), 0);
+  return { first, last, gaps, worst, mids, nodes: count(page), sprites: out.plan.sprites.length, sheet: [out.sheet.canvas.width, out.sheet.canvas.height] };
 };

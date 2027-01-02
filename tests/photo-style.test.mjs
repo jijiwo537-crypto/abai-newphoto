@@ -39,6 +39,6 @@ test('有陰影或混合的照片不參與貼縫（混合的那張透得到下�
   assert.ok(!isSeamRaster({ ...o, imgBlend: 'multiply' })); assert.ok(!isSeamRaster({ ...o, imgShadow: 20 }));
 });
 test('造型只從跨頁拼圖的編輯拿掉：創意拼圖、修圖的面板沒有傳 styleMoved', () => {
-  assert.match(read('components/GridLayoutTool.tsx'), /styleMoved styleOnly=\{photoStyleOpen/);
+  assert.match(read('components/GridLayoutTool.tsx'), /styleMoved styleOnly=\{styleOnly\}/);
   assert.doesNotMatch(read('components/CollageTool.tsx'), /styleMoved|styleOnly/);
 });

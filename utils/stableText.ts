@@ -31,6 +31,34 @@ export const emojiSafeInk = (text: string, fontPx: number, ink: { left: number; 
   };
 };
 
+/** 目前的對齊方式（textBaseline 'middle'）比基線低多少。WebKit 的中線是用取整數的字體上下緣算的：不跟字級成正比，
+    字體分份下載途中還會變。所以不快取，要用的當下才問 —— 跟馬上要畫的那一次一定一致 */
+export const midOffset = (ctx: CanvasRenderingContext2D) => {
+  if (ctx.textBaseline !== 'middle') return 0;
+  const mid = ctx.measureText('H').actualBoundingBoxAscent; ctx.textBaseline = 'alphabetic';
+  const v = ctx.measureText('H').actualBoundingBoxAscent - mid; ctx.textBaseline = 'middle';
+  return Number.isFinite(v) ? v : 0;
+};
+
+/** 文字點陣要照幾倍細緻度挑（平常 1）。跨頁拼圖畫面上是超取樣 1.5 倍畫的，交給原生的圖是 1 倍：
+    不同細緻度的點陣，字的基線各自取整，會差到一個像素（抓起來那一刻字跳一下）→ 交給原生的圖用同一份點陣 */
+let detail = 1;
+export function withTextDetail<T>(k: number, run: () => T): T { const was = detail; detail = k; try { return run(); } finally { detail = was; } }
+
+/** 點陣每個方向各要幾倍（2 的次方）。四邊擠壓過的字兩個方向倍率不同：以前兩邊共用一個、最多 16 倍，
+    拉長的那一邊不夠就被放大成糊的；另一邊則細過頭，縮小時又出雜邊（12/31 使用者：拉四個邊時字的邊緣變模糊） */
+export function textLevels(kx: number, ky: number, fine = 1): [number, number] {
+  const up = (k: number) => Math.min(64, Math.max(1, 2 ** Math.ceil(Math.log2(k * fine))));
+  if (Math.abs(kx - ky) <= Math.max(kx, ky) * .02) { const l = up(Math.max(kx, ky)); return [l, l]; }   // 沒擠壓：跟以前一樣
+  return [up(kx), up(ky)];
+}
+/** 收進一張點陣的上限（邊長、總像素）。只縮超過的那一邊；總量還是太大才兩邊一起縮 */
+export function fitLevels(w: number, h: number, lx: number, ly: number): [number, number] {
+  const x = Math.min(lx, MAX_SIDE / Math.max(1, w)), y = Math.min(ly, MAX_SIDE / Math.max(1, h));
+  const k = Math.min(1, Math.sqrt(MAX_ENTRY_PX / Math.max(1, w * x * h * y)));
+  return [Math.max(.25, x * k), Math.max(.25, y * k)];
+}
+
 type Entry = { canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number; px: number };
 const cache = new Map<string, Entry>();
 const MAX_ENTRIES = 48;
@@ -82,26 +110,26 @@ export function drawStableText(ctx: CanvasRenderingContext2D, mode: 'fill' | 'st
   if (!text) return true;
   /* 描邊不走快取貼圖：描邊的點陣在某些倍率下會被取樣得忽粗忽細（放大後重做才正常），直接畫最穩 */
   if ((mode as string) === 'stroke') return false;
-  const e = stableEntry(ctx, mode, text);
+  const e = stableEntry(ctx, mode, text, true);
   if (!e) return false;
   const hit = e.hit;
   // 點陣最多是螢幕大小的 2 倍（2 的次方級距），一般的雙線性看起來完全一樣；'high' 每格都要做昂貴的多次縮小，
   // 縮放文字時會卡
   const smoothing = ctx.imageSmoothingEnabled, quality = ctx.imageSmoothingQuality;
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'low';
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = detail > 1 ? 'high' : 'low';   // 借用更細的點陣時縮得比較多，要用好的縮小
   ctx.drawImage(hit.canvas, x + hit.x, y + hit.y, hit.w, hit.h);
   ctx.imageSmoothingEnabled = smoothing; ctx.imageSmoothingQuality = quality;
   return true;
 }
 
 /** 找（或做出）跟 ctx 目前狀態對應的文字點陣。做不了回傳 null。 */
-function stableEntry(ctx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', text: string): { hit: Entry; key: string } | null {
+function stableEntry(ctx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', text: string, exact = false): { hit: Entry; key: string } | null {
   const style = mode === 'stroke' ? ctx.strokeStyle : ctx.fillStyle;
   if (typeof style !== 'string' || typeof document === 'undefined') return null;
   const m = ctx.getTransform();
-  const k = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
-  if (!(k > 0) || !Number.isFinite(k)) return null;
-  const level = Math.min(16, Math.max(1, 2 ** Math.ceil(Math.log2(k))));
+  const kx = Math.hypot(m.a, m.b), ky = Math.hypot(m.c, m.d);
+  if (!(kx > 0) || !(ky > 0) || !Number.isFinite(kx + ky)) return null;
+  const [lx, ly] = textLevels(kx, ky, detail), level = `${lx}x${ly}`;
   const spacing = String((ctx as any).letterSpacing || '0px');
   // 字型還沒載好時排出來的是備用字型；載好後鑰匙不同，自然重排一次。
   /* 中文字體是照 unicode-range 拆成很多小份的：字型「載好了」不代表這幾個字所在的那一份也到了。
@@ -109,9 +137,10 @@ function stableEntry(ctx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', tex
   const ready = textReady(ctx.font, text);
   // 這幾個字還沒到：不做快取貼圖，直接畫（到齊之後會重畫，不會留下備用字型的貼圖）
   if (!ready) return null;
-  const key = [mode, text, ctx.font, spacing, ctx.textAlign, ctx.textBaseline, style,
+  const key = [mode, text, ctx.font, spacing, ctx.textAlign, ctx.textBaseline, midOffset(ctx), style,
     mode === 'stroke' ? `${ctx.lineWidth}|${ctx.lineJoin}|${ctx.miterLimit}` : '', level, ready].join('\u0001');
   let hit = cache.get(key);
+  if (hit && exact && (hit.canvas.width / hit.w < kx * .98 || hit.canvas.height / hit.h < ky * .98)) return null;
   if (hit) { cache.delete(key); cache.set(key, hit); }
   else {
     /* 要「新做」一張點陣時一定再問一次字型是不是真的在（不信快取的答案）：iPhone 會在記憶體吃緊時把網頁字型丟掉，
@@ -145,13 +174,15 @@ function stableEntry(ctx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', tex
     }, ...advanceSplit(ctx.textAlign, metrics.width), ctx.textBaseline);
     const left = ink.left + margin, right = ink.right + margin, top = ink.top + margin, bottom = ink.bottom + margin;
     const w = left + right, h = top + bottom;
-    const lv = Math.max(.25, Math.min(level, MAX_SIDE / Math.max(w, h), Math.sqrt(MAX_ENTRY_PX / Math.max(1, w * h))));
-    canvas.width = Math.max(1, Math.ceil(w * lv));
-    canvas.height = Math.max(1, Math.ceil(h * lv));
+    const [vx, vy] = fitLevels(w, h, lx, ly);
+    // 點陣放不下夠清楚的大小（字比整個螢幕還大很多）：直接畫，不要貼一張糊的
+    if (exact && (vx < kx * .98 || vy < ky * .98)) return null;
+    canvas.width = Math.max(1, Math.ceil(w * vx));
+    canvas.height = Math.max(1, Math.ceil(h * vy));
     setup();
-    g.setTransform(lv, 0, 0, lv, left * lv, top * lv);
+    g.setTransform(vx, 0, 0, vy, left * vx, top * vy);
     if (mode === 'stroke') g.strokeText(text, 0, 0); else g.fillText(text, 0, 0);
-    hit = { canvas, x: -left, y: -top, w: canvas.width / lv, h: canvas.height / lv, px: canvas.width * canvas.height };
+    hit = { canvas, x: -left, y: -top, w: canvas.width / vx, h: canvas.height / vy, px: canvas.width * canvas.height };
     cache.set(key, hit); totalPx += hit.px; evict();
   }
   return { hit, key };
@@ -441,11 +472,18 @@ function drawGlowDirect(ctx: CanvasRenderingContext2D, hit: Entry, x: number, y:
   return true;
 }
 
+/** 橫向、直向倍率差不到 1% 時校正成完全相等。預覽畫布的寬高各自取整數，兩個方向會差約千分之一；
+    WebKit 只要不完全相等，「線條」的影子就整個不畫（空心圖形發光沒有光，12/28 查到）。校正的位移不到 0.1 像素 */
+export const evenScale = (m: { a: number; b: number; c: number; d: number; e: number; f: number }) => {
+  const flip = m.a * m.d - m.b * m.c < 0 ? -1 : 1, p = (m.a + flip * m.d) / 2, q = (m.b - flip * m.c) / 2, tiny = Math.hypot(p, q) * .01;
+  return Math.hypot(m.a - p, m.b - q) < tiny ? { a: p, b: q, c: -flip * q, d: flip * p, e: m.e, f: m.f } : m;
+};
+
 /** 只畫 draw() 的「影子」（發光），不畫本體：本體畫到畫布外面很遠的地方，影子用 shadowOffset 移回原位。
  *  shadowOffset 是螢幕像素、不受矩陣影響，所以旋轉、縮放都對得上。 */
 export function shadowOnly(ctx: CanvasRenderingContext2D, draw: () => void) {
   const OFF = 20000;
-  const m = ctx.getTransform();
+  const m = evenScale(ctx.getTransform());
   ctx.save();
   ctx.setTransform(m.a, m.b, m.c, m.d, m.e - OFF, m.f);
   ctx.shadowOffsetX = OFF; ctx.shadowOffsetY = 0;

@@ -40,18 +40,16 @@ extension UIColor {
     }
 }
 
-/// 網頁 .designer-color-slider：軌道 6px 圓角 3（漸層），白點 14px 帶陰影 0 1px 4px rgba(0,0,0,.45)
+/// 色相、飽和度、明度：線 6 點、圓角 3、漸層；鈕跟全 App 的滑桿一樣（見 ABAISliderKnob）
 final class ABAIColorSlider: UIControl {
     var minimumValue: Double = 0, maximumValue: Double = 100
     var value: Double = 0 { didSet { setNeedsLayout() } }
     let gradient = CAGradientLayer()
-    private let thumb = UIView()
+    private let thumb = ABAISliderKnob()
     override init(frame: CGRect) {
         super.init(frame: frame)
         gradient.startPoint = CGPoint(x: 0, y: 0.5); gradient.endPoint = CGPoint(x: 1, y: 0.5); gradient.cornerRadius = 3
         layer.addSublayer(gradient)
-        thumb.backgroundColor = .white; thumb.layer.cornerRadius = 7; thumb.isUserInteractionEnabled = false
-        thumb.layer.shadowColor = UIColor.black.cgColor; thumb.layer.shadowOpacity = 0.45; thumb.layer.shadowRadius = 2; thumb.layer.shadowOffset = CGSize(width: 0, height: 1)
         addSubview(thumb)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -66,14 +64,15 @@ final class ABAIColorSlider: UIControl {
         gradient.frame = CGRect(x: 0, y: bounds.midY - 3, width: bounds.width, height: 6)
         CATransaction.commit()
         let t = min(1, max(0, (value - minimumValue) / max(1e-9, maximumValue - minimumValue)))
-        thumb.frame = CGRect(x: t * max(0, bounds.width - 14), y: bounds.midY - 7, width: 14, height: 14)
+        thumb.place(CGFloat(t), 0, bounds.width, bounds.midY)
     }
     override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { bounds.insetBy(dx: -7, dy: -12).contains(p) }
     private func valueAt(_ p: CGPoint) -> Double {
-        let t = min(1, max(0, (p.x - 7) / max(1, bounds.width - 14)))
-        return minimumValue + t * (maximumValue - minimumValue)
+        return minimumValue + thumb.fraction(p.x, 0, bounds.width) * (maximumValue - minimumValue)
     }
-    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true }
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { thumb.held = true; value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true }
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { thumb.held = false }
+    override func cancelTracking(with event: UIEvent?) { thumb.held = false }
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { value = valueAt(touch.location(in: self)); sendActions(for: .valueChanged); return true }
 }
 

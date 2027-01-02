@@ -31,6 +31,21 @@
 		AB0000000000000000000109 /* NativeCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000009 /* NativeCameraPlugin.swift */; };
 		AB000000000000000000010A /* HapticsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB000000000000000000000A /* HapticsPlugin.swift */; };
 		AB0000000000000000000E1A /* SwapThumbPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0A /* SwapThumbPlugin.swift */; };
+		AB0000000000000000000E1B /* ABAIObjectGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0B /* ABAIObjectGesture.swift */; };
+		AB0000000000000000000F2D /* ABAIZoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D2D /* ABAIZoomView.swift */; };
+		AB0000000000000000000F2C /* ABAIPhotoZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000D2C /* ABAIPhotoZoom.swift */; };
+		AB0000000000000000000E1F /* ABAICollageMorph.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0F /* ABAICollageMorph.swift */; };
+		AB0000000000000000000F1F /* ABAICollageRatio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F0F /* ABAICollageRatio.swift */; };
+		AB0000000000000000000F3F /* ABAICrossRide.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F2F /* ABAICrossRide.swift */; };
+		AB0000000000000000002F3F /* ABAIMixLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000002F2F /* ABAIMixLayer.swift */; };
+		AB0000000000000000002F5F /* ABAIVariant.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000002F4F /* ABAIVariant.swift */; };
+		AB0000000000000000003A5F /* ABAISheetClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000003A4F /* ABAISheetClock.swift */; };
+		AB0000000000000000003B2F /* ABAIExportPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000003C2F /* ABAIExportPage.swift */; };
+		AB0000000000000000003B1F /* ABAICrossHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000003C1F /* ABAICrossHeader.swift */; };
+		AB0000000000000000001F3F /* ABAIMixStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000001F2F /* ABAIMixStage.swift */; };
+		AB0000000000000000000E1C /* ABAIObjectLift.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0C /* ABAIObjectLift.swift */; };
+		AB0000000000000000000E1D /* ABAICrossStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E0D /* ABAICrossStage.swift */; };
+		AB0000000000000000000E3D /* ABAIToolZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000E2D /* ABAIToolZoom.swift */; };
 		AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A03 /* NativeGlassPlugin.swift */; };
 		AB0000000000000000000B72 /* CleanupRipple.metal in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000B71 /* CleanupRipple.metal */; };
 		AB0000000000000000000A06 /* ABAIRawDevelop.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000A05 /* ABAIRawDevelop.swift */; };
@@ -56,6 +71,8 @@
 		AB0000000000000000000C1F /* ABAICore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000C0F /* ABAICore.swift */; };
 		AB0000000000000000000F12 /* ABAICollageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F02 /* ABAICollageView.swift */; };
 		AB0000000000000000000F13 /* ABAICollagePanels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F03 /* ABAICollagePanels.swift */; };
+		AB00000000000000000A0120 /* ABAIGlassStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000A0220 /* ABAIGlassStrip.swift */; };
+		AB00000000000000000A0121 /* ABAIOverButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB00000000000000000A0221 /* ABAIOverButtons.swift */; };
 		AB0000000000000000000F14 /* ABAIColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F04 /* ABAIColorPicker.swift */; };
 		AB0000000000000000000F16 /* ABAICollageWebRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F06 /* ABAICollageWebRenderer.swift */; };
 		AB0000000000000000000F15 /* PatternIcons in Resources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000F05 /* PatternIcons */; };
@@ -103,6 +120,21 @@
 		AB0000000000000000000009 /* NativeCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCameraPlugin.swift; sourceTree = "<group>"; };
 		AB000000000000000000000A /* HapticsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticsPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000E0A /* SwapThumbPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwapThumbPlugin.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E0B /* ABAIObjectGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIObjectGesture.swift; sourceTree = "<group>"; };
+		AB0000000000000000000D2D /* ABAIZoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIZoomView.swift; sourceTree = "<group>"; };
+		AB0000000000000000000D2C /* ABAIPhotoZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIPhotoZoom.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E0F /* ABAICollageMorph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageMorph.swift; sourceTree = "<group>"; };
+		AB0000000000000000000F0F /* ABAICollageRatio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageRatio.swift; sourceTree = "<group>"; };
+		AB0000000000000000000F2F /* ABAICrossRide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICrossRide.swift; sourceTree = "<group>"; };
+		AB0000000000000000002F2F /* ABAIMixLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIMixLayer.swift; sourceTree = "<group>"; };
+		AB0000000000000000002F4F /* ABAIVariant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIVariant.swift; sourceTree = "<group>"; };
+		AB0000000000000000003A4F /* ABAISheetClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAISheetClock.swift; sourceTree = "<group>"; };
+		AB0000000000000000003C2F /* ABAIExportPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIExportPage.swift; sourceTree = "<group>"; };
+		AB0000000000000000003C1F /* ABAICrossHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICrossHeader.swift; sourceTree = "<group>"; };
+		AB0000000000000000001F2F /* ABAIMixStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIMixStage.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E0C /* ABAIObjectLift.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIObjectLift.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E0D /* ABAICrossStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICrossStage.swift; sourceTree = "<group>"; };
+		AB0000000000000000000E2D /* ABAIToolZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIToolZoom.swift; sourceTree = "<group>"; };
 		AB0000000000000000000A03 /* NativeGlassPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGlassPlugin.swift; sourceTree = "<group>"; };
 		AB0000000000000000000B71 /* CleanupRipple.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = CleanupRipple.metal; sourceTree = "<group>"; };
 		AB0000000000000000000A05 /* ABAIRawDevelop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIRawDevelop.swift; sourceTree = "<group>"; };
@@ -128,6 +160,8 @@
 		AB0000000000000000000C0F /* ABAICore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICore.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F02 /* ABAICollageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageView.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F03 /* ABAICollagePanels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollagePanels.swift; sourceTree = "<group>"; };
+		AB00000000000000000A0220 /* ABAIGlassStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIGlassStrip.swift; sourceTree = "<group>"; };
+		AB00000000000000000A0221 /* ABAIOverButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIOverButtons.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F04 /* ABAIColorPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAIColorPicker.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F06 /* ABAICollageWebRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageWebRenderer.swift; sourceTree = "<group>"; };
 		AB0000000000000000000F01 /* ABAICollageDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABAICollageDocument.swift; sourceTree = "<group>"; };
@@ -197,6 +231,21 @@
 				AB0000000000000000000009 /* NativeCameraPlugin.swift */,
 				AB000000000000000000000A /* HapticsPlugin.swift */,
 				AB0000000000000000000E0A /* SwapThumbPlugin.swift */,
+				AB0000000000000000000E0B /* ABAIObjectGesture.swift */,
+				AB0000000000000000000D2D /* ABAIZoomView.swift */,
+				AB0000000000000000000D2C /* ABAIPhotoZoom.swift */,
+				AB0000000000000000000E0F /* ABAICollageMorph.swift */,
+				AB0000000000000000000F0F /* ABAICollageRatio.swift */,
+				AB0000000000000000000F2F /* ABAICrossRide.swift */,
+				AB0000000000000000002F2F /* ABAIMixLayer.swift */,
+				AB0000000000000000002F4F /* ABAIVariant.swift */,
+				AB0000000000000000003A4F /* ABAISheetClock.swift */,
+				AB0000000000000000003C2F /* ABAIExportPage.swift */,
+				AB0000000000000000003C1F /* ABAICrossHeader.swift */,
+				AB0000000000000000001F2F /* ABAIMixStage.swift */,
+				AB0000000000000000000E0C /* ABAIObjectLift.swift */,
+				AB0000000000000000000E0D /* ABAICrossStage.swift */,
+				AB0000000000000000000E2D /* ABAIToolZoom.swift */,
 				AB0000000000000000000A03 /* NativeGlassPlugin.swift */,
 				AB0000000000000000000B71 /* CleanupRipple.metal */,
 				AB0000000000000000000A05 /* ABAIRawDevelop.swift */,
@@ -222,6 +271,8 @@
 				AB0000000000000000000C0F /* ABAICore.swift */,
 				AB0000000000000000000F02 /* ABAICollageView.swift */,
 				AB0000000000000000000F03 /* ABAICollagePanels.swift */,
+				AB00000000000000000A0220 /* ABAIGlassStrip.swift */,
+				AB00000000000000000A0221 /* ABAIOverButtons.swift */,
 				AB0000000000000000000F04 /* ABAIColorPicker.swift */,
 				AB0000000000000000000F06 /* ABAICollageWebRenderer.swift */,
 				AB0000000000000000000F05 /* PatternIcons */,
@@ -350,6 +401,21 @@
 				AB0000000000000000000109 /* NativeCameraPlugin.swift in Sources */,
 				AB000000000000000000010A /* HapticsPlugin.swift in Sources */,
 				AB0000000000000000000E1A /* SwapThumbPlugin.swift in Sources */,
+				AB0000000000000000000E1B /* ABAIObjectGesture.swift in Sources */,
+				AB0000000000000000000F2D /* ABAIZoomView.swift in Sources */,
+				AB0000000000000000000F2C /* ABAIPhotoZoom.swift in Sources */,
+				AB0000000000000000000E1F /* ABAICollageMorph.swift in Sources */,
+				AB0000000000000000000F1F /* ABAICollageRatio.swift in Sources */,
+				AB0000000000000000000F3F /* ABAICrossRide.swift in Sources */,
+				AB0000000000000000002F3F /* ABAIMixLayer.swift in Sources */,
+				AB0000000000000000002F5F /* ABAIVariant.swift in Sources */,
+				AB0000000000000000003A5F /* ABAISheetClock.swift in Sources */,
+				AB0000000000000000003B2F /* ABAIExportPage.swift in Sources */,
+				AB0000000000000000003B1F /* ABAICrossHeader.swift in Sources */,
+				AB0000000000000000001F3F /* ABAIMixStage.swift in Sources */,
+				AB0000000000000000000E1C /* ABAIObjectLift.swift in Sources */,
+				AB0000000000000000000E1D /* ABAICrossStage.swift in Sources */,
+				AB0000000000000000000E3D /* ABAIToolZoom.swift in Sources */,
 				AB0000000000000000000A04 /* NativeGlassPlugin.swift in Sources */,
 				AB0000000000000000000B72 /* CleanupRipple.metal in Sources */,
 				AB0000000000000000000A06 /* ABAIRawDevelop.swift in Sources */,
@@ -375,6 +441,8 @@
 				AB0000000000000000000C1F /* ABAICore.swift in Sources */,
 				AB0000000000000000000F12 /* ABAICollageView.swift in Sources */,
 				AB0000000000000000000F13 /* ABAICollagePanels.swift in Sources */,
+				AB00000000000000000A0120 /* ABAIGlassStrip.swift in Sources */,
+				AB00000000000000000A0121 /* ABAIOverButtons.swift in Sources */,
 				AB0000000000000000000F14 /* ABAIColorPicker.swift in Sources */,
 				AB0000000000000000000F16 /* ABAICollageWebRenderer.swift in Sources */,
 				AB0000000000000000000F11 /* ABAICollageDocument.swift in Sources */,
@@ -531,7 +599,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				INFOPLIST_FILE = App/Info.plist;
+				INFOPLIST_FILE = "$(ABAI_INFOPLIST:default=App/Info.plist)";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -553,7 +621,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				INFOPLIST_FILE = App/Info.plist;
+				INFOPLIST_FILE = "$(ABAI_INFOPLIST:default=App/Info.plist)";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

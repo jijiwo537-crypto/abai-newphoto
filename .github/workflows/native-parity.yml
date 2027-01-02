@@ -24,6 +24,11 @@ on:
       - 'utils/glEffects.ts'
       - 'scripts/gen-native-fx.mjs'
       - 'scripts/gen-native-layout.mjs'
+      - 'ios/App/App/ABAIObjectGesture.swift'
+      - 'utils/objectSnap.ts'
+      - 'utils/dragSnap.ts'
+      - 'utils/dragSpeed.ts'
+      - 'utils/pinchTransform.ts'
       - 'ios/App/App/ABAICollageLayout.swift'
       - 'ios/App/App/ABAICollageGeometry.swift'
       - 'utils/collageGeometry.ts'
@@ -108,6 +113,7 @@ jobs:
       - name: 版面範本（ABAILayoutTemplates.swift）跟網頁同步
         run: node scripts/gen-native-layout.mjs --check
       - run: OUT=golden/layout node tests/native-parity/layout/gen-golden.mjs
+      - run: OUT=golden/gesture node tests/native-parity/gesture/gen-golden.mjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/collage node tests/native-parity/collage/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/pattern node tests/native-parity/pattern/gen-golden.cjs
       - run: BASE_URL=http://127.0.0.1:4321/ OUT=golden/shapes node tests/native-parity/shapes/gen-golden.cjs
@@ -169,6 +175,9 @@ jobs:
           mkdir -p /tmp/lt && cp tests/native-parity/layout/main.swift /tmp/lt/main.swift
           swiftc -O ios/App/App/ABAILayoutTemplates.swift ios/App/App/ABAICollageLayout.swift ios/App/App/ABAICollageGeometry.swift /tmp/lt/main.swift -o layouttest
           ./layouttest golden/layout
+          mkdir -p /tmp/gt && cp tests/native-parity/gesture/main.swift /tmp/gt/main.swift
+          swiftc -O ios/App/App/ABAIObjectGesture.swift /tmp/gt/main.swift -o gesturetest
+          ./gesturetest golden/gesture
       - name: 照片區繪製 vs 網頁 paintPhotoRegion ΔE2000
         run: |
           mkdir -p /tmp/ct && cp tests/native-parity/collage/main.swift /tmp/ct/main.swift

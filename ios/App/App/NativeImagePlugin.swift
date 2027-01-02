@@ -55,6 +55,7 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "appendTemp", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "render", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "renderTiled", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pictureFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "encode", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "assembleTiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
@@ -494,7 +495,80 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// JPG 沒有透明：透明的地方補白（跟 DNG 一樣），不然系統會填成黑的
+    private static func onWhite(_ image: CGImage) -> CGImage {
+        switch image.alphaInfo { case .none, .noneSkipFirst, .noneSkipLast: return image; default: break }
+        guard let space = image.colorSpace, space.model == .rgb,
+              let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return image }
+        let r = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); ctx.fill(r); ctx.draw(image, in: r)
+        return ctx.makeImage() ?? image
+    }
     /// 網頁合成好的成品（path 或 base64）轉成指定格式
+    /** 有沒有哪裡是透明的（畫布存出來的圖一律帶透明欄位，要真的看內容） */
+    private static func seeThrough(_ image: CGImage) -> Bool {
+        switch image.alphaInfo { case .none, .noneSkipFirst, .noneSkipLast: return false; default: break }
+        let w = image.width, h = image.height, rows = 256   // 一段一段看，不必整張再解一份
+        guard let ctx = CGContext(data:nil,width:w,height:min(rows,h),bitsPerComponent:8,bytesPerRow:w,space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.alphaOnly.rawValue), let data = ctx.data else { return true }
+        ctx.setBlendMode(.copy); ctx.interpolationQuality = .none
+        var top = 0
+        while top < h {
+            let n = min(rows,h-top)
+            guard let part = image.cropping(to:CGRect(x:0,y:top,width:w,height:n)) else { return true }
+            ctx.draw(part,in:CGRect(x:0,y:0,width:w,height:n))
+            let first = (min(rows,h)-n)*w, p = data.assumingMemoryBound(to:UInt8.self)
+            for i in first..<(first+n*w) where p[i] < 255 { return true }
+            top += n
+        }
+        return false
+    }
+
+    @objc func pictureFile(_ call: CAPPluginCall) {
+        guard let path = call.getString("path"), let input = ABAIImageCore.fileURL(from:path),
+              let wanted = call.getString("format"), ["auto","dng","png","jpg","heic"].contains(wanted)
+        else { call.reject("格式或來源無效"); return }
+        let limit = call.getInt("width") ?? 0
+        queue.async {
+            autoreleasepool {
+                var url = ABAIImageCore.newFileURL(ext:wanted == "auto" ? "png" : wanted)
+                do {
+                    guard let src = CGImageSourceCreateWithURL(input as CFURL,nil),
+                          let meta = CGImageSourceCopyPropertiesAtIndex(src,0,nil) as? [String:Any],
+                          let w = meta[kCGImagePropertyPixelWidth as String] as? Int,
+                          let h = meta[kCGImagePropertyPixelHeight as String] as? Int, w > 0, h > 0
+                    else { throw CocoaError(.fileReadCorruptFile) }
+                    let image: CGImage?
+                    if limit > 0 && w > limit {
+                        let maxSide = Int((Double(max(w,h))*Double(limit)/Double(w)).rounded())
+                        image = CGImageSourceCreateThumbnailAtIndex(src,0,[
+                            kCGImageSourceCreateThumbnailFromImageAlways:true,
+                            kCGImageSourceCreateThumbnailWithTransform:true,
+                            kCGImageSourceThumbnailMaxPixelSize:maxSide
+                        ] as CFDictionary)
+                    } else {
+                        image = CGImageSourceCreateImageAtIndex(src,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary)
+                    }
+                    guard let image else { throw CocoaError(.fileReadCorruptFile) }
+                    /* 自動：照片存最高品質的 HEIC（跟 PNG 比，沒有一個像素差超過 6/255，檔案小四成）；真的有透明的地方才存 PNG */
+                    let format = wanted == "auto" ? (Self.seeThrough(image) ? "png" : "heic") : wanted
+                    if wanted == "auto" && format != "png" { url = ABAIImageCore.newFileURL(ext:format) }
+                    if format == "dng" {
+                        try ABAILinearDNG.write(image,to:url)
+                    } else {
+                        let uti = format == "png" ? "public.png" : format == "jpg" ? "public.jpeg" : "public.heic"
+                        guard let dst = CGImageDestinationCreateWithURL(url as CFURL,uti as CFString,1,nil) else { throw CocoaError(.fileWriteUnknown) }
+                        CGImageDestinationAddImage(dst,format == "jpg" ? Self.onWhite(image) : image,[kCGImageDestinationLossyCompressionQuality:wanted == "auto" ? 1.0 : 0.98] as CFDictionary)
+                        guard CGImageDestinationFinalize(dst) else { throw CocoaError(.fileWriteUnknown) }
+                    }
+                    call.resolve(["path":url.path,"format":format])
+                } catch {
+                    try? FileManager.default.removeItem(at:url)
+                    call.reject("輸出圖片失敗：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     @objc func encode(_ call: CAPPluginCall) {
         let format = ABAIImageCore.Format(rawValue: call.getString("format") ?? "heic") ?? .heic
         let quality = call.getDouble("quality") ?? 0.97
@@ -867,5 +941,87 @@ public class NativeImagePlugin: CAPPlugin, CAPBridgedPlugin {
             if let t = self.tasks.removeValue(forKey: id) { UIApplication.shared.endBackgroundTask(t) }
             call.resolve()
         }
+    }
+}
+
+
+
+// LinearRaw DNG: already rendered RGB, not Bayer sensor samples.
+// A single uncompressed strip, streamed in bands to bound scratch memory.
+enum ABAILinearDNG {
+    private static func le<T: FixedWidthInteger>(_ v: T) -> Data {
+        withUnsafeBytes(of: v.littleEndian) { Data($0) }
+    }
+    static func write(_ image: CGImage, to url: URL) throws {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, w <= 65535, h <= 65535, w*h <= 100_000_000,
+              let space = CGColorSpace(name: CGColorSpace.linearDisplayP3) else { throw CocoaError(.fileWriteUnknown) }
+        var entries: [(UInt16,UInt16,UInt32,Data)] = []
+        func short(_ tag: UInt16, _ n: UInt16) { entries.append((tag,3,1,le(n))) }
+        func long(_ tag: UInt16, _ n: Int) { entries.append((tag,4,1,le(UInt32(n)))) }
+        func ascii(_ tag: UInt16, _ value: String) {
+            let bytes = Data(value.utf8)+Data([0])
+            entries.append((tag,2,UInt32(bytes.count),bytes))
+        }
+        long(254,0); long(256,w); long(257,h)
+        entries.append((258,3,3,Data([16,0,16,0,16,0])))
+        short(259,1); short(262,34892); ascii(271,"ABAI"); ascii(272,"Linear RGB")
+        long(273,0); short(274,1); short(277,3); long(278,h); long(279,w*h*6); short(284,1)
+        ascii(305,"ABAI")
+        entries.append((50706,1,4,Data([1,4,0,0])))
+        entries.append((50707,1,4,Data([1,1,0,0])))
+        ascii(50708,"ABAI Linear RGB")
+        entries.append((50717,4,3,le(UInt32(65535))+le(UInt32(65535))+le(UInt32(65535))))
+        // ColorMatrix1: XYZ D65 to linear Display P3, scaled by 10^7.
+        var matrix = Data()
+        for n: Int32 in [24934969,-9313836,-4027108,-8294890,17626641,236247,358458,-761724,9568845] {
+            matrix.append(le(n)); matrix.append(le(Int32(10000000)))
+        }
+        entries.append((50721,10,9,matrix))
+        var neutral = Data()
+        for _ in 0..<6 { neutral.append(le(UInt32(1))) }
+        entries.append((50728,5,3,neutral)); short(50778,21)
+        var header = Data([73,73,42,0,8,0,0,0])
+        header.append(le(UInt16(entries.count)))
+        var extra = Data(), offsetIndex = 0
+        let base = 14+entries.count*12
+        for (tag,type,count,bytes) in entries {
+            header.append(le(tag)); header.append(le(type)); header.append(le(count))
+            if tag == 273 { offsetIndex = header.count }
+            if bytes.count <= 4 {
+                header.append(bytes); header.append(Data(repeating:0,count:4-bytes.count))
+            } else {
+                header.append(le(UInt32(base+extra.count))); extra.append(bytes)
+                if extra.count%2 != 0 { extra.append(0) }
+            }
+        }
+        header.append(le(UInt32(0))); header.append(extra)
+        header.replaceSubrange(offsetIndex..<offsetIndex+4,with:le(UInt32(header.count)))
+        try header.write(to:url,options:.withoutOverwriting)
+        do {
+            let file = try FileHandle(forWritingTo:url)
+            defer { try? file.close() }
+            try file.seekToEnd()
+            for top in stride(from:0,to:h,by:128) {
+                try autoreleasepool {
+                    let rows = min(128,h-top)
+                    let flags = CGBitmapInfo.byteOrder16Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+                    guard let ctx = CGContext(data:nil,width:w,height:rows,bitsPerComponent:16,bytesPerRow:w*8,space:space,bitmapInfo:flags),
+                          let mem = ctx.data else { throw CocoaError(.fileWriteUnknown) }
+                    let rect = CGRect(x:0,y:0,width:w,height:rows)
+                    ctx.setFillColor(gray:1,alpha:1); ctx.fill(rect)
+                    ctx.draw(image,in:CGRect(x:0,y:top+rows-h,width:w,height:h))
+                    ctx.flush()
+                    let pixels = mem.assumingMemoryBound(to:UInt16.self)
+                    for i in 0..<(w*rows) {
+                        pixels[3*i] = pixels[4*i]
+                        pixels[3*i+1] = pixels[4*i+1]
+                        pixels[3*i+2] = pixels[4*i+2]
+                    }
+                    try file.write(contentsOf: Data(bytes:mem,count:w*rows*6))
+                }
+            }
+            try file.synchronize()
+        } catch { try? FileManager.default.removeItem(at:url); throw error }
     }
 }

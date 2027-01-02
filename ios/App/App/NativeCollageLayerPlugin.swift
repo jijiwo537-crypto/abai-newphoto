@@ -492,6 +492,24 @@ final class FilmBox { var cg: CGImage? }
         let fill = UIColor(red: color.red, green: color.green, blue: color.blue, alpha: 1).cgColor
         if stageFill.backgroundColor != fill { stageFill.backgroundColor = fill }
     }
+    /* 12/29：網頁自己畫整張拼圖時，用背景原本的顏色蓋住這一層的照片（這一層照樣畫、照樣上屏，掀開時已經是最新的）。
+       顏色跟 workspace 同一份；跟網頁畫面同一次送出，所以不開交易（見 setOverlay） */
+    private let veil: CALayer = { let l = CALayer(); let off: [String: CAAction] = ["backgroundColor": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull(), "sublayers": NSNull(), "hidden": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]; l.actions = off; return l }()
+    var veiled: Bool { veil.superlayer != nil }
+    func setVeil(_ on: Bool) {
+        guard on != veiled else { return }
+        guard on, let parent = superview, paintWorkspace(on: veil) else { veil.removeFromSuperlayer(); return }
+        parent.layer.insertSublayer(veil, above: layer)
+    }
+    /// 把 l 鋪成「照片外面原本的底色」，跟這個畫面一樣大
+    private func paintWorkspace(on l: CALayer) -> Bool {
+        guard let base = workspace.backgroundColor ?? (stageFill.superlayer != nil ? UIColor.black.cgColor : nil) else { return false }
+        l.frame = CGRect(origin: CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), size: bounds.size); l.backgroundColor = base; l.sublayers = nil
+        func patch(_ r: CGRect, _ c: CGColor?) { let q = CALayer(); q.actions = veil.actions; q.frame = r; q.backgroundColor = c; l.addSublayer(q) }
+        for b in backs { patch(b.rect, UIColor(red: b.color.red, green: b.color.green, blue: b.color.blue, alpha: b.color.alpha).cgColor) }
+        if stageFill.superlayer != nil { patch(stageFill.frame, stageFill.backgroundColor) }
+        return true
+    }
     var backs: [(rect: CGRect, color: CIColor)] = [] {
         didSet {
             if let parent = superview {
@@ -519,7 +537,7 @@ final class FilmBox { var cg: CGImage? }
         CATransaction.commit()
     }
     override func willMove(toSuperview newSuperview: UIView?) {
-        if newSuperview !== superview { workspace.removeFromSuperlayer() }
+        if newSuperview !== superview { workspace.removeFromSuperlayer(); veil.removeFromSuperlayer() }
         super.willMove(toSuperview: newSuperview)
     }
     /* 12/21 第十八輪（使用者：絕對不能有縫、縮放後每張照片位置好像動了一點）：格子邊剛好落在半個像素上時，
@@ -564,7 +582,9 @@ final class FilmBox { var cg: CGImage? }
     var liveScene: CGRect? { gestureScene ?? sceneRect }
     /* 12/21 第十四輪（使用者：要像一般的放大縮小）：簡易拼圖「一張圖、一個式子」。原生永遠用 1 倍的位置畫整張拼圖，
        縮放只是把畫好的這一張整個套 camT（不重畫、不重排）；screenClip＝螢幕上的預覽框（遮罩用），viewClip 這時是 1 倍的整張範圍（畫圖用） */
-    var camT: CGAffineTransform? = nil { didSet { pickOverlay() } }
+    var camT: CGAffineTransform? = nil { didSet { pickOverlay(); if (oldValue?.a ?? 1) != (camT?.a ?? 1) { onOverlayPlaced?() } } }
+    /// 上層圖換了位置、大小或放大倍率：掛在它底下的物件圖層跟著排
+    var onOverlayPlaced: (() -> Void)?
     /* 創意拼圖：網頁那層（貼圖、文字、遮罩，照片位置是透明的洞）照 1 倍畫好的一張圖。手勢中疊在照片上、跟照片同一個變形一起動 */
     let overlayLayer: CALayer = { let l = CALayer(); l.isHidden = true; l.contentsGravity = .resize; l.actions = ["contents": NSNull(), "hidden": NSNull(), "frame": NSNull(), "position": NSNull(), "bounds": NSNull(), "transform": NSNull(), "opacity": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]; return l }()
     var overlayGen = 0
@@ -600,7 +620,7 @@ final class FilmBox { var cg: CGImage? }
         let h = overlayHome
         let same = abs(h.minX - f.minX) < 0.5 && abs(h.minY - f.minY) < 0.5 && abs(h.width - f.width) < 0.5 && abs(h.height - f.height) < 0.5
         let r = Self.onPixels(same ? h : f)
-        if overlayLayer.frame != r { CATransaction.begin(); CATransaction.setDisableActions(true); overlayLayer.frame = r; CATransaction.commit() }
+        if overlayLayer.frame != r { CATransaction.begin(); CATransaction.setDisableActions(true); overlayLayer.frame = r; onOverlayPlaced?(); CATransaction.commit() }
     }
     /// 進出動畫頁的過場中、而且畫面是在縮小：先不換成小張的，留著原本那張縮小（清楚），到定位再換
     var holdDraw = false { didSet { if oldValue && !holdDraw { setNeedsDisplay() } } }
@@ -744,10 +764,12 @@ final class FilmBox { var cg: CGImage? }
     /* 12/24 真螢幕錄影：換上不同大小的新畫面時，照片偶爾比位移晚一格到（上層圖、裁切都對，只有照片那層錯一格）。
        蘋果的「同一個交易一起上屏」並不保證準時 → 過場到定位後，先蓋一張跟螢幕上一模一樣的截圖，底下換好、過幾格再拿掉 */
     private var cover: UIView?
+    /* 12/29 真螢幕錄影：離開動畫頁到定位時，截圖只蓋住拼圖本身；底下的照片早一格歸位，會從上緣露出 28 點 → 截圖後面連外圍一起鋪底色 */
+    private var coverBack: CALayer?
     var coverNext = false
     /// 換好（或確定不用換）時呼叫一次
     var onSwapped: (() -> Void)?
-    func hideCover() { cover?.removeFromSuperview(); cover = nil }
+    func hideCover() { cover?.removeFromSuperview(); cover = nil; coverBack?.removeFromSuperlayer(); coverBack = nil }
     private func showCover() -> Bool {
         guard let sup = superview, window != nil, !isHidden, let c = snapshotView(afterScreenUpdates: false) else { return false }
         hideCover()
@@ -755,6 +777,7 @@ final class FilmBox { var cg: CGImage? }
         c.isUserInteractionEnabled = false; c.bounds = bounds; c.center = center; c.transform = transform
         if let m = clipMask, layer.mask === m { let k = CAShapeLayer(); k.frame = m.frame; k.path = m.path; c.layer.mask = k }
         sup.insertSubview(c, aboveSubview: self); cover = c
+        let q = CALayer(); q.actions = veil.actions; if paintWorkspace(on: q) { sup.layer.insertSublayer(q, below: c.layer); coverBack = q }
         CATransaction.commit()
         Self.dbgInc("cover")
         return true
@@ -1113,6 +1136,80 @@ final class FilmBox { var cg: CGImage? }
         }
         return base.matchedToWorkingSpace(from: ABAIImageCore.sRGB)
     }
+
+    // MARK: 切換比例的動畫（ABAICollageRatio）用的照片
+    /// 要哪一張（photo＝第幾張、part＝1 是墊在遮罩底下的）；was＝現在應該在的位置（核對用）；place＝走完的位置；crop＝一路上看得到的範圍（0～1）；more＝畫大幾倍（越走越小的照大的畫）
+    struct RatioAsk { let photo: Int, part: Int, was: CGRect?, place: CGRect, crop: CGRect, more: CGFloat }
+    struct RatioPlate { let crop: CGRect; let image: CGImage }
+    /// 照片跟 draw() 走同一串（同一階縮圖、同一組色表、同一份特效），畫成一張張可以自己動的圖。湊不齊就回傳原因，不勉強
+    func ratioPlates(_ asks: [RatioAsk], cells held: [Cell], done: @escaping ([RatioPlate]?, String) -> Void) {
+        let k = contentScaleFactor, H = drawableSize.height
+        if spatial != nil || series != nil || spatialPending || qaNoCube { done(nil, "整張的特效"); return }
+        var jobs: [(img: CIImage, px: CGRect, crop: CGRect)] = []
+        for a in asks {
+            let same = held.filter { ($0.part == 1) == (a.part == 1) }
+            guard a.photo < same.count else { done(nil, "照片數量對不上"); return }
+            let c = same[a.photo]
+            if let w = a.was, max(abs(w.minX - c.place.minX), abs(w.minY - c.place.minY), abs(w.width - c.place.width), abs(w.height - c.place.height)) > 0.75 { done(nil, "照片位置對不上"); return }
+            guard c.seam == nil, let d = decoded[c.path], a.place.width > 0, a.place.height > 0 else { done(nil, "照片還沒好"); return }
+            if a.crop.width <= 0 || a.crop.height <= 0 { jobs.append((CIImage.empty(), .zero, .zero)); continue }
+            var own: [ABAIImageCore.Cube] = [], glob: [ABAIImageCore.Cube] = []
+            if let q = c.cube { guard let u = cubes[q] else { done(nil, "色表還沒好"); return }; own = [u] }
+            if let q = c.gcube { guard let u = cubes[q] else { done(nil, "色表還沒好"); return }; glob = [u] }
+            let before = c.optics == nil ? own + glob : (c.glow ? [] : own), after = c.optics == nil ? [] : (c.glow ? own + glob : glob)
+            let q = k * a.more, e = d.image.extent, sx = a.place.width * q / e.width, sy = a.place.height * q / e.height, scale = max(sx, sy)
+            /* 有自己特效的照片：用現成算好的那張；沒特效的用畫面上正在用的那一階，清晰度才會一樣 */
+            var src = d.image, chain = before
+            if let o = c.optics, Self.isGeneralFx(o) {
+                guard let key = c.opticsKey, let f = photoFx[key] else { done(nil, "照片的特效還沒好"); return }
+                src = f.image; chain = []
+            } else if scale < 0.75, let l = levels[c.path] ?? levels[c.path + Self.secondSlot] {
+                let f = Double(scale) / pow(0.5.squareRoot(), Double(l.level)); if f >= 0.45 && f <= 1.45 { src = l.image }
+            }
+            for cube in chain { src = ABAIImageCore.apply(cube: cube, to: src) }
+            let se = src.extent, zx = a.place.width * q / se.width, zy = a.place.height * q / se.height
+            let px = a.place.minX * q, py = H * a.more - a.place.maxY * q, full = CGRect(x: px, y: py, width: a.place.width * q, height: a.place.height * q)
+            let base = src.transformed(by: CGAffineTransform(translationX: -se.minX, y: -se.minY)).clampedToExtent()
+            var img = (min(zx, zy) < 0.45
+                ? base.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: zy, kCIInputAspectRatioKey: zx / zy]).cropped(to: CGRect(x: 0, y: 0, width: full.width, height: full.height)).clampedToExtent()
+                : base.samplingLinear().transformed(by: CGAffineTransform(scaleX: zx, y: zy))).transformed(by: CGAffineTransform(translationX: px, y: py))
+            /* 要畫的那一塊對齊到像素；換回「佔整張照片的哪裡」給動畫用 */
+            /* 超出照片的那一兩點（格子之間、照片和色塊交界多伸的）由上面延伸出去的邊緣顏色補 */
+            let l = (full.minX + a.crop.minX * full.width).rounded(.down), rr = (full.minX + a.crop.maxX * full.width).rounded(.up)
+            let t = (full.maxY - a.crop.minY * full.height).rounded(.up), b = (full.maxY - a.crop.maxY * full.height).rounded(.down)
+            let area = CGRect(x: l, y: b, width: rr - l, height: t - b)
+            guard area.width >= 1, area.height >= 1, area.width <= 8192, area.height <= 8192 else { done(nil, "照片太大"); return }
+            img = img.cropped(to: area)
+            if let o = c.optics, !Self.isGeneralFx(o) {
+                if Self.isPointFx(o) { guard let f = Self.applyPointFx(img, o, photo: full) else { done(nil, "照片的特效畫不出來"); return }; img = f }
+                else {
+                    guard let key = c.opticsKey, let layers = photoOptics[key] else { done(nil, "照片的特效還沒好"); return }
+                    guard let f = Self.applyOptics(img, Spatial(key: key, layers: layers, scene: a.place), k: q, height: H * a.more) else { done(nil, "照片的特效畫不出來"); return }
+                    img = f
+                }
+            }
+            for cube in after { img = ABAIImageCore.apply(cube: cube, to: img) }
+            if c.dim { img = Self.dimmed(img) }
+            jobs.append((img.cropped(to: area), area, CGRect(x: (area.minX - full.minX) / full.width, y: (full.maxY - area.maxY) / full.height, width: area.width / full.width, height: area.height / full.height)))
+        }
+        if jobs.reduce(0, { $0 + $1.px.width * $1.px.height }) > 40_000_000 { done(nil, "照片太大"); return }
+        let ctx = ciContext
+        renderQueue.async {
+            var out: [RatioPlate] = [], bad = false
+            autoreleasepool {
+                for j in jobs {
+                    if j.px.width < 1 { out.append(RatioPlate(crop: .zero, image: Self.clearDot)); continue }
+                    guard let cg = ctx.createCGImage(j.img, from: j.px, format: .RGBA8, colorSpace: ABAIImageCore.displayP3) else { bad = true; return }
+                    out.append(RatioPlate(crop: j.crop, image: cg))
+                }
+            }
+            DispatchQueue.main.async { done(bad ? nil : out, bad ? "照片畫不出來" : "") }
+        }
+    }
+    private static let clearDot: CGImage = {
+        let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return c.makeImage()!
+    }()
 
     /// 12/8 量測：每格 CPU 準備（draw 開始到 commit）與 GPU 執行時間（ms），給專業測試看原生慢在哪
     static var timing: (cpu: [Double], gpu: [Double]) = ([], [])
@@ -1742,8 +1839,14 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "qaPurgeStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "qaTouch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlay", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "lift", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftGrab", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftDrive", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftDrop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liftStat", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "overlayShow", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fitCancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "morph", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "gestureStat", returnType: CAPPluginReturnPromise),
     ]
     private var view: ABAICollageLayerView?
@@ -1788,7 +1891,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         var o: [String: Any] = ["missFrames": m]; if let r = r { o["recoveredMs"] = r }
         call.resolve(o)
     }
-    @objc func available(_ call: CAPPluginCall) { let gpu = MTLCreateSystemDefaultDevice() != nil; call.resolve(["available": gpu, "anim": true, "colour": true, "slide": true, "series": gpu]) }
+    @objc func available(_ call: CAPPluginCall) { let gpu = MTLCreateSystemDefaultDevice() != nil; call.resolve(["available": gpu, "anim": true, "colour": true, "slide": true, "morph": true, "series": gpu]) }
     /// 專業測試：同一組參數，原生烤的色表跟網頁烤的（data＝RGBA8 base64）差多少
     @objc func cubeParity(_ call: CAPPluginCall) {
         guard let fx = call.getObject("fx"), let b = call.getString("data"), let web = Data(base64Encoded: b) else { call.reject("參數不對"); return }
@@ -1950,7 +2053,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let slideMsg: Slide? = call.getObject("slide").flatMap { o in
             func n(_ k: String) -> Double? { (o[k] as? NSNumber)?.doubleValue }
             guard let l = n("l"), let t = n("t"), let w = n("w"), let h = n("h"), let dur = n("dur"), w > 0, h > 0, dur > 0 else { return nil }
-            return Slide(id: Int(n("id") ?? 0), from: CGRect(x: l, y: t, width: w, height: h), dur: dur / 1000, x1: n("x1") ?? 0.42, y1: n("y1") ?? 0, x2: n("x2") ?? 0.58, y2: n("y2") ?? 1)
+            return Slide(id: Int(n("id") ?? 0), from: CGRect(x: l, y: t, width: w, height: h), dur: dur / 1000, x1: n("x1") ?? 0.42, y1: n("y1") ?? 0, x2: n("x2") ?? 0.58, y2: n("y2") ?? 1, now: o["now"] as? Bool ?? false)
         }
         let sentAt = (call.getDouble("sentAt") ?? 0), recvAt = Date().timeIntervalSince1970 * 1000
         let qaNoCube = call.getBool("qaNoCube")
@@ -2268,7 +2371,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         r.onReset = { [weak self] in
             guard let self = self else { return }
             if self.gesture != nil { self.endGesture() }
-            self.touchPts = [:]; self.touchOrder = []
+            self.touchPts = [:]; self.touchFrom = [:]; self.touchOrder = []; if self.lift.active { self.lift.fingers([]) }
         }
         web.addGestureRecognizer(r); touchRec = r
     }
@@ -2299,15 +2402,18 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func touch(_ phase: Int, id: ObjectIdentifier, at p: CGPoint) {
         switch phase {
         case 0:
-            touchPts[id] = p; touchOrder.append(id)
+            touchPts[id] = p; touchFrom[id] = p; touchOrder.append(id)
+            if lift.active { lift.fingers(touchOrder.compactMap { touchPts[$0] }); return }   // 這幾根手指是在動選中的物件
             if gesture != nil { abortGesture(); return }
             if touchOrder.count == 2 { startGesture() }
         case 1:
             guard touchPts[id] != nil else { return }
             touchPts[id] = p
+            if lift.active { lift.move(touchOrder.compactMap { touchPts[$0] }); return }
             moveGesture()
         default:
-            touchPts[id] = nil; touchOrder.removeAll { $0 == id }
+            touchPts[id] = nil; touchFrom[id] = nil; touchOrder.removeAll { $0 == id }
+            if lift.active { lift.fingers(touchOrder.compactMap { touchPts[$0] }); return }
             if let g = gesture, g.ids.contains(id) { endGesture() }
         }
     }
@@ -2382,6 +2488,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 if self.gesture != nil || self.spring != nil || self.slide?.begin != nil { call.resolve(["ok": false, "busy": true]); return }   // 手勢中、過場中不換（換了位置會跳）
                 CATransaction.begin(); CATransaction.setDisableActions(true)
                 if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+                self.lift.detach()
                 v.setOverlayImages(img, small); v.overlayLayer.frame = ABAICollageLayerView.onPixels(fitR); v.overlayHome = fitR
                 v.placeOverlay(v.shownCanvas)
                 CATransaction.commit()
@@ -2389,6 +2496,145 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve(["ok": true])
             }
         }
+    }
+    // MARK: 切換比例、排版的變形過渡（12/28，見 ABAICollageMorph）
+    private let morphing = ABAICollageMorph()
+    /// 比例動畫用的照片：第一次開始時手上的那幾格（連按時底下的新版面還沒到，沿用這份）
+    private var ratioCells: [ABAICollageLayerView.Cell] = []
+    /// do＝hold（蓋住，畫面看起來沒變）／go（比例的動畫：開始動就回覆）／drop（收掉；after＝等動畫走完再收）／stat
+    @objc func morph(_ call: CAPPluginCall) {
+        func box(_ k: String) -> CGRect { let a = (call.getArray(k) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }; return a.count == 4 ? CGRect(x: a[0], y: a[1], width: a[2], height: a[3]) : .zero }
+        let what = call.getString("do") ?? "", id = call.getInt("id") ?? 0, stage = box("stage"), rect = box("rect")
+        let whole = call.getBool("whole") ?? false
+        DispatchQueue.main.async {
+            switch what {
+            case "hold":
+                guard let web = self.bridge?.webView else { call.resolve(["ok": false]); return }
+                let at = CGPoint(x: web.frame.minX, y: web.frame.minY), s = stage.offsetBy(dx: at.x, dy: at.y)
+                if whole { call.resolve(["ok": self.morphing.holdWhole(id: id, stage: s, web: web)]); return }
+                guard let v = self.view, v.lastDrawReady else { call.resolve(["ok": false]); return }
+                let mid = CGPoint(x: stage.midX, y: stage.midY), c = v.backs.last { $0.rect.contains(mid) }?.color
+                let color = c.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } ?? .black
+                call.resolve(["ok": self.morphing.hold(id: id, stage: s, rect: rect.offsetBy(dx: at.x, dy: at.y), color: color, picture: v, web: web)])
+            case "go":
+                guard let web = self.bridge?.webView, let v = self.view, let plan = ABAICollageRatio.Plan(call.options ?? [:]) else { call.resolve(["ok": false, "why": "資料不對"]); return }
+                let at = CGPoint(x: web.frame.minX, y: web.frame.minY), s = stage.offsetBy(dx: at.x, dy: at.y), again = self.morphing.riding
+                if !again { guard v.lastDrawReady else { call.resolve(["ok": false, "why": "原生畫面還沒好"]); return }; self.ratioCells = v.cells }
+                let asks = plan.plates.map { p in ABAICollageLayerView.RatioAsk(photo: p.photo, part: p.part, was: again ? nil : p.was.offsetBy(dx: stage.minX, dy: stage.minY), place: p.place.offsetBy(dx: stage.minX, dy: stage.minY), crop: p.crop, more: plan.more) }
+                let t0 = CACurrentMediaTime()
+                let mid = CGPoint(x: stage.midX, y: stage.midY), c = v.backs.last { $0.rect.contains(mid) }?.color
+                let color = c.map { UIColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: 1) } ?? .black
+                v.ratioPlates(asks, cells: self.ratioCells) { [weak self] plates, why in
+                    guard let self = self else { return }
+                    guard let plates = plates else { call.resolve(["ok": false, "why": why]); return }
+                    plan.loadSheet { sheet in
+                        guard sheet != nil || !plan.needsSheet else { call.resolve(["ok": false, "why": "圖案的圖讀不到"]); return }
+                        let left = self.morphing.go(id: id, stage: s, color: color, plan: plan, plates: plates, sheet: sheet, web: web)
+                        call.resolve(["ok": left > 0, "ms": left * 1000, "prep": (CACurrentMediaTime() - t0) * 1000])
+                    }
+                }
+            case "drop":
+                guard id == 0 || id == self.morphing.id else { call.resolve(); return }
+                let left = call.getBool("after") ?? false ? self.morphing.left : 0
+                if left <= 0 { self.morphing.drop(); call.resolve(); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + left) { if id == 0 || id == self.morphing.id { self.morphing.drop() }; call.resolve() }
+            default: let o = self.morphing.stat(); if call.getBool("reset") ?? false { self.morphing.resetStat() }; call.resolve(o)
+            }
+        }
+    }
+    // MARK: 選中的物件自己一個圖層（12/28）
+    private var touchFrom: [ObjectIdentifier: CGPoint] = [:]
+    private lazy var snapTap = UIImpactFeedbackGenerator(style: .light)
+    private lazy var lift: ABAIObjectLift = {
+        let l = ABAIObjectLift()
+        l.zoom = { [weak self] in self?.view?.camT?.a ?? 1 }
+        l.onSnap = { [weak self] in self?.snapTap.impactOccurred(intensity: 0.7); self?.snapTap.prepare() }   // 跟網頁那一下 snap 同一個力道
+        l.onRedraw = { [weak self] k, grown, rot in guard let self = self else { return }; var d: [String: Any] = ["id": self.lift.cfg.id, "k": k, "grown": grown, "rot": rot]; if let s = self.lift.stretch { d["stretch"] = s }; self.notifyListeners("liftRedraw", data: d) }
+        l.onEnd = { [weak self] mode, cx, cy, k, rot in
+            guard let self = self else { return }
+            self.stat("lift_" + mode); self.notifyListeners("lift", data: ["id": self.lift.cfg.id, "gen": self.view?.overlayGen ?? 0, "mode": mode, "cx": cx, "cy": cy, "k": k, "rot": rot, "w": self.lift.cfg.w, "h": self.lift.cfg.h])
+        }
+        return l
+    }()
+    private static func picture(_ path: String?) -> CGImage? {
+        guard let path = path, !path.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: path.hasPrefix("file://") ? String(path.dropFirst(7)) : path)
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+    /// 收下三層。below／object／above 是圖檔（沒給＝沿用手上那張；above 給空字串＝上面沒有東西）；big＝只補放大用的清楚版
+    @objc func lift(_ call: CAPPluginCall) {
+        let gen = call.getInt("gen") ?? 0, id = call.getString("id") ?? "", o = call.options ?? [:]
+        func num(_ k: String, _ d: Double = 0) -> Double { (o[k] as? NSNumber)?.doubleValue ?? d }
+        func list(_ v: Any?) -> [Double] { (v as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? [] }
+        func box(_ k: String) -> CGRect? { let v = list(o[k]); return v.count == 4 ? CGRect(x: v[0], y: v[1], width: v[2], height: v[3]) : nil }
+        let below = call.getString("below"), object = call.getString("object"), above = call.getString("above"), big = call.getString("big")
+        let objectAt = box("objectAt"), bigAt = box("bigAt"), page = box("page"), cam = list(o["cam"])
+        var c = ABAIObjectLift.Config()
+        c.id = id; c.cw = num("cw", 1); c.ch = num("ch", 1); c.cx = num("cx"); c.cy = num("cy"); c.w = num("w", 1); c.h = num("h", 1); c.rot = num("rot")
+        let ink = list(o["ink"]); if ink.count == 4 { c.ink = ink }
+        let n = o["lines"] as? [String: Any] ?? [:]
+        c.lines = .init(cw: c.cw, ch: c.ch, xs: list(n["xs"]), ys: list(n["ys"]), seamXs: list(n["seamXs"]), seamYs: list(n["seamYs"]), midXs: list(n["midXs"]), midYs: list(n["midYs"]))
+        c.mates = (o["mates"] as? [Any])?.map { list($0) } ?? []
+        c.snap = call.getBool("snap") ?? true; c.kMin = num("kMin", 0.15); c.kMax = num("kMax", 8); c.redraw = call.getBool("redraw") ?? false
+        if let path = call.getString("live") {   // 縮放途中重畫好的那張
+            let at = box("liveAt"), k = num("liveK"), rot = num("liveRot"), stretch = (o["liveStretch"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.doubleValue }
+            DispatchQueue.global(qos: .userInteractive).async { let img = Self.picture(path); DispatchQueue.main.async { self.lift.redrawn(img.flatMap { i in at.map { .init(image: i, at: $0) } }, k: k, rot: rot, id: id, stretch: stretch); call.resolve(["ok": img != nil]) } }
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let imgBelow = Self.picture(below), imgObject = Self.picture(object), imgAbove = Self.picture(above), imgBig = Self.picture(big)
+            var home: CGRect? = nil, small: CGImage? = nil
+            if let r = page, cam.count == 5, cam[0] > 0 {
+                let m = Cam(on: true, rest: true, k: cam[0], tx: cam[1], ty: cam[2], cx: cam[3], cy: cam[4], w: 1, h: 1, maxK: 6)
+                let q = r.applying(Self.camAffine(m.k, m.tx, m.ty, m).inverted()); home = q
+                small = imgBelow.flatMap { ABAICollageLayerView.screenSized($0, q) }
+            }
+            DispatchQueue.main.async {
+                func no(_ why: String) { self.stat("liftNo_" + why); call.resolve(["ok": false, "why": why]) }
+                guard let v = self.view else { no("view"); return }
+                if let b = imgBig, let at = bigAt { if !self.lift.active { self.lift.sharpen(.init(image: b, at: at), id: id) }; call.resolve(["ok": self.lift.cfg.id == id]); return }
+                guard !self.lift.active, self.gesture == nil, self.spring == nil, self.slide == nil else { no("busy"); return }
+                if below != nil && imgBelow == nil || object != nil && (imgObject == nil || objectAt == nil) || !(above ?? "").isEmpty && imgAbove == nil { no("file"); return }
+                if below == nil && !self.lift.attached || object == nil && self.lift.cfg.id != id { no("missing"); return }
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                if v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+                if let img = imgBelow, let q = home { v.setOverlayImages(img, small); v.overlayLayer.frame = ABAICollageLayerView.onPixels(q); v.overlayHome = q; v.placeOverlay(v.shownCanvas) }
+                self.lift.attach(to: v.overlayLayer); v.onOverlayPlaced = { [weak self] in self?.lift.layout() }
+                self.lift.update(c, object: imgObject.flatMap { p in objectAt.map { .init(image: p, at: $0) } }, above: above == nil ? .none : .some(imgAbove))
+                CATransaction.commit()
+                v.overlayGen = gen; self.stat("liftIn"); self.snapTap.prepare()
+                call.resolve(["ok": true])
+            }
+        }
+    }
+    /// 網頁確認：現在按著的手指是在動選中的物件
+    @objc func liftGrab(_ call: CAPPluginCall) {
+        let gen = call.getInt("gen") ?? 0, id = call.getString("id") ?? "", grip = ABAIObjectGesture.grip(call.getObject("grip"))
+        DispatchQueue.main.async {
+            guard let v = self.view, self.lift.cfg.id == id, v.overlayGen == gen, !v.overlayLayer.isHidden, !self.lift.active, self.gesture == nil, self.spring == nil, self.slide == nil else { self.stat("grabNo"); call.resolve(["ok": false]); return }
+            let ids = self.touchOrder.filter { self.touchPts[$0] != nil }
+            let ok = self.lift.grab(grip: grip, starts: ids.map { self.touchFrom[$0] ?? self.touchPts[$0]! }, now: ids.map { self.touchPts[$0]! })
+            self.stat(ok ? "grab" : "grabLate"); call.resolve(["ok": ok])
+        }
+    }
+    /// 按著不動變成「長按互換照片」：手指接下來拖的是縮圖，不是這個物件 → 停在現在的位置
+    @objc func liftDrop(_ call: CAPPluginCall) { DispatchQueue.main.async { self.lift.cancel(); call.resolve() } }
+    /// 專業測試：讓按著的手指在原生這邊照螢幕更新率走一段（from／to＝[x,y] 或 [x1,y1,x2,y2]），回報每一格的時間與誤差
+    @objc func liftDrive(_ call: CAPPluginCall) {
+        func pts(_ k: String) -> [CGPoint] { let v = (call.options?[k] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []; return stride(from: 0, to: v.count - 1, by: 2).map { CGPoint(x: v[$0], y: v[$0 + 1]) } }
+        let a = pts("from"), b = pts("to"), ms = call.getDouble("ms") ?? 800
+        DispatchQueue.main.async {
+            guard self.lift.active, !a.isEmpty, a.count == b.count else { call.resolve(["ok": false, "why": self.lift.active ? "點數不對" : "沒有接手"]); return }
+            self.lift.drive = .init(from: a, to: b, ms: ms, done: { r in
+                for (i, k) in self.touchOrder.enumerated() where i < b.count { self.touchPts[k] = b[i] }
+                var q = r; if q["ok"] == nil { q["ok"] = true }; call.resolve(q)
+            })
+        }
+    }
+    @objc func liftStat(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { var r = self.lift.stat; r["gen"] = self.view?.overlayGen ?? 0; r["shown"] = self.view.map { !$0.overlayLayer.isHidden } ?? false; call.resolve(r) }
     }
     /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）。以前每次捏合開始和結束都換一次手：
        網頁那層和原生這張有 1～3 格同時在畫面上，半透明的遮罩、陰影疊兩次＝閃一下。
@@ -2399,16 +2645,17 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var ovWant = false, ovSeq = 0
     private var themeObs: NSKeyValueObservation?
     /// 主題色代碼：#010203＝原生這張顯示；其他＝網頁那層顯示
-    private static func themeSaysNative(_ c: UIColor?) -> Bool {
+    private static func themeSaysNative(_ c: UIColor?, _ blue: Int = 3) -> Bool {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard let c = c, c.getRed(&r, green: &g, blue: &b, alpha: &a) else { return false }
-        return Int((r * 255).rounded()) == 1 && Int((g * 255).rounded()) == 2 && Int((b * 255).rounded()) == 3
+        return Int((r * 255).rounded()) == 1 && Int((g * 255).rounded()) == 2 && Int((b * 255).rounded()) == blue
     }
     private func watchTheme(_ web: WKWebView) {
         guard themeObs == nil else { return }
         themeObs = web.observe(\.themeColor, options: [.new]) { [weak self] w, _ in
             guard let self = self else { return }
-            self.setOverlay(Self.themeSaysNative(w.themeColor), "ovTheme")
+            let c = w.themeColor; self.setOverlay(Self.themeSaysNative(c), "ovTheme")
+            let on = Self.themeSaysNative(c, 4); if let v = self.view, v.veiled != on { v.setVeil(on); self.stat(v.veiled ? "veilOn" : "veilOff") }
         }
     }
     private func setOverlay(_ on: Bool, _ why: String) {
@@ -2420,6 +2667,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
            它就是最外層的，commit 當下就送去上屏，網頁那層晚一步才到 → 中間空一格。
            所以不自己開交易：改動併進這一輪主執行緒的交易，跟網頁的圖層同一次送出（這一層的隱含動畫已經用 actions 關掉） */
         if show, v.overlayLayer.superlayer !== v.layer { v.layer.addSublayer(v.overlayLayer) }
+        if !show { lift.cancel() }
         v.overlayLayer.isHidden = !show
         v.placeOverlay(v.shownCanvas)
         stat(why)
@@ -2445,7 +2693,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
        網頁那層（遮罩、圖案、文字）跑網頁的動畫、照片由原生每格重畫；網頁正忙著換面板，動畫晚開始、照片先走，每個東西就對不上。
        現在整張拼圖（照片＋上層圖）在同一個圖層裡，過場只動這一個圖層（跟兩指縮放同一套）→ 任何一格都不可能錯開。
        上層圖還沒換成原生顯示之前先停在起點，換好的那一格才開始動 */
-    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var begin: CFTimeInterval? = nil
+    struct Slide { let id: Int; var from: CGRect; let dur: CFTimeInterval; let x1, y1, x2, y2: Double; var now = false; var begin: CFTimeInterval? = nil
         /// cubic-bezier：解 x(u)=t 再取 y(u)（跟網頁原本的過場同一條曲線）
         func ease(_ t: Double) -> Double {
             if t <= 0 { return 0 }; if t >= 1 { return 1 }
@@ -2474,11 +2722,17 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private func takeSlide(_ m: Slide, _ v: ABAICollageLayerView) {
         var s = m
         /* 上一段還沒跑完又切頁：從螢幕上現在的位置接著走 */
-        if let old = slide, let r = v.sceneRect { s.from = slideRect(old, r); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
+        if let old = slide, let r = v.sceneRect {
+            /* 專業測試：接手的那一刻，螢幕上真正的位置跟新的起點差幾點（要是 0 才沒有瞬移） */
+            if old.begin != nil, let f = v.shownCanvas, let p = v.layer.presentation() {
+                let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY), a = p.affineTransform(), at = slideRect(old, r)
+                stat("slideTurn"); stat("slideJump", Double(Swift.max(abs(c.x + (f.minX - c.x) * a.a + a.tx - at.minX), abs(c.y + (f.minY - c.y) * a.d + a.ty - at.minY))), max: true)
+            }
+            s.from = slideRect(old, r); s.begin = nil; stopSlide(); slideDone(old.id, "next") }
         gesture = nil; spring?.invalidate(); spring = nil; springFinish = nil; awaitJS = nil
         v.hideCover(); v.coverNext = false; v.onSwapped?(); v.onSwapped = nil
         slide = s; stat("slides")
-        if !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
+        if s.now || !v.overlayLayer.isHidden && v.overlayLayer.contents != nil { DispatchQueue.main.async { [weak self] in self?.runSlide() } }
         /* 上層圖一直沒來（不該發生）：1 秒後直接到定位，畫面不會卡在起點 */
         let id = s.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in if let w = self?.slide, w.id == id, w.begin == nil { self?.finishSlide("timeout") } }
@@ -2492,7 +2746,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
         v.applyCompositor(from: v.shownCanvas, to: v.shownCanvas)
         if v.slideRun != nil { stat("slideRuns") }
         let id = s.id
-        notifyListeners("slideBegin", data: ["id": id])   // 真的開始滑了：網頁上要跟著走的按鈕這一刻才動
+        notifyListeners("slideBegin", data: ["id": id, "at": Date().timeIntervalSince1970 * 1000])   // 真的開始滑了：網頁上要跟著走的按鈕這一刻才動
         /* 專業測試：走到一半時，系統動畫算出來的位置跟該在的位置差幾點 */
         DispatchQueue.main.asyncAfter(deadline: .now() + s.dur / 2) { [weak self] in
             guard let self = self, let w = self.slide, w.id == id, let v = self.view, let to = v.sceneRect, let f = v.shownCanvas, let p = v.layer.presentation() else { return }
@@ -2666,7 +2920,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func gestureStat(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             var r: [String: Any] = self.gStat; r["active"] = self.gesture != nil; r["holding"] = self.view?.gestureScene != nil
-            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn
+            r["on"] = self.camCfg?.on ?? false; r["hasBase"] = self.scene0 != nil; r["spring"] = self.spring != nil; r["camK"] = Double(self.camNow.k); r["fit"] = self.fitOn; r["veiled"] = self.view?.veiled ?? false
             if let v = self.view { r["draw"] = "手上第 \(v.generation) 版、畫好=\(v.lastDrawReady)、等著畫=\(v.drawQueued)、在途=\(v.inFlight)、整體特效=\(v.series != nil ? "直接算" : v.spatial != nil ? "光暈層" : "沒有")\(v.spatialPending ? "（\(self.spatialWhy)，試了 \(self.spatialRetry) 次）" : "")" }
             self.gStat = [:]; call.resolve(r)
         }
@@ -2678,6 +2932,7 @@ public class NativeCollageLayerPlugin: CAPPlugin, CAPBridgedPlugin {
             if let v = self.view { CATransaction.begin(); CATransaction.setDisableActions(true); v.backdropImg.contents = nil; v.backdropBox.removeFromSuperlayer(); CATransaction.commit(); v.backdropSig = ""; v.backdropPlaces = [:]; v.backdropFresh = false }   // 底圖跟著原生層一起拿掉
             self.spatialKey = ""; self.spatialKind = ""; self.work = nil; self.spatialMsg = nil; self.themeObs?.invalidate(); self.themeObs = nil
             if let s = self.slide { self.stopSlide(); self.slideDone(s.id, "hide") }
+            self.lift.detach(); self.morphing.drop()
             self.view?.removeFromSuperview()
             self.view = nil
             if let t = self.touchRec { t.view?.removeGestureRecognizer(t); self.touchRec = nil }
@@ -2710,7 +2965,11 @@ final class MainGapProbe: NSObject {
     static func note(_ what: String, _ t0: CFTimeInterval) {
         let ms = (CACurrentMediaTime() - t0) * 1000
         if ms > 12, slow.count < 40 { slow.append("\(what) \(Int(ms))ms") }
+        if ms > 1 { if work.count > 200 { work.removeFirst(100) }; work.append((t0, what, ms)) }
     }
+    /// 主執行緒上做過的事（1 毫秒以上），給「哪一格慢了、當時在做什麼」對照用
+    private static var work: [(t: CFTimeInterval, what: String, ms: Double)] = []
+    func since(_ t: CFTimeInterval) -> [String] { Self.work.filter { $0.t >= t }.map { "\(Int(($0.t - t) * 1000)):\($0.what) \(String(format: "%.1f", $0.ms))" } }
     func takeSlow() -> [String] { let s = Self.slow; Self.slow = []; return s }
     func take() -> [Double] {
         if !Thread.isMainThread { return DispatchQueue.main.sync { take() } }

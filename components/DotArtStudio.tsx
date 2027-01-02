@@ -1,10 +1,18 @@
+import {TOOL_HEADER_SAVE_CLASS} from '../utils/nativeToolSave';
+import {usePictureOutput} from '../utils/pictureOutput';
 /* 點陣文字：照片轉成可以複製貼上的點字圖案（演算法見 utils/dotArt）
    版面跟美顏同一套：上面成品（黑底白點、即時更新、可以用手指畫點／擦點），
    預覽下緣懸空放換照片、線稿／陰影、反轉；下面一塊滑桿和一排工具；右上角複製、儲存成圖片。 */
+import { qaExpose } from '../utils/qaExpose';
+import { ZoomDriver } from '../utils/zoomDriver';
+import { useNativeOver } from '../utils/nativeOver';
+import { openGlassMenu, tell } from '../utils/nativeGlass';
+import { DotZoomGL, GLOW_UNIT, glowReach, type DotView } from '../utils/dotZoomGL';
 import { dropImgOnUnmount } from '../utils/imgRelease';
+import { CH, DOT, SPACE_MIN, SPACE_MAX, layoutFor, toAxis, type Layout } from '../utils/dotLayout';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, Copy, Check, Plus } from 'lucide-react';
+import { ChevronLeft, Copy, Check, Eraser, Paintbrush } from 'lucide-react';
 import { Icon } from './Icon';
 import { Glyph } from './Glyph';
 import { SaveButton } from './SaveButton';
@@ -15,21 +23,22 @@ import { useStandaloneToolViewport, standaloneToolViewportCSS } from '../utils/u
 import { DOT_ART_DEFAULTS, DOT_ART_SHADE_THRESHOLD, DotArtSession, prepareDotArtImage, warmLineArtModel, releaseDotArtWorkers, type DotArtFrame, type DotArtSettings, curveT, CURVE_N } from '../utils/dotArt';
 
 type Kind = 'line' | 'shade';
-type ToolId = 'width' | 'threshold' | 'lines' | 'spacing' | 'glow' | 'draw' | 'erase';
+type ToolId = 'width' | 'threshold' | 'lines' | 'group' | 'spacing' | 'glow' | 'draw';
 interface ToolDef { id: ToolId; label: string; glyph: React.ReactNode; min: number; max: number }
-/* 數量＝橫向幾個字（越多點越多、越細）；輪廓＝照片裡的輪廓線描出多少；間距＝點幾個一組排。
-   圖示沿用其他功能的同名工具：數量＝特效的「數量」、間距＝多格拼圖描邊的「間距」、明暗＝調節的亮度、
-   筆刷＝人像修容、擦除＝遮色片的擦除；輪廓用空心星星；發光＝一顆亮點加兩圈光暈 */
+/* 密度＝橫向幾個字（越多點越多、越細）；輪廓＝照片裡的輪廓線描出多少；數量＝點幾個一組排；間距＝點跟點之間空多少（1＝原本）。
+   圖示沿用其他功能的同名工具：間距＝多格拼圖描邊的「間距」、明暗＝調節的亮度、筆刷＝人像修容；
+   輪廓用空心星星；發光＝一顆亮點加兩圈光暈；數量＝框起來的一組點。
+   擦除跟筆刷同一頁：滑桿左邊那顆按鈕切換，圖示跟創意拼圖的畫筆／橡皮擦一樣 */
 const TOOLS: ToolDef[] = [
-  { id: 'width', label: '數量', glyph: <Icon name="apps" className="text-xl" />, min: 0, max: 100 },
+  { id: 'width', label: '密度', glyph: <Icon name="apps" className="text-xl" />, min: 0, max: 100 },
   { id: 'threshold', label: '明暗', glyph: <Icon name="light_mode" className="text-xl" />, min: 0, max: 100 },
   { id: 'lines', label: '輪廓', glyph: <Icon name="star_outline" className="text-xl" />, min: 0, max: 20 },
-  { id: 'spacing', label: '間距', glyph: <Glyph k="gap" size={20} />, min: 1, max: 8 },
+  { id: 'group', label: '數量', glyph: <Glyph k="group" size={20} />, min: 1, max: 8 },
+  { id: 'spacing', label: '間距', glyph: <Glyph k="gap" size={20} />, min: SPACE_MIN, max: SPACE_MAX },
   { id: 'glow', label: '發光', glyph: <Icon name="dot_glow" className="text-xl" />, min: 0, max: 100 },
   { id: 'draw', label: '筆刷', glyph: <Icon name="brush" className="text-xl" />, min: 1, max: 8 },
-  { id: 'erase', label: '擦除', glyph: <Glyph k="erase" size={20} />, min: 1, max: 8 },
 ];
-/** 數量滑桿看起來是 0～100，實際是 40～100 個字（0 → 40 字、100 → 100 字；40 字＝舊版滑桿的 25） */
+/** 密度滑桿看起來是 0～100，實際是 40～100 個字（0 → 40 字、100 → 100 字；40 字＝舊版滑桿的 25） */
 const WIDTH_MIN = 40, WIDTH_MAX = 100;
 const widthOf = (v: number) => Math.round(WIDTH_MIN + (WIDTH_MAX - WIDTH_MIN) * Math.round(v) / 100);
 const sliderOfWidth = (w: number) => (w - WIDTH_MIN) / (WIDTH_MAX - WIDTH_MIN) * 100;
@@ -78,41 +87,10 @@ const tOfPos = (c: Float32Array | null, p: number) => {
 const POS = [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2], [0, 3], [1, 3]];
 const BIT_AT = [[0, 3], [1, 4], [2, 5], [6, 7]];   // [列][欄] → 位元
 
-/* 點的排法照參考網站實際顯示的樣子量出來：一個字寬 1、高 1.532；點是方的，邊長 0.19 個字寬。
-   點會「幾個一組」排：組內靠近、組與組之間空多一點（網站是橫向 2 個一組、直向 4 個一組）。
-   組數可以調；組內：組間的距離比固定（橫向 9.5:14、直向 8:12，都是從網站量的），平均點距不變，
-   所以整張大小、比例不會因為調間距而改變。 */
-const CH = 1.532, DOT = 0.19;
 /** 預覽下緣懸空那一排（換照片／線稿陰影／反轉）佔的高度：點陣畫在它上面，手指畫點時不會被按鈕擋到 */
 const BOTTOM_ROW = 68;
-const RX = 9.5 / 14, RY = 8 / 12;
-/** 平均點距（字寬）：橫向一個字 2 點、直向一個字高 4 點；筆刷半徑以兩者的幾何平均當一格 */
-const PITCH_X = 0.5, PITCH_Y = CH / 4, PITCH = Math.sqrt(PITCH_X * PITCH_Y);
 /** 筆刷半徑（點距）：跟著滑桿連續變（不取整數），調大小時中間的圈平滑地變大變小 */
 const brushRad = (v: number) => Math.max(0.5, v - 0.5);
-/** 一個方向上每個點的中心位置（以字寬／字高為單位）。n＝點數、cells＝格數、per＝每格幾點、g＝幾點一組、phase＝分組起點 */
-const axis = (n: number, cells: number, per: number, g: number, r: number, phase: number) => {
-  const p = 1 / per, sIn = g * p / (g - 1 + 1 / r), extra = sIn / r - sIn, pos = new Float64Array(n);
-  for (let i = 0; i < n; i++) pos[i] = i * sIn + Math.floor((i + phase) / g) * extra - Math.floor(phase / g) * extra;
-  const off = (cells - (n > 1 ? pos[n - 1] : 0)) / 2;
-  for (let i = 0; i < n; i++) pos[i] += off;
-  return { pos, minStep: g > 1 ? sIn : p };
-};
-/* 橫向的組以「字和字的交界」為中心（網站 2 個一組時是相鄰兩個字的欄靠在一起）；直向的組對齊每個字 */
-const layoutFor = (W: number, H: number, gx: number, gy: number) => ({
-  x: axis(W, W / 2, 2, gx, RX, Math.floor(gx / 2)),
-  y: axis(H, H / 4, 4, gy, RY, 0),
-});
-type Layout = ReturnType<typeof layoutFor>;
-/** 手指位置（字寬／字高為單位）→ 連續的點座標（點中心在 i＋0.5），點距不平均也對得準 */
-const toAxis = (u: number, pos: Float64Array) => {
-  const n = pos.length; if (n < 2) return 0.5;
-  let lo = 0, hi = n - 1;
-  if (u <= pos[0]) return 0.5 + (u - pos[0]) / (pos[1] - pos[0]);
-  if (u >= pos[n - 1]) return n - 0.5 + (u - pos[n - 1]) / (pos[n - 1] - pos[n - 2]);
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pos[m] <= u) lo = m; else hi = m; }
-  return lo + 0.5 + (u - pos[lo]) / (pos[hi] - pos[lo]);
-};
 
 /** 整張照片的點陣（W＝字數×2、H＝列數×4），1＝有點 */
 interface Bits { W: number; H: number; d: Uint8Array }
@@ -149,152 +127,45 @@ const bitsToText = (b: Bits): { text: string; x0: number; y0: number; cols: numb
   }
   return { text: rows.join('\n'), x0, y0, cols: x1 - x0 + 1, rows: y1 - y0 + 1 };
 };
-/** 一個點多大：永遠跟著字寬。以前預覽最小畫 0.6，很長的直圖（字寬不到 3）點會比存出來的粗好幾倍（12/25） */
-const dotSize = (cw: number) => cw * DOT;
-/** 把點陣畫上去（ox, oy 是畫布上原點的位置、cw/ch 是一個字的寬高） */
-const drawDots = (g: CanvasRenderingContext2D, b: Bits, L: Layout, cw: number, ch: number, ox: number, oy: number, x0 = 0, y0 = 0, x1 = b.W, y1 = b.H) => {
-  const sz = dotSize(cw), h = sz / 2, px = L.x.pos, py = L.y.pos;
-  for (let y = y0; y < y1; y++) {
-    const row = y * b.W, cy = oy + py[y] * ch - h;
-    for (let x = x0; x < x1; x++) if (b.d[row + x]) g.rect(ox + px[x] * cw - h, cy, sz, sz);
-  }
+/** 圓點的直徑：面積跟以前的方點（邊長 L.dot 個字寬）一樣大，改成圓的整張不會變暗；永遠跟著字寬 */
+const dotSize = (cw: number, L: Layout) => cw * L.dot * 2 / Math.sqrt(Math.PI);
+/* ── 畫點、畫光（utils/dotZoomGL）：畫面、放大、存檔都是它畫的，看到的跟存出來的一樣。
+   一張離屏的顯示卡畫布畫好再抄到要的那張；一張裝不下（存檔）就分成幾塊，記憶體不會一次吃很多 ── */
+const painter: { gl: DotZoomGL | null; bits: Uint8Array | null } = { gl: null, bits: null };
+const dropPainter = () => { painter.gl?.dispose(); painter.gl = null; painter.bits = null; };
+/** 顯示卡不能用時的備援：同樣的圓點、同樣三層光（貼圖就是這樣畫的），用一般畫布 */
+const paintPlain = (g: CanvasRenderingContext2D, b: Bits, v: DotView) => {
+  const r = v.d / 2, c = document.createElement('canvas'); c.width = v.w; c.height = v.h; const q = c.getContext('2d')!; q.fillStyle = '#fff'; q.beginPath();
+  for (let y = 0; y < b.H; y++) for (let x = 0; x < b.W; x++) if (b.d[y * b.W + x]) { const X = v.ox + v.px[x] * v.cw, Y = v.oy + v.py[y] * v.ch; q.moveTo(X + r, Y); q.arc(X, Y, r, 0, 7); }
+  q.fill(); g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
+  if (v.mode !== 'dots' && v.glow > 0) { const far = v.w + v.h; g.shadowColor = '#fff'; g.shadowOffsetX = far; for (const k of [1, 2, 3]) { g.shadowBlur = 2 * k * GLOW_UNIT * v.glow * v.d; g.drawImage(c, -far, 0); } g.shadowColor = 'transparent'; g.shadowBlur = g.shadowOffsetX = 0; }
+  if (v.mode !== 'glow') g.drawImage(c, 0, 0); g.restore(); c.width = c.height = 0;
 };
-
-/* ── 發光：直接從「哪些點亮著」算出光暈，不去縮放畫好的圖 ──
-   不把畫好的點一層層縮小再放大：很快，但放大時是一格一格的直線內插，近看光暈邊緣有一圈圈斷層。
-   現在：
-     1. 每個亮點的面積分到一張細格子上（每格 1/4 個字寬，用小數精確分配到相鄰四格）；
-     2. 用三種大小的高斯模糊（0.3、0.6、1.2 個字寬）疊成光暈：近的亮、遠的淡，跟真的光一樣一路漸淡；
-     3. 亮度用「1 − e^(−x)」平滑收頂（密的地方不會硬切成一片白）；
-     4. 轉成 8 位元時加一點點雜訊（dither），最暗那一段不會出現一階一階的色帶。
-   全部是小格子上的加減（幾十萬格），手機上幾毫秒；光暈大小跟著字寬走，預覽與存出來的圖看起來一樣。
-   滑桿只改這一層的透明度，不用重算。最大值＝最早版本的 72%（滑桿照樣是 0～100）。 */
-const GLOW_CELL = 0.25;          // 格子大小（字寬）
-const GLOW_PAD = 4;              // 四周多留幾個字寬（光暈最外圈約 3 個標準差，不會被切掉）
-const GLOW_SIGMAS = [0.3, 0.6, 1.2]; // 三層光暈的大小（字寬）
-const GLOW_WEIGHTS = [0.5, 0.3, 0.2];
-const GLOW_GAIN = 12;            // 點很細，平均下來很淡，先放大再平滑收頂
-const GLOW_MAX = 0.72;      // 滑桿拉滿＝最早版本的 72（滑桿照樣顯示 0～100）
-/** 三次方塊模糊 ≈ 高斯：每次的半徑 */
-const boxRadii = (sigma: number) => {
-  const n = 3, wIdeal = Math.sqrt(12 * sigma * sigma / n + 1);
-  let wl = Math.floor(wIdeal); if (wl % 2 === 0) wl--;
-  const wu = wl + 2, m = Math.round((12 * sigma * sigma - n * wl * wl - 4 * n * wl - 3 * n) / (-4 * wl - 4));
-  return [0, 1, 2].map(i => ((i < m ? wl : wu) - 1) / 2);
-};
-/** 橫向方塊模糊（滑動總和，界外當 0） */
-const boxH = (src: Float32Array, dst: Float32Array, W: number, H: number, r: number) => {
-  const inv = 1 / (2 * r + 1);
-  for (let y = 0, o = 0; y < H; y++, o += W) {
-    let acc = 0;
-    for (let i = 0; i <= r && i < W; i++) acc += src[o + i];
-    for (let i = 0; i < W; i++) {
-      dst[o + i] = acc * inv;
-      if (i + r + 1 < W) acc += src[o + i + r + 1];
-      if (i - r >= 0) acc -= src[o + i - r];
+/** fresh＝點有改過，要重新送進顯示卡 */
+const paintDots = (out: HTMLCanvasElement, b: Bits, v: DotView, fresh = false) => {
+  if (out.width !== v.w || out.height !== v.h) { out.width = v.w; out.height = v.h; }
+  const g = out.getContext('2d')!;
+  for (let turn = 0; turn < 2; turn++) {   // 顯示卡的內容被系統收走過：重開一張再畫一次
+    if (painter.gl?.lost) dropPainter();
+    const gl = painter.gl ??= DotZoomGL.create(document.createElement('canvas')); if (!gl) break;
+    if (fresh || painter.bits !== b.d) { gl.bits(b.d, b.W, b.H); painter.bits = b.d; }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, v.w, v.h); let ok = true;
+    for (let y = 0; ok && y < v.h; y += gl.max) for (let x = 0; ok && x < v.w; x += gl.max) {
+      const w = Math.min(gl.max, v.w - x), h = Math.min(gl.max, v.h - y);
+      ok = gl.draw({ ...v, w, h, ox: v.ox - x, oy: v.oy - y }, true); if (ok) g.drawImage(gl.canvas, 0, 0, w, h, x, y, w, h);
     }
+    if (ok && !gl.lost) return; dropPainter();
   }
-};
-/** 縱向方塊模糊：一整列一整列加減（記憶體連續，比一行一行跳著讀快很多） */
-const boxV = (src: Float32Array, dst: Float32Array, W: number, H: number, r: number, acc: Float32Array) => {
-  const inv = 1 / (2 * r + 1);
-  acc.fill(0, 0, W);
-  for (let y = 0; y <= r && y < H; y++) { const o = y * W; for (let x = 0; x < W; x++) acc[x] += src[o + x]; }
-  for (let y = 0; y < H; y++) {
-    const o = y * W;
-    for (let x = 0; x < W; x++) dst[o + x] = acc[x] * inv;
-    if (y + r + 1 < H) { const q = (y + r + 1) * W; for (let x = 0; x < W; x++) acc[x] += src[q + x]; }
-    if (y - r >= 0) { const q = (y - r) * W; for (let x = 0; x < W; x++) acc[x] -= src[q + x]; }
-  }
-};
-const gaussInPlace = (a: Float32Array, tmp: Float32Array, W: number, H: number, sigma: number, acc: Float32Array) => {
-  for (const r of boxRadii(sigma)) { if (r <= 0) continue; boxH(a, tmp, W, H, r); boxV(tmp, a, W, H, r, acc); }
-};
-/** 縮成一半（2×2 平均，總光量不變） */
-const half = (src: Float32Array, W: number, H: number, dst: Float32Array) => {
-  const w = W >> 1, h = H >> 1;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = 2 * y * W + 2 * x;
-    dst[y * w + x] = 0.25 * (src[i] + src[i + 1] + src[i + W] + src[i + W + 1]);
-  }
-  return { w, h };
-};
-/** 小格子的值用雙線性內插放大 f 倍，乘上 k 加進 dst（格子中心對齊） */
-const addUp = (src: Float32Array, w: number, h: number, f: number, dst: Float32Array, W: number, H: number, k: number) => {
-  for (let y = 0; y < H; y++) {
-    const fy = Math.min(h - 1, Math.max(0, (y + 0.5) / f - 0.5)), y0 = Math.min(h - 2, Math.floor(fy)), ty = fy - y0;
-    const r0 = Math.max(0, y0) * w, r1 = Math.min(h - 1, y0 + 1) * w, o = y * W;
-    for (let x = 0; x < W; x++) {
-      const fx = Math.min(w - 1, Math.max(0, (x + 0.5) / f - 0.5)), x0 = Math.min(w - 2, Math.floor(fx)), tx = fx - x0;
-      const a = src[r0 + x0], b = src[r0 + x0 + 1], c = src[r1 + x0], d = src[r1 + x0 + 1];
-      dst[o + x] += k * ((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
-    }
-  }
-};
-/** 平滑收頂 255·(1 − e^(−GAIN·x)) 先算成表（中間線性內插，誤差遠小於 1/255） */
-const GLOW_LUT_N = 2048, GLOW_LUT_K = GLOW_LUT_N / (8 / GLOW_GAIN);
-const GLOW_LUT = Float32Array.from({ length: GLOW_LUT_N }, (_, k) => 255 * (1 - Math.exp(-GLOW_GAIN * k / GLOW_LUT_K)));
-/** 光暈用的暫存（每次大小一樣就沿用，畫點時每一格都要算一次，不用一直配新的記憶體）。
-    雜訊是固定的（每次一樣，畫點時光暈不會閃） */
-let glowMem: { n: number; base: Float32Array; field: Float32Array; tmp: Float32Array; m1: Float32Array; m2: Float32Array; acc: Float32Array; noise: Float32Array; img: ImageData | null } | null = null;
-const glowBuf = (n: number, W: number) => {
-  if (!glowMem || glowMem.n !== n || glowMem.acc.length < W) {
-    const noise = new Float32Array(n); let seed = 12345;
-    for (let i = 0; i < n; i++) { seed = (seed * 1103515245 + 12345) >>> 0; noise[i] = seed / 4294967296 - 0.5; }
-    glowMem = { n, base: new Float32Array(n), field: new Float32Array(n), tmp: new Float32Array(n), m1: new Float32Array(n >> 2), m2: new Float32Array(n >> 4), acc: new Float32Array(W), noise, img: null };
-  }
-  return glowMem;
-};
-/** 算光暈：回傳一張小畫布（白色、透明度＝光的強度）和它對應的位置（以字寬為單位，含四周 GLOW_PAD） */
-const glowField = (b: Bits, L: Layout, out?: HTMLCanvasElement) => {
-  const C = b.W / 2, R = b.H / 4, g = GLOW_CELL;
-  const W = Math.ceil((C + 2 * GLOW_PAD) / g), H = Math.ceil((R * CH + 2 * GLOW_PAD) / g), n = W * H;
-  const buf = glowBuf(n, W), base = buf.base, field = buf.field, tmp = buf.tmp, acc = buf.acc;
-  base.fill(0); field.fill(0);
-  const area = DOT * DOT / (g * g), px = L.x.pos, py = L.y.pos;
-  for (let y = 0; y < b.H; y++) {
-    const fy = (py[y] * CH + GLOW_PAD) / g - 0.5, y0 = Math.floor(fy), ty = fy - y0, row = y * b.W;
-    if (y0 < 0 || y0 + 1 >= H) continue;
-    for (let x = 0; x < b.W; x++) {
-      if (!b.d[row + x]) continue;
-      const fx = (px[x] + GLOW_PAD) / g - 0.5, x0 = Math.floor(fx), tx = fx - x0;
-      if (x0 < 0 || x0 + 1 >= W) continue;
-      const i = y0 * W + x0;
-      base[i] += area * (1 - tx) * (1 - ty); base[i + 1] += area * tx * (1 - ty);
-      base[i + W] += area * (1 - tx) * ty; base[i + W + 1] += area * tx * ty;
-    }
-  }
-  /* 三層光暈：小的兩層在細格子上接著模糊（中的從小的再模糊上去）；最大那層先縮成 1/2 的格子再模糊
-     （大的光暈本來就很柔，放在粗一點的格子上算結果幾乎一樣，但快很多），最後雙線性放大加回細格子 */
-  const [s0, s1, s2] = GLOW_SIGMAS.map(x => x / g), [w0, w1, w2] = GLOW_WEIGHTS;
-  const A = half(base, W, H, buf.m1);                 // 1/2 格子（模糊前先留一份原始的）
-  gaussInPlace(buf.m1, tmp, A.w, A.h, Math.sqrt(Math.max(0, (s2 / 2) ** 2 - 0.25)), acc);
-  gaussInPlace(base, tmp, W, H, s0, acc);
-  for (let i = 0; i < n; i++) field[i] = w0 * base[i];
-  gaussInPlace(base, tmp, W, H, Math.sqrt(s1 * s1 - s0 * s0), acc);
-  for (let i = 0; i < n; i++) field[i] += w1 * base[i];
-  addUp(buf.m1, A.w, A.h, 2, field, W, H, w2);
-  const c = out || document.createElement('canvas');
-  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
-  const gc = c.getContext('2d')!;
-  if (!buf.img || buf.img.width !== W || buf.img.height !== H) { buf.img = gc.createImageData(W, H); buf.img.data.fill(255); }
-  const d = buf.img.data, noise = buf.noise;
-  for (let i = 0, j = 3; i < n; i++, j += 4) {
-    const v = field[i] * GLOW_LUT_K, k = v | 0;
-    const a = (k >= GLOW_LUT_N - 1 ? 255 : GLOW_LUT[k] + (GLOW_LUT[k + 1] - GLOW_LUT[k]) * (v - k)) + noise[i];
-    d[j] = a <= 0 ? 0 : a >= 255 ? 255 : (a + 0.5) | 0;
-  }
-  gc.putImageData(buf.img, 0, 0);
-  return { c, cell: g, pad: GLOW_PAD };
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, v.w, v.h); paintPlain(g, b, v);
 };
 
 /** 一筆畫改到哪些點：位置、改之前、改之後（復原／重做只記差異，不用每筆存一整張） */
 interface Step { key: string; idx: number[]; before: number[]; after: number[]; set?: undefined }
-/** 滑桿的一步：調之前、調之後的所有滑桿值（數量、明暗、輪廓、間距、發光），連在哪一種（線稿／陰影）調的也記著 */
-interface Snap { kind: Kind; raw: Record<Kind, DotArtSettings>; gap: { x: number; y: number }; glow: number }
+/** 滑桿的一步：調之前、調之後的所有滑桿值（密度、明暗、輪廓、數量、間距、發光），連在哪一種（線稿／陰影）調的也記著 */
+interface Snap { kind: Kind; raw: Record<Kind, DotArtSettings>; gap: { x: number; y: number }; space: { x: number; y: number }; glow: number }
 interface SetStep { set: true; before: Snap; after: Snap }
 type HistStep = Step | SetStep;
-const sameSnap = (a: Snap, b: Snap) => a.glow === b.glow && a.gap.x === b.gap.x && a.gap.y === b.gap.y &&
+const sameSnap = (a: Snap, b: Snap) => a.glow === b.glow && a.gap.x === b.gap.x && a.gap.y === b.gap.y && a.space.x === b.space.x && a.space.y === b.space.y &&
   (['line', 'shade'] as const).every(k => a.raw[k].width === b.raw[k].width && a.raw[k].threshold === b.raw[k].threshold && a.raw[k].lines === b.raw[k].lines);
 
 /* placeholderThumb：從相簿點下去就直接進來，原檔還在背景拿的時候，左下先放相簿的縮圖（initialFiles 晚一點才到） */
@@ -306,10 +177,15 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     line: { ...DOT_ART_DEFAULTS, width: sliderOfWidth(DOT_ART_DEFAULTS.width) },
     shade: { ...DOT_ART_DEFAULTS, width: sliderOfWidth(DOT_ART_DEFAULTS.width), threshold: DOT_ART_SHADE_THRESHOLD },
   });
-  /* 間距：橫向、直向各幾個點一組（只改點的排法，不改點字內容） */
+  /* 數量：橫向、直向各幾個點一組（只改點的排法，不改點字內容） */
   const [gap, setGap] = useState({ x: 2, y: 4 });
   const gx = Math.round(gap.x), gy = Math.round(gap.y);
+  /* 間距：組跟組拉開多少（整數 1～3）。整張的大小和照片內容不動，只重新排點，複製的文字也不變；放手時圓點停在整數上 */
+  const [space, setSpace] = useState({ x: 1, y: 1 });
+  const sx = Math.round(space.x), sy = Math.round(space.y);
+  useEffect(() => { const snap = () => setSpace(s => { const x = Math.round(s.x), y = Math.round(s.y); return x === s.x && y === s.y ? s : { x, y }; }); window.addEventListener(SLIDER_RELEASE_EVENT, snap); return () => window.removeEventListener(SLIDER_RELEASE_EVENT, snap); }, []);
   const [brush, setBrush] = useState(2);
+  const [erasing, setErasing] = useState(false);   // 筆刷頁：畫點／擦點
   /* 調筆刷大小時，預覽正中間顯示一個空心圓＝實際筆刷大小（跟美顏的修容筆一樣） */
   const [sizingBrush, setSizingBrush] = useState(false);
   useEffect(() => { const off = () => setSizingBrush(false); window.addEventListener(SLIDER_RELEASE_EVENT, off); return () => window.removeEventListener(SLIDER_RELEASE_EVENT, off); }, []);
@@ -317,9 +193,12 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   const [glow, setGlow] = useState(0);
   const glowOn = glow > 0.5;
   const glowOnRef = useRef(glowOn); glowOnRef.current = glowOn;
+  const glowRef = useRef(glow); glowRef.current = Math.min(100, glow);
   const [tool, setTool] = useState<ToolId>('width');
   const [frame, setFrame] = useState<DotArtFrame | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  qaExpose({ dotStatus: setStatus });
+  useEffect(() => { if (status === 'error') void tell('無法處理這張照片'); }, [status]);
   const [modelReady, setModelReady] = useState(false);
   const [rendered, setRendered] = useState(false);   // 完整的點陣算出第一張了沒
   const [photo, setPhoto] = useState<string>('');
@@ -342,6 +221,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     const id = ++openId.current;
     session.current?.dispose();
     session.current = null;
+    zoomDrv.current?.set({ k: 1, tx: 0, ty: 0 });   // 換照片：回到原本大小
     setStatus('loading'); setFrame(null); setModelReady(false); setRendered(false);
     edits.current.clear(); undoStack.current = []; redoStack.current = []; if (setTx.current) { clearTimeout(setTx.current.timer); setTx.current = null; } setHistTick(t => t + 1);
     curves.current.clear(); thrPos.current = null;
@@ -362,13 +242,13 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   /* 原檔到了才開始做（直接進來的時候會晚一點到；平常一進來就有） */
   const openedFile = useRef<File | null>(null);
   useEffect(() => { const f = initialFiles[0]; if (f && f !== openedFile.current) { openedFile.current = f; open(f); } /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [initialFiles]);
-  /* 離開時把大塊記憶體馬上還回去：線稿模型的背景執行緒、光暈的暫存陣列、畫面上的畫布點陣。
+  /* 離開時把大塊記憶體馬上還回去：線稿模型的背景執行緒、畫點的顯示卡畫布、畫面上的畫布。
      不這樣做的話它們會一直留到系統回收，接著打開藝術效果時 iPhone 可能因為記憶體不夠直接把 App 收掉重開。 */
   useEffect(() => () => {
     ++openId.current; openedFile.current = null;
     session.current?.dispose(); session.current = null;
     releaseDotArtWorkers();
-    glowMem = null;
+    dropPainter();
     for (const c of [cvs.current, glowCvs.current]) if (c) { c.width = 0; c.height = 0; }
   }, []);
 
@@ -458,77 +338,77 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     const upd = () => setBoxSize({ w: b.clientWidth, h: b.clientHeight });
     upd(); const ro = new ResizeObserver(upd); ro.observe(b); return () => ro.disconnect();
   }, []);
-  const layout = useMemo(() => (bits ? layoutFor(bits.W, bits.H, gx, gy) : null), [bits?.W, bits?.H, gx, gy]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => (bits ? layoutFor(bits.W, bits.H, gx, gy, sx, sy) : null), [bits?.W, bits?.H, gx, gy, sx, sy]);   // eslint-disable-line react-hooks/exhaustive-deps
   const layoutRef = useRef(layout); layoutRef.current = layout;
   const geom = useRef({ cw: 1, ch: CH, C: 0, R: 0, dpr: 1 });
   /* 發光那一層：放在點的後面，大小比點陣多出一圈（光暈會超出最外面的點） */
   const glowCvs = useRef<HTMLCanvasElement>(null);
-  const paintGlow = useCallback(() => {
+  const paintGlow = useCallback((fresh = false) => {
     const c = cvs.current, o = glowCvs.current, b = bitsRef.current, L = layoutRef.current;
     if (!c || !o) return;
     if (!glowOnRef.current || !b || !L || !c.width || !c.height) { if (o.width) { o.width = o.height = 0; } return; }
-    const { cw } = geom.current, G = glowField(b, L, o);
-    o.style.left = `${-G.pad * cw}px`; o.style.top = `${-G.pad * cw}px`;
-    o.style.width = `${o.width * G.cell * cw}px`; o.style.height = `${o.height * G.cell * cw}px`;
+    /* 四周留的寬度固定用最大的光算，拖滑桿時這張畫布大小不變 */
+    const { cw, ch, dpr } = geom.current, d = dotSize(cw * dpr, L), pad = Math.ceil(glowReach(1) * d);
+    paintDots(o, b, { w: c.width + 2 * pad, h: c.height + 2 * pad, ox: pad, oy: pad, cw: cw * dpr, ch: ch * dpr, d, px: L.x.pos, py: L.y.pos, glow: glowRef.current / 100, mode: 'glow' }, fresh);
+    o.style.left = o.style.top = `${-pad / dpr}px`; o.style.width = `${o.width / dpr}px`; o.style.height = `${o.height / dpr}px`;
   }, []);
+  /* ── 縮放（跟編輯頁同一套手感）：兩指縮放、放大後單指移動；畫筆／擦除時單指是畫，只有兩指會動畫面。
+     放大時點由 DotZoomGL 每一格照現在的倍率重新畫，不是把畫好的圖拉大，所以不會糊 ── */
+  const zoomLayer = useRef<HTMLDivElement>(null), sharpCvs = useRef<HTMLCanvasElement>(null), sharp = useRef<DotZoomGL | null>(null), sharpBits = useRef(true);
+  const drawSharp = useCallback(() => {
+    const c = cvs.current, o = sharpCvs.current, st = box.current, b = bitsRef.current, L = layoutRef.current; if (!c || !o || !st) return;
+    const m = zoomDrv.current!.z.cam, on = !!b && !!L && c.width > 0 && !(m.k === 1 && !m.tx && !m.ty);
+    if (on && (!sharp.current || sharp.current.lost)) { sharp.current = DotZoomGL.create(o); sharpBits.current = true; }
+    const ok = on && !!sharp.current;
+    if (ok) {
+      if (sharpBits.current) { sharp.current!.bits(b!.d, b!.W, b!.H); sharpBits.current = false; }
+      const { cw, ch, dpr } = geom.current, r = c.getBoundingClientRect(), q = st.getBoundingClientRect(), k = m.k * dpr;
+      sharp.current!.draw({ w: Math.round(st.clientWidth * dpr), h: Math.round(st.clientHeight * dpr), ox: (r.left - q.left) * dpr, oy: (r.top - q.top) * dpr, cw: cw * k, ch: ch * k, d: dotSize(cw, L!) * k, px: L!.x.pos, py: L!.y.pos, glow: glowRef.current / 100, mode: glowOnRef.current ? 'both' : 'dots' });
+    }
+    o.style.visibility = ok ? 'visible' : 'hidden'; c.style.opacity = ok ? '0' : '1'; if (glowCvs.current) glowCvs.current.style.visibility = ok ? 'hidden' : 'visible';   // 放大時光也由這一層一起重新畫，不是把小張的光拉大
+  }, []);
+  /* 線稿／陰影：App 裡是主頁底部同一種系統玻璃分頁列（按住會浮起來、可以拖到另一顆） */
+  const kindsRef = useRef<HTMLDivElement>(null), kindsNative = useNativeOver('dot-kinds', true, true, () => kindsRef.current, true);
+  const zoomDrv = useRef<ZoomDriver | null>(null);
+  const zoom = zoomDrv.current ??= new ZoomDriver({ max: 6, stage: () => box.current, layer: () => zoomLayer.current, photo: () => cvs.current, commit: () => {}, paint: () => drawSharp() });
+  useEffect(() => () => { zoomDrv.current?.stop(); sharp.current?.dispose(); sharp.current = null; }, []);
   const paint = useCallback((b: Bits | null, L: Layout | null) => {
     const c = cvs.current; if (!c) return;
     if (!b || !L || !boxSize.w || !boxSize.h) { c.width = c.height = 0; return; }
-    const C = b.W / 2, R = b.H / 4;
+    const C = L.x.span, R = L.y.span;
     const cw = Math.min((boxSize.w - 32) / C, (boxSize.h - 16 - BOTTOM_ROW) / (R * CH)), ch = cw * CH;
     const dpr = Math.min(3, window.devicePixelRatio || 1);
     geom.current = { cw, ch, C, R, dpr };
     const W = C * cw, H = R * ch;
     c.style.width = `${W}px`; c.style.height = `${H}px`;
     const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
-    if (c.width !== pw || c.height !== ph) { c.width = pw; c.height = ph; }
-    const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    g.fillStyle = '#fff'; g.beginPath();
-    drawDots(g, b, L, cw, ch, 0, 0);
-    g.fill();
-    paintGlow();
-  }, [boxSize, paintGlow]);
+    paintDots(c, b, { w: pw, h: ph, ox: 0, oy: 0, cw: cw * dpr, ch: ch * dpr, d: dotSize(cw * dpr, L), px: L.x.pos, py: L.y.pos, glow: 0, mode: 'dots' });
+    paintGlow(); sharpBits.current = true; drawSharp();
+  }, [boxSize, paintGlow, drawSharp]);
   useLayoutEffect(() => { paint(bits, layout); }, [bits, layout, paint]);
-  /* 發光從 0 拉起來時才建那一層（之後拖滑桿只改透明度）；拉回 0 就放掉 */
-  useLayoutEffect(() => { paintGlow(); }, [glowOn, paintGlow]);
+  /* 發光從 0 拉起來時才建那一層；拖滑桿時光重新散開（顯示卡一格就畫完）；拉回 0 就放掉 */
+  useLayoutEffect(() => { paintGlow(); drawSharp(); }, [glow, paintGlow, drawSharp]);
 
-  /* ── 畫筆：只改點陣、只重畫改到的格子（每一下都重排整張字、重畫整張，在手機上會卡到分頁被關掉） ── */
-  const drawing = tool === 'draw' || tool === 'erase';
-  const stroke = useRef<{ last: [number, number] | null; changed: Map<number, number>; dirty: Set<number>; raf: number } | null>(null);
+  /* ── 畫筆：只改點陣，點和光由顯示卡整張重畫（不重排文字；一格畫得完，跟放手後的畫面完全一樣） ── */
+  const drawing = tool === 'draw';
+  const stroke = useRef<{ last: [number, number] | null; changed: Map<number, number>; dirty: boolean; raf: number; id: number; wait: { x: number; y: number; t: number } | null } | null>(null);
   const flush = () => {
     const s = stroke.current, c = cvs.current, b = bitsRef.current, L = layoutRef.current;
     if (!s || !c || !b || !L) return;
-    s.raf = 0;
+    s.raf = 0; if (!s.dirty) return; s.dirty = false;
     const { cw, ch, dpr } = geom.current;
-    /* 只擦、只畫改到的點：擦的範圍比點大一點（含反鋸齒的邊），但碰不到隔壁的點 */
-    const sz = dotSize(cw), room = Math.min(L.x.minStep * cw, L.y.minStep * ch) - sz;
-    const h = sz / 2 + Math.max(0, Math.min(1.5 / dpr + 0.5, room * 0.45));
-    const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#fff'; g.beginPath();
-    s.dirty.forEach(i => {
-      const x = i % b.W, y = (i - x) / b.W, cx = L.x.pos[x] * cw, cy = L.y.pos[y] * ch;
-      g.clearRect(cx - h, cy - h, 2 * h, 2 * h);
-      if (b.d[i]) g.rect(cx - sz / 2, cy - sz / 2, sz, sz);
-    });
-    g.fill(); s.dirty.clear();
-    glowSoon();
+    paintDots(c, b, { w: c.width, h: c.height, ox: 0, oy: 0, cw: cw * dpr, ch: ch * dpr, d: dotSize(cw * dpr, L), px: L.x.pos, py: L.y.pos, glow: 0, mode: 'dots' }, true);
+    paintGlow(); sharpBits.current = true; drawSharp();
   };
-  /* 畫點時光暈不用每一格都重算：點先畫上去，光暈最多每 60ms 跟上一次，放開手指時一定補上最後一次 */
-  const glowTimer = useRef(0), glowAt = useRef(0);
-  const glowSoon = () => {
-    if (!glowOnRef.current || glowTimer.current) return;
-    const wait = Math.max(0, 60 - (performance.now() - glowAt.current));
-    glowTimer.current = window.setTimeout(() => { glowTimer.current = 0; glowAt.current = performance.now(); paintGlow(); }, wait);
-  };
-  useEffect(() => () => clearTimeout(glowTimer.current), []);
   const dab = (px: number, py: number) => {
-    const s = stroke.current, b = bitsRef.current;
-    if (!s || !b) return;
+    const s = stroke.current, b = bitsRef.current, L = layoutRef.current;
+    if (!s || !b || !L) return;
     let m = edits.current.get(editKey);
     if (!m || m.length !== b.d.length) { m = new Uint8Array(b.d.length); edits.current.set(editKey, m); }
-    /* 筆刷在畫面上是正圓（橫向點距 0.5 字寬、直向 0.383 字寬不一樣，換算成畫面距離再比），
+    /* 筆刷在畫面上是正圓（橫向、直向點距不一樣，換算成畫面距離再比），
        跟調大小時中間那個圈一樣大 */
-    const rad = brushRad(brush), v = tool === 'draw' ? 1 : 2;
-    const kx = PITCH_X / PITCH, ky = PITCH_Y / PITCH, rx = rad / kx, ry = rad / ky;
+    const rad = brushRad(brush), v = erasing ? 2 : 1;
+    const kx = L.pitchX / L.pitch, ky = L.pitchY / L.pitch, rx = rad / kx, ry = rad / ky;
     for (let y = Math.floor(py - ry); y <= Math.ceil(py + ry); y++) for (let x = Math.floor(px - rx); x <= Math.ceil(px + rx); x++) {
       if (x < 0 || y < 0 || x >= b.W || y >= b.H) continue;
       if (Math.hypot((x + 0.5 - px) * kx, (y + 0.5 - py) * ky) > rad) continue;
@@ -536,15 +416,22 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       if (m[i] === v) continue;
       if (!s.changed.has(i)) s.changed.set(i, m[i]);
       m[i] = v; b.d[i] = v === 1 ? 1 : 0;
-      s.dirty.add(i);
+      s.dirty = true;
     }
   };
-  const toDot = (ev: React.PointerEvent): [number, number] => {
+  const toDot = (ev: { clientX: number; clientY: number }): [number, number] => {
     const r = cvs.current!.getBoundingClientRect(), gm = geom.current, L = layoutRef.current;
     if (!L) return [NaN, NaN];
-    return [toAxis((ev.clientX - r.left) / gm.cw, L.x.pos), toAxis((ev.clientY - r.top) / gm.ch, L.y.pos)];
+    const k = zoom.z.cam.k;
+    return [toAxis((ev.clientX - r.left) / k / gm.cw, L.x.pos), toAxis((ev.clientY - r.top) / k / gm.ch, L.y.pos)];
   };
   const onMove = (ev: React.PointerEvent) => {
+    const s = stroke.current; if (!s || ev.pointerId !== s.id) return;
+    /* 剛按下先等一下（動了 3 點或 80 毫秒）：可能是兩指縮放的第一根手指，不要先畫一點上去 */
+    if (s.wait) { if (Math.hypot(ev.clientX - s.wait.x, ev.clientY - s.wait.y) < 3 && performance.now() - s.wait.t < 80) return; s.wait = null; }
+    strokeTo(ev);
+  };
+  const strokeTo = (ev: { clientX: number; clientY: number }) => {
     const s = stroke.current; if (!s) return;
     const [x, y] = toDot(ev);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -553,20 +440,46 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
       for (let i = 1; i <= n; i++) dab(lx + (x - lx) * i / n, ly + (y - ly) * i / n);
     } else dab(x, y);
     s.last = [x, y];
-    if (s.dirty.size && !s.raf) s.raf = requestAnimationFrame(flush);
+    if (s.dirty && !s.raf) s.raf = requestAnimationFrame(flush);
   };
   const onDown = (ev: React.PointerEvent) => {
-    if (!drawing || !bits || stroke.current) return;
-    ev.currentTarget.setPointerCapture(ev.pointerId);
-    stroke.current = { last: null, changed: new Map(), dirty: new Set(), raf: 0 };
-    onMove(ev);
+    if (!drawing || !bits || stroke.current || pts.current.size > 1 || pinching.current) return;
+    try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch { /* 手指已經離開 */ }
+    stroke.current = { last: null, changed: new Map(), dirty: false, raf: 0, id: ev.pointerId, wait: { x: ev.clientX, y: ev.clientY, t: performance.now() } };
   };
-  const onUp = () => {
-    const s = stroke.current; if (!s) return;
+  /** 第二根手指來了＝要縮放：剛剛那根手指畫到的還原 */
+  const cancelStroke = () => {
+    const s = stroke.current, b = bitsRef.current, m = edits.current.get(editKey); if (!s) return;
+    if (b && m && baseBits) s.changed.forEach((v, i) => { m[i] = v; b.d[i] = v ? (v === 1 ? 1 : 0) : baseBits.d[i]; s.dirty = true; });
+    if (s.raf) cancelAnimationFrame(s.raf);
+    if (s.dirty) flush();
+    stroke.current = null;
+  };
+  const pts = useRef(new Map<number, { x: number; y: number }>()), pinching = useRef(false), drawingRef = useRef(drawing); drawingRef.current = drawing;
+  const stageDown = (ev: React.PointerEvent) => {
+    if ((ev.target as Element).closest('button,input') || !bits) return;
+    pts.current.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (drawing) { if (pts.current.size < 2) return; cancelStroke(); pinching.current = true; }
+    zoom.fingers([...pts.current.values()]);
+  };
+  useEffect(() => {
+    const mv = (e: PointerEvent) => { if (!pts.current.has(e.pointerId)) return; pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (!drawingRef.current || pinching.current) zoomDrv.current!.move([...pts.current.values()]); };
+    const up = (e: PointerEvent) => {
+      if (!pts.current.delete(e.pointerId)) return;
+      const n = pts.current.size;
+      if (!drawingRef.current) zoomDrv.current!.fingers([...pts.current.values()]);
+      else if (pinching.current && n < 2) zoomDrv.current!.fingers([]);
+      if (!n) pinching.current = false;   // 手指全部離開才能再畫，放開一根不會變成畫一筆
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    return () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+  }, []);
+  const onUp = (ev: React.PointerEvent) => {
+    const s = stroke.current; if (!s || ev.pointerId !== s.id) return;
+    if (s.wait) { const w = s.wait; s.wait = null; if (ev.type === 'pointercancel') { stroke.current = null; return; } strokeTo({ clientX: w.x, clientY: w.y }); }
     commitSet();
     if (s.raf) cancelAnimationFrame(s.raf);
     flush(); stroke.current = null;
-    clearTimeout(glowTimer.current); glowTimer.current = 0; paintGlow();
     if (s.changed.size) {
       const m = edits.current.get(editKey)!, idx = [...s.changed.keys()];
       undoStack.current.push({ key: editKey, idx, before: idx.map(i => s.changed.get(i)!), after: idx.map(i => m[i]) });
@@ -576,8 +489,8 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     setHistTick(t => t + 1);
   };
   /* ── 滑桿也進復原／重做：按下去（或第一次動）先記下原本的值，放開手（或停 0.4 秒）才記成一步 ── */
-  const snapRef = useRef<Snap>({ kind, raw, gap, glow });
-  snapRef.current = { kind, raw, gap, glow };
+  const snapRef = useRef<Snap>({ kind, raw, gap, space, glow });
+  snapRef.current = { kind, raw, gap, space, glow };
   const setTx = useRef<{ before: Snap; timer: number } | null>(null);
   const commitSet = () => {
     const tx = setTx.current; if (!tx) return;
@@ -609,7 +522,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const applySnap = (v: Snap) => {
     thrPos.current = null;
-    setRaw(v.raw); setGap(v.gap); setGlow(v.glow); setKind(v.kind);
+    setRaw(v.raw); setGap(v.gap); setSpace(v.space); setGlow(v.glow); setKind(v.kind);
   };
   const travel = (from: typeof undoStack, to: typeof undoStack, redo: boolean) => {
     commitSet();
@@ -639,7 +552,9 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   /* ── 儲存成圖片：同樣的點、同樣的排法，畫成高解析 PNG（無損） ── */
   const [exportUrl, setExportUrl] = useState('');
   const [saving, setSaving] = useState(false);
+
   useEffect(() => () => { if (exportUrl) URL.revokeObjectURL(exportUrl); }, [exportUrl]);
+  const picture = usePictureOutput();
   const save = async () => {
     const b = bits, o = out, L = layout;
     if (!b || !o || !L || saving) return;
@@ -647,28 +562,17 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     try {
       /* 存成去背的 PNG：背景完全透明，只有白點（不透明）和光暈（白色、透明度＝光的強度），
          放到任何顏色的背景上都跟這裡看到的一樣自然，邊緣不會有黑邊或白邊。
-         只存有點的範圍（跟複製的文字同一塊），四周各留一個字寬（有發光時留三個字寬，光暈才不會被切掉） */
+         只存有點的範圍（跟複製的文字同一塊），四周各留一個字寬（有發光時留一個半，光暈才不會被切掉） */
       const x0 = o.x0 * 2, x1 = (o.x0 + o.cols) * 2, y0 = o.y0 * 4, y1 = (o.y0 + o.rows) * 4;
       const spanX = L.x.pos[x1 - 1] - L.x.pos[x0], spanY = L.y.pos[y1 - 1] - L.y.pos[y0];
-      const M = glowOn ? 3 : 1;
-      const cw = Math.max(4, Math.min(32, 4096 / (spanX + 2 * M), 4096 / (spanY * CH + 2 * M))), ch = cw * CH;
+      const M = glowOn ? 1.5 : 1;
+      const fw = spanX + 2 * M, fh = spanY * CH + 2 * M;
+      /* 至少 4 像素一個字，但整張不超過手機能開的畫布（1600 萬像素、單邊 16000）；間距拉開時點比較小，解析度跟著提高，點才一樣銳利 */
+      const cw = Math.max(Math.min(4, Math.sqrt(16e6 / (fw * fh)), 16000 / fw, 16000 / fh), Math.min(32 * DOT / L.dot, 4096 / fw, 4096 / fh)), ch = cw * CH;
       const c = document.createElement('canvas');
       c.width = Math.round(spanX * cw + 2 * M * cw); c.height = Math.round(spanY * ch + 2 * M * cw);
-      /* 光暈在下、點在上，疊在透明的畫布上 */
-      const dots = document.createElement('canvas'); dots.width = c.width; dots.height = c.height;
-      const gd = dots.getContext('2d')!;
-      gd.fillStyle = '#fff'; gd.beginPath();
-      drawDots(gd, b, L, cw, ch, M * cw - L.x.pos[x0] * cw, M * cw - L.y.pos[y0] * ch, x0, y0, x1, y1);
-      gd.fill();
-      const g = c.getContext('2d')!;
-      if (glowOn) {
-        const G = glowField(b, L), ox = M * cw - L.x.pos[x0] * cw, oy = M * cw - L.y.pos[y0] * ch;
-        g.globalAlpha = GLOW_MAX * Math.min(1, glow / 100); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-        g.drawImage(G.c, ox - G.pad * cw, oy - G.pad * cw, G.c.width * G.cell * cw, G.c.height * G.cell * cw);
-        g.globalAlpha = 1;
-        G.c.width = G.c.height = 0;
-      }
-      g.drawImage(dots, 0, 0); dots.width = dots.height = 0;
+      /* 光在下、點在上，一次畫好在透明的畫布上；只畫要存的範圍（外面本來就沒有亮點） */
+      paintDots(c, b, { w: c.width, h: c.height, ox: M * cw - L.x.pos[x0] * cw, oy: M * cw - L.y.pos[y0] * ch, cw, ch, d: dotSize(cw, L), px: L.x.pos, py: L.y.pos, glow: glowOn ? glowRef.current / 100 : 0, mode: glowOn ? 'both' : 'dots' });
       const blob = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png'));
       c.width = c.height = 0;
       if (!blob) throw new Error('PNG');
@@ -678,11 +582,11 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
   };
 
   const cur = TOOLS.find(t => t.id === tool) || TOOLS[0];
-  const isBrush = cur.id === 'draw' || cur.id === 'erase';
+  const isBrush = cur.id === 'draw';
   const curveKey = `${kind}|${settings.lines}|${settings.width}`, curve = curves.current.get(curveKey) ?? null;
   const thrNow = raw[kind].threshold;
   const thrSlider = thrPos.current && thrPos.current.key === curveKey && thrPos.current.t === thrNow ? thrPos.current.p : posOfT(curve, thrNow);
-  const value = isBrush ? brush : cur.id === 'spacing' ? 0 : cur.id === 'glow' ? glow : cur.id === 'threshold' ? thrSlider : raw[kind][cur.id as keyof DotArtSettings];
+  const value = isBrush ? brush : cur.id === 'group' || cur.id === 'spacing' ? 0 : cur.id === 'glow' ? glow : cur.id === 'threshold' ? thrSlider : raw[kind][cur.id as keyof DotArtSettings];
   const setValue = (v: number) => {
     if (isBrush) { setBrush(v); return; }   // 筆刷大小是工具設定，不算一步
     beginSet();
@@ -694,10 +598,10 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
     }
     else setRaw(r => ({ ...r, [kind]: { ...r[kind], [cur.id]: v } }));
   };
-  /* 一列滑桿：名稱｜滑桿｜數值（跟美顏同一款） */
-  const sliderRow = (label: string, min: number, max: number, v: number, shown: string, set: (v: number) => void, sizing = false) => (
+  /* 一列滑桿：名稱｜滑桿｜數值（跟美顏同一款）。名稱放在「螢幕左邊到滑桿」這 80 點的正中間，左右空一樣多 */
+  const sliderRow = (label: string, min: number, max: number, v: number, shown: string, set: (v: number) => void, sizing = false, lead?: React.ReactNode) => (
     <div className="flex items-center gap-3 h-6" key={label}>
-      <span className="text-[10px] font-bold tracking-[0.15em] text-white/40 w-12 shrink-0">{label}</span>
+      {lead ?? <span className="text-[10px] font-bold tracking-[0.15em] pl-[0.15em] text-white/40 -ml-5 -mr-3 w-20 text-center whitespace-nowrap shrink-0" data-dot-label>{label}</span>}
       <div className="slider-wrap flex-1" style={{ height: 16 }}>
         <input type="range" aria-label={label} min={min} max={max} step="any" value={v}
           onChange={e => set(Number(e.target.value))} className="premium-slider w-full"
@@ -731,31 +635,34 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
             {copied ? <Check size={19} strokeWidth={2.4} /> : <Copy size={19} strokeWidth={2} />}
           </button>
           <button onClick={save} disabled={!finalText}
-            className="bg-white text-black px-4 py-1.5 rounded-full text-[11px] font-black uppercase tracking-wider shadow-lg active:scale-95 transition-transform whitespace-nowrap disabled:opacity-30">
+            className={TOOL_HEADER_SAVE_CLASS}>
             儲存
           </button>
         </div>
       </header>
       <input ref={input} hidden type="file" accept="image/*" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) open(f); }} />
 
-      {/* 成品：黑底白點；筆刷／擦除時手指直接在上面畫 */}
-      <div ref={box} className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-black" style={{ paddingBottom: BOTTOM_ROW - 16 }}>
-        {status === 'error' && <p className="absolute text-[12px] text-white/60">無法處理這張照片</p>}
+      {/* 成品：黑底白點；筆刷頁手指直接在上面畫或擦 */}
+      <div ref={box} className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-black" style={{ paddingBottom: BOTTOM_ROW - 16, touchAction: 'none' }}
+        onPointerDown={stageDown} onWheel={e => zoom.wheel(e.clientX, e.clientY, e.deltaY)}>
+        <div ref={zoomLayer} data-zoom-content className="absolute inset-0 flex items-center justify-center" style={{ paddingBottom: BOTTOM_ROW - 16 }}>
         <div className={`relative ${status === 'ready' && rendered && bits ? '' : 'hidden'}`}>
           <canvas ref={glowCvs} data-dot-art-glow aria-hidden className="absolute pointer-events-none"
-            style={{ opacity: GLOW_MAX * Math.min(1, glow / 100), display: glowOn ? 'block' : 'none' }} />
-          <canvas ref={cvs} data-dot-art-canvas className="relative block"
-            style={{ touchAction: drawing ? 'none' : 'auto' }}
+            style={{ display: glowOn ? 'block' : 'none' }} />
+          <canvas ref={cvs} data-dot-art-canvas={bits ? `${bits.W},${bits.H}` : ''} className="relative block"
+            style={{ touchAction: 'none' }}
             onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />
         </div>
+        </div>
+        <canvas ref={sharpCvs} data-dot-art-sharp aria-hidden className={`absolute inset-0 w-full h-full pointer-events-none ${status === 'ready' && rendered && bits ? '' : 'hidden'}`} style={{ visibility: 'hidden' }} />
         {rendered && finalText && <pre data-dot-art-text hidden>{finalText}</pre>}
         {/* 筆刷大小的空心圓：固定在點陣正中間，大小＝實際筆刷（用 DOM 畫，邊緣平滑） */}
         {sizingBrush && isBrush && bits && (() => {
           const bx = box.current?.getBoundingClientRect(), cr = cvs.current?.getBoundingClientRect();
           if (!bx || !cr || !cr.width) return null;
           /* 圈再小也至少 8px（框線 2px，太小時框線會把圈撐大、看起來偏到右下）；用中心點定位，大小怎麼變都在正中間 */
-          const D = Math.max(8, 2 * brushRad(brush) * PITCH * geom.current.cw);
-          const cx = cr.left - bx.left + cr.width / 2, cy = cr.top - bx.top + cr.height / 2;
+          const D = Math.max(8, 2 * brushRad(brush) * (layout?.pitch ?? 0) * geom.current.cw * zoom.z.cam.k);
+          const z1 = zoom.z.cam.k === 1, cx = z1 ? cr.left - bx.left + cr.width / 2 : bx.width / 2, cy = z1 ? cr.top - bx.top + cr.height / 2 : bx.height / 2;
           return <div data-dot-brush-ring className="absolute pointer-events-none z-20 rounded-full border-2 border-white"
             style={{ left: cx, top: cy, width: D, height: D, transform: 'translate(-50%, -50%)' }} />;
         })()}
@@ -771,20 +678,19 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
         )}
         {/* 左下：目前的照片，點一下換一張；右下：反轉 */}
         <button aria-label="換一張照片" onClick={() => input.current?.click()}
-          className="absolute left-4 bottom-3 w-11 h-11 rounded-xl overflow-hidden bg-white/10 active:scale-95">
+          className="absolute left-4 bottom-3 w-11 h-11 rounded-lg overflow-hidden bg-white/10 active:scale-95 transition-transform">
           {(photo || placeholderThumb) && <img src={photo || placeholderThumb!} alt="" className="w-full h-full object-cover" />}
-          <span className="absolute right-0.5 bottom-0.5 w-4 h-4 rounded-full bg-white text-black flex items-center justify-center"><Plus size={11} strokeWidth={3} /></span>
         </button>
-        {/* 反轉：跟創意拼圖的隨機圖案鍵同一款，只有圖示 */}
+        {/* 反轉：跟創意拼圖的隨機圖案鍵同一款，只有圖示；跟中間兩顆、左下的照片同一條水平中線 */}
         <button aria-label="反轉" aria-pressed={inverted} onClick={() => setInverted(v => !v)}
-          className="absolute right-2 bottom-1 p-3 bg-transparent border-0 text-white active:scale-90 transition-transform flex items-center justify-center select-none"
+          className="absolute right-2 bottom-[10px] p-3 bg-transparent border-0 text-white active:scale-90 transition-transform flex items-center justify-center select-none"
           style={{ filter: 'drop-shadow(0 1px 0.5px rgba(0,0,0,.5))' }}>
           <Glyph k="invert" size={24} />
         </button>
         {/* 線稿／陰影：懸空在預覽下緣中間，跟左下的照片同一排 */}
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 h-11 flex items-center gap-2">
+        <div ref={kindsRef} data-dot-kinds data-over-center="" data-native-over={kindsNative ? '' : undefined} className="absolute bottom-3 left-1/2 -translate-x-1/2 h-11 flex items-center gap-2">
           {(['line', 'shade'] as const).map(k => (
-            <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
+            <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k} data-haptic={kindsNative ? 'none' : undefined} data-over-id={k} data-over-title={k === 'line' ? '線稿' : '陰影'} data-over-on={kind === k ? '1' : '0'}
               className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 border transition-all active:scale-95 ${kind === k ? 'bg-white text-black border-white font-bold' : 'bg-black/40 text-white/60 border-white/15 backdrop-blur-md'}`}>
               {k === 'line' ? '線稿' : '陰影'}
             </button>
@@ -792,13 +698,21 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
         </div>
       </div>
 
-      {/* 滑桿區：只放滑桿（間距有橫向、直向兩根），高度固定，切工具時圖片不會跳 */}
+      {/* 滑桿區：只放滑桿（數量、間距有橫向、直向兩根；筆刷左邊是畫／擦切換），高度固定，切工具時圖片不會跳 */}
       <div className="h-[84px] shrink-0 border-t border-white/[0.06] px-5 flex flex-col justify-center gap-3" data-dot-art-controls>
-        {cur.id === 'spacing' ? (<>
+        {cur.id === 'group' ? (<>
           {sliderRow('橫向', 1, 8, gap.x, String(gx), v => { beginSet(); setGap(g => ({ ...g, x: v })); })}
           {sliderRow('直向', 1, 8, gap.y, String(gy), v => { beginSet(); setGap(g => ({ ...g, y: v })); })}
-        </>) : sliderRow(isBrush ? '筆刷' : cur.label, cur.min, cur.max, value,
-          String(Math.round(value)), setValue, isBrush)}
+        </>) : cur.id === 'spacing' ? (<>
+          {sliderRow('橫向', SPACE_MIN, SPACE_MAX, space.x, String(sx), v => { beginSet(); setSpace(g => ({ ...g, x: v })); })}
+          {sliderRow('直向', SPACE_MIN, SPACE_MAX, space.y, String(sy), v => { beginSet(); setSpace(g => ({ ...g, y: v })); })}
+        </>) : sliderRow(cur.label, cur.min, cur.max, value,
+          String(Math.round(value)), setValue, isBrush, isBrush ? (
+            /* 按得到的範圍 80×44，圖標跟其他頁的名稱同一個中心；滑桿的位置、長度跟其他頁一樣 */
+            <button type="button" data-dot-brush-toggle aria-label={erasing ? '擦除' : '筆刷'} onClick={() => setErasing(v => !v)}
+              className="-ml-5 -mr-3 w-20 h-11 shrink-0 bg-transparent text-white/75 flex items-center justify-center transition-colors active:scale-90">
+              {erasing ? <Eraser size={18} /> : <Paintbrush size={18} />}
+            </button>) : undefined)}
       </div>
 
       {/* 工具列：跟美顏同一款（64px 按鈕列＋12px 底部距離） */}
@@ -826,7 +740,7 @@ export function DotArtStudio({ onClose, initialFiles, placeholderThumb }: { onCl
             <img ref={dropImgOnUnmount} className="allow-callout max-w-[80vw] max-h-[60vh] object-contain rounded" style={{ boxShadow: '0 0 0 1px #ffffff1a' }} src={exportUrl} alt="匯出預覽" />
           </div>
           <footer data-export-actions className="flex flex-col gap-3 px-6 pt-2 pb-6">
-            <SaveButton urls={[exportUrl]} />
+            <SaveButton picture={picture} pngSource urls={[exportUrl]} />
             <div className="flex gap-4">
               <button onClick={() => void revealBack(() => setExportUrl(''))} className="flex-1 h-14 rounded-full border border-white/20 bg-white/5 text-sm font-bold">繼續編輯</button>
               <button onClick={() => { setExportUrl(''); input.current?.click(); }} className="flex-1 h-14 rounded-full border border-white/20 bg-white/5 text-sm font-bold">換一張照片</button>

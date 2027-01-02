@@ -28,6 +28,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
         CAPPluginMethod(name: "pick", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickLutFiles", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pickMediaDocuments", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "prepareMediaDocuments", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "authorize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readAdjustment", returnType: CAPPluginReturnPromise),
@@ -75,6 +76,36 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     }
 
     /// Real iOS Files browser. Only user-selected, supported media is copied into the sandbox.
+    /// 系統的檔案選擇器第一次建立要等一下（型別查詢、連上系統的檔案服務）。媒體欄位一打開就先備一個，點「檔案」時直接用。
+    private var readyDocuments: (key: String, picker: UIDocumentPickerViewController)?
+    private func documentPicker(_ exts: [String]) -> UIDocumentPickerViewController {
+        let key = exts.joined(separator: ",")
+        if let ready = readyDocuments, ready.key == key { readyDocuments = nil; return ready.picker }
+        let types = Array(Set([UTType.image, .movie] + exts.compactMap { UTType(filenameExtension: $0) }))
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.modalPresentationStyle = .fullScreen
+        return picker
+    }
+    @objc func prepareMediaDocuments(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.readyDocument(call.getArray("extensions", String.self) ?? [])
+            call.resolve()
+        }
+    }
+    private func readyDocument(_ exts: [String]) {
+        let key = exts.joined(separator: ","); guard readyDocuments?.key != key else { return }
+        readyDocuments = nil; let picker = documentPicker(exts); readyDocuments = (key, picker); documentExts = exts
+        /* 檔案選擇器的畫面由系統另一個程式畫：先把畫面載入，第一次點下去才不用等它啟動 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak picker] in if let p = picker, self?.readyDocuments?.picker === p { p.loadViewIfNeeded() } }
+    }
+    private var documentExts: [String]?
+    /// 用掉一個就馬上再備一個（等它收完，不跟收起的動畫搶）：連續點兩次「檔案」，第二次一樣快
+    private func readyNextDocument() {
+        guard let exts = documentExts else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in if let s = self, s.mediaDocumentCall == nil { s.readyDocument(exts) } }
+    }
+
     @objc func pickMediaDocuments(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard self.lutPickCall == nil, self.mediaDocumentCall == nil,
@@ -82,11 +113,8 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
                 call.reject("檔案選擇器目前無法開啟"); return
             }
             let exts = call.getArray("extensions", String.self) ?? []
-            let types = Array(Set([UTType.image, .movie] + exts.compactMap { UTType(filenameExtension: $0) }))
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-            picker.allowsMultipleSelection = true
+            let picker = self.documentPicker(exts)
             picker.delegate = self
-            picker.modalPresentationStyle = .fullScreen
             self.mediaDocumentCall = call
             host.present(picker, animated: true)
         }
@@ -94,7 +122,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         if let call = mediaDocumentCall {
-            mediaDocumentCall = nil
+            mediaDocumentCall = nil; readyNextDocument()
             if urls.isEmpty { call.resolve(["cancelled": true]); return }
             DispatchQueue.global(qos: .userInitiated).async {
                 var items: [[String: Any]] = []
@@ -152,14 +180,14 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     }
 
     public func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        mediaDocumentCall?.resolve(["cancelled": true])
-        mediaDocumentCall = nil
+        if mediaDocumentCall != nil { mediaDocumentCall?.resolve(["cancelled": true]); mediaDocumentCall = nil; readyNextDocument() }
         lutPickCall?.resolve(["cancelled": true])
         lutPickCall = nil
     }
 
     /// 參數：limit（0＝不限）、filter（images／videos／any）
     @objc func pick(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.reject(ABAIVariant.noPhotos); return }
         DispatchQueue.main.async {
             guard self.pickCall == nil, let host = self.bridge?.viewController,
                   host.viewIfLoaded?.window != nil, host.presentedViewController == nil else {
@@ -243,6 +271,8 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// level：addOnly（只存新照片）或 readWrite（改原本那張需要）
     @objc func authorize(_ call: CAPPluginCall) {
+        /* 測試 App 存檔不進相簿（見 save），所以「只存」當成可以，「讀寫」一律拒絕 */
+        guard ABAIVariant.photos else { call.resolve(["status": call.getString("level") == "readWrite" ? "denied" : "authorized"]); return }
         let level: PHAccessLevel = (call.getString("level") == "readWrite") ? .readWrite : .addOnly
         PHPhotoLibrary.requestAuthorization(for: level) { status in
             let s: String
@@ -262,6 +292,10 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// 參數：path、kind（photo／video）、assetId（選擇性）、adjustment（編輯清單 JSON，選擇性）
     @objc func save(_ call: CAPPluginCall) {
         guard let url = ABAIImageCore.fileURL(from: call.getString("path") ?? "") else { call.reject("沒有路徑"); return }
+        if ABAIVariant.isQA {
+            do { call.resolve(["saved": true, "mode": "created", "rawMode": 0, "assetId": try ABAIVariant.keep(url)]) } catch { call.reject(error.localizedDescription) }
+            return
+        }
         let isVideo = call.getString("kind") == "video"
         let assetId = call.getString("assetId")
         let adjustment = call.getString("adjustment")
@@ -290,6 +324,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// rawMode：0＝成品主檔＋DNG 附屬，1＝只存成品。前一種被系統拒絕才退到下一種
     private func createNew(url: URL, isVideo: Bool, raw: URL? = nil, rawMode: Int = 0, attempt: Int = 0, finish: @escaping (Result<[String: Any], Error>) -> Void) {
+        guard ABAIVariant.photos else { finish(.failure(NSError(domain: "abai", code: 1, userInfo: [NSLocalizedDescriptionKey: ABAIVariant.noPhotos]))); return }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 finish(.failure(NSError(domain: "abai", code: 1, userInfo: [NSLocalizedDescriptionKey: "沒有存到相簿的權限"]))); return
@@ -329,6 +364,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
     /// 改原本那一張：Photos 保留原圖，加上我們的成品和編輯清單
     private func editOriginal(asset: PHAsset, rendered: URL, adjustment: String,
                               finish: @escaping (Result<[String: Any], Error>) -> Void) {
+        guard ABAIVariant.photos else { finish(.failure(NSError(domain: "abai", code: 1, userInfo: [NSLocalizedDescriptionKey: ABAIVariant.noPhotos]))); return }
         let opts = PHContentEditingInputRequestOptions()
         opts.isNetworkAccessAllowed = true
         opts.canHandleAdjustmentData = { _ in false }
@@ -366,6 +402,7 @@ public class NativePhotosPlugin: CAPPlugin, CAPBridgedPlugin, PHPickerViewContro
 
     /// 回傳 adjustment（上次在 ABAI 的編輯清單 JSON）和 originalPath（原圖的複本）
     @objc func readAdjustment(_ call: CAPPluginCall) {
+        guard ABAIVariant.photos else { call.resolve([:]); return }
         guard let id = call.getString("assetId"),
               let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else {
             call.resolve([:]); return

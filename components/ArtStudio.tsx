@@ -1,9 +1,10 @@
+import {usePictureOutput} from '../utils/pictureOutput';
 import { slideBack,revealBack} from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import {LiveRange} from './LiveRange';
 import {isHomeScreenWebApp,isNative} from '../utils/native';
 import { safeImage, MOBILE_MAX_PIXELS } from '../utils/exportLimits';
-import {TransformWrapper,TransformComponent} from 'react-zoom-pan-pinch';
+import {ZoomStage} from './ZoomStage';
 import React,{useState,useRef,useEffect,useLayoutEffect,useCallback} from 'react';
 import {ASCII_DEFAULTS} from '../utils/asciiRenderer';
 import {ASCII_PRESETS,withAsciiPreset,withAsciiCoverage,withAsciiMetric} from '../utils/asciiControls';
@@ -19,6 +20,7 @@ import {SaveButton} from './SaveButton';
 import {ExportActionLift} from './ExportActionLift';
 import {canExportHeic,exportHeic} from '../utils/heicExport';
 import {KeyboardSafeInput} from './KeyboardSafeInput';
+import {useHint,HintPill} from './HintPill';
 import {ChevronLeft,ImagePlus,Undo2,Redo2,MoreHorizontal} from 'lucide-react';
 import {openGlassMenu} from '../utils/nativeGlass';
 import './ArtStudio.css';
@@ -63,7 +65,8 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  const [src,setSrc]=useState(initialSrc),[settings,setSettings]=useState(ASCII_DEFAULTS);
  const [effect,setEffect]=useState<EffectId>('ascii'),[tab,setTab]=useState('效果'),[section,setSection]=useState('偵測');
  const [tracking,setTracking]=useState(()=>({...trackingDefaults,zones:[] as {x:number;y:number}[]}));
- const [error,setError]=useState(''),[busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[compare,setCompare]=useState(false),[ready,setReady]=useState(false);
+ const {hint,busy:hintBusy,say:hintSay,clear:hintClear}=useHint(),setError=useCallback((t:string)=>{if(t)hintSay(t.replace(/^Error:\s*/,''));else hintClear();},[hintSay,hintClear]);
+ const [busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[compare,setCompare]=useState(false),[ready,setReady]=useState(false);
  const [placing,setPlacing]=useState(false),[sourceRevision,setSourceRevision]=useState(0);
  useEffect(()=>{
   // 只擋掉這一列邊緣的回彈。列裡面的左右滑動照舊是原生的，其他手勢都不受影響
@@ -79,7 +82,8 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   });
   return()=>cleanups.forEach(cleanup=>cleanup());
  },[effect,tab,section]);
- const [exportFormat,setExportFormat]=useState<'jpg'|'png'|'heic'>('png'),[formatOpen,setFormatOpen]=useState(false),[exportPreview,setExportPreview]=useState<Blob|null>(null);
+ const picture = usePictureOutput();
+  const exportFormat=picture.renderFormat, setExportFormat=picture.setFormat,[formatOpen,setFormatOpen]=useState(false),[exportPreview,setExportPreview]=useState<Blob|null>(null);
  const formatMenu=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(!formatOpen)return;const close=(e:PointerEvent)=>{if(!formatMenu.current?.contains(e.target as Node))setFormatOpen(false);};const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')setFormatOpen(false);};document.addEventListener('pointerdown',close);document.addEventListener('keydown',escape);return()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('keydown',escape);};},[formatOpen]);
  const [asciiCanvas,attachAscii]=useArtCanvas(),[trackingCanvas,attachTracking]=useArtCanvas(),vector=useRef<SVGSVGElement>(null);
@@ -102,6 +106,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
  const options=useRef(settings);options.current=settings;
  const [previewUrl,setPreviewUrl]=useState('');
  const [exportFile,setExportFile]=useState<File|null>(null),[exportUrl,setExportUrl]=useState('');
+
  useEffect(()=>{
   if(!exportFile || !exportPreview){setPreviewUrl('');if(!exportFile)setExportPreview(null);return;}
   const url=URL.createObjectURL(exportPreview);
@@ -134,7 +139,7 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   if(subjectJob.current?.image===im)return subjectJob.current.run;
   const run=(async()=>{try{
    const mask=await selectNatively(im.naturalWidth,im.naturalHeight,(g,w,h)=>g.drawImage(im,0,0,w,h),'subject');
-   if(!mask)return '這張照片裡沒有找到明顯的主體';
+   if(!mask)return '偵測不到主體';
    if(image.current===im)setArtSubject(im,mask);mask.close();return '';
   }catch(e){return selectFailText(e);}})();
   subjectJob.current={image:im,run};
@@ -142,11 +147,11 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   return run;
  },[]);
  const pickMetric=async(metric:number)=>{
-  const im=image.current,pick=++subjectPick.current;setSubjectWait(false);
+  const im=image.current,pick=++subjectPick.current;setSubjectWait(false);hintClear();
   if(metric===4&&im&&!hasArtSubject(im)){
-   setSubjectWait(true);const failed=await findSubject(im);
+   setSubjectWait(true);hintBusy('正在選取主體');const failed=await findSubject(im);
    if(pick!==subjectPick.current||image.current!==im)return;
-   setSubjectWait(false);if(failed){setError(failed);return;}
+   setSubjectWait(false);if(failed){setError(failed);return;}hintClear();
   }
   setSettings(s=>withAsciiMetric(s,metric));
  };
@@ -276,25 +281,26 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   setTracking(s=>({...s,zones:[...s.zones,point]}));
  };
  return <div ref={root} className={'art-studio safe-top'+(standalone?' art-contained':'')}>
-  <header className="art-header"><button aria-label="返回" onClick={onClose}><ChevronLeft size={23}/></button><div className="art-history"><button aria-label="撤回" disabled={timeline.current.length<2&&timeline.current.at(-1)===snapshot} onClick={()=>travel()}><Undo2 size={18}/></button><button aria-label="重做" disabled={!future.current.length} onClick={()=>travel(true)}><Redo2 size={18}/></button></div><div className="art-save-menu" ref={formatMenu}><div className="art-save-pill"><button className="art-save" disabled={!ready} onClick={save}>儲存</button><i/><button aria-label="匯出選項" aria-expanded={formatOpen} onClick={e=>{/* App 裡跟其他工具一樣用原生液態玻璃面板；網頁版照舊打開網頁的面板 */const el=e.currentTarget;void openGlassMenu(el,[{id:'format',type:'choice',title:'匯出格式',value:exportFormat,options:[{label:'JPG',value:'jpg'},{label:'PNG',value:'png'},{label:'HEIC',value:'heic',enabled:canExportHeic()}]}],(_id,v)=>setExportFormat(v as 'jpg'|'png'|'heic')).then(ok=>{if(!ok)setFormatOpen(o=>!o);});}}><MoreHorizontal size={16}/></button></div>{formatOpen&&<div className="art-format" role="dialog" aria-label="匯出格式"><span>匯出格式</span><div>{(['jpg','png','heic'] as const).map(format=><button key={format} disabled={format==='heic'&&!canExportHeic()} aria-pressed={exportFormat===format} onClick={()=>setExportFormat(format)}>{format.toUpperCase()}</button>)}</div></div>}</div></header>
+  <header className="art-header"><button aria-label="返回" onClick={onClose}><ChevronLeft size={23}/></button><div className="art-history"><button aria-label="撤回" disabled={timeline.current.length<2&&timeline.current.at(-1)===snapshot} onClick={()=>travel()}><Undo2 size={18}/></button><button aria-label="重做" disabled={!future.current.length} onClick={()=>travel(true)}><Redo2 size={18}/></button></div><div className="art-save-menu" ref={formatMenu}><div className="art-save-pill"><button className="art-save" disabled={!ready} onClick={save}>儲存</button><i/><button aria-label="匯出選項" aria-expanded={formatOpen} onClick={e=>{/* App 裡跟其他工具一樣用原生液態玻璃面板；網頁版照舊打開網頁的面板 */const el=e.currentTarget;void openGlassMenu(el, picture.items, picture.change).then(ok=>{if(!ok)setFormatOpen(o=>!o);});}}><MoreHorizontal size={16}/></button></div>{formatOpen&&<div className="art-format" role="dialog" aria-label="匯出格式"><span>匯出格式</span><div>{(['jpg','png','heic'] as const).map(format=><button key={format} disabled={format==='heic'&&!canExportHeic()} aria-pressed={exportFormat===format} onClick={()=>setExportFormat(format)}>{format.toUpperCase()}</button>)}</div></div>}</div></header>
   <section ref={preview} className="art-preview">
-   {src?<div className="art-zoom"><TransformWrapper key={src} minScale={1} maxScale={8} centerOnInit onTransformed={syncVector} wheel={{step:.15}} doubleClick={{mode:"reset"}}><TransformComponent wrapperStyle={{width:"100%",height:"100%"}} contentStyle={{width:"100%",height:"100%",display:"flex",alignItems:"center",justifyContent:"center"}}>
+   {src?<div className="art-zoom"><ZoomStage key={src} max={8} pad="" photo={()=>surface.current} onChange={syncVector}>
     <div ref={surface} className="art-surface" style={{aspectRatio:`${dimensions.w}/${dimensions.h}`,width:`min(calc(100cqw - 24px), calc((100cqh - 24px) * ${dimensions.w/dimensions.h}))`}}>
     <canvas ref={attachAscii} aria-label="字符藝術預覽" style={{display:effect==='ascii'?'block':'none'}}/>
     <canvas ref={attachTracking} aria-label="視覺追蹤預覽" style={{display:effect==='tracking'?'block':'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
     <canvas ref={attachTrackingGpu} className="art-material-surface" aria-label="即時遮罩預覽" style={{display:'none',cursor:placing?'crosshair':undefined}} onPointerDown={placeDown} onPointerUp={placeUp} onPointerCancel={()=>{placeStart.current=null;}}/>
     </div>
-   </TransformComponent></TransformWrapper></div>:<button className="art-import" onClick={()=>input.current?.click()}><ImagePlus size={28}/>匯入照片</button>}
+   </ZoomStage></div>:<button className="art-import" onClick={()=>input.current?.click()}><ImagePlus size={28}/>匯入照片</button>}
    <svg ref={vector} className="art-vectors" viewBox={`0 0 ${dimensions.w} ${dimensions.h}`} aria-label="向量藝術圖層"/>
    <canvas ref={attachAsciiInk} className="art-ink" aria-label="即時字符圖層" style={{display:effect==='ascii'&&!compare&&!settings.color?'block':'none'}}/>
    <canvas ref={attachColorInk} className="art-ink art-color-ink" aria-label="高清字符圖層" style={{display:effect==='ascii'&&!compare&&ready?'block':'none'}}/>
+   <HintPill hint={placing?null:hint} name="art" className="art-hint" style={{top:`calc((100cqh - min(100cqh - 24px, (100cqw - 24px) * ${dimensions.h/dimensions.w})) / 2 + 16px)`}}/>
    {placing&&<span ref={placementHint} className="art-placement-hint">點擊圖片進行放置</span>}
    {src&&<button aria-label="前後對比" aria-pressed={compare} data-haptic="none" className="art-compare" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);setCompare(true);}} onPointerUp={()=>setCompare(false)} onPointerCancel={()=>setCompare(false)} onLostPointerCapture={()=>setCompare(false)} onKeyDown={e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();setCompare(true);}}} onKeyUp={e=>{if(e.key===' '||e.key==='Enter')setCompare(false);}} onBlur={()=>setCompare(false)}><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 6H4.5A1.5 1.5 0 0 0 3 7.5v9A1.5 1.5 0 0 0 4.5 18H12" stroke="white" strokeWidth="1.5"/><path d="M12 3v18" stroke="white" strokeWidth="1.5" strokeLinecap="round"/><path d="M12 6h7.5A1.5 1.5 0 0 1 21 7.5v9a1.5 1.5 0 0 1-1.5 1.5H12" stroke="currentColor" strokeWidth="1.5"/></svg></button>}
   </section>
   <section className="art-panel" onPointerDownCapture={()=>{if(historyTimer.current)clearTimeout(historyTimer.current);remember();}}><nav aria-label="藝術工具">{tabs.map(label=><button key={label} aria-pressed={tab===label} onClick={()=>selectTab(label)}>{label}</button>)}</nav><div className={'art-controls'+(effect==='tracking'&&tab!=='效果'?' art-tracking-controls':'')}>
    {tab==='效果'&&<div className="art-effect-list art-presets">{EFFECTS.map(item=><button key={item.id} aria-pressed={effect===item.id} onClick={()=>{setEffect(item.id);setPlacing(false);}}>{item.name}</button>)}</div>}
    {effect==='ascii'&&tab==='字符'&&<><label className="art-chars">自訂字符<KeyboardSafeInput aria-label="字符序列" value={settings.characters} maxLength={48} onChange={e=>setSettings(s=>({...s,characters:e.target.value}))}/></label><div className="art-presets art-character-presets">{ASCII_PRESETS.map(x=><button key={x} aria-pressed={settings.characters===x} onClick={()=>setSettings(s=>withAsciiPreset(s,x))}>{x}</button>)}</div>{range('密度','columns',24,180)}</>}
-   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{[['亮部',0],['暗部',3],...(isNative()?[['主體',4]]:[]),['邊緣',1],['色彩',2]].map(([x,metric])=><button key={x} aria-pressed={(subjectWait?4:settings.metric)===metric} aria-busy={metric===4&&subjectWait} onClick={()=>void pickMetric(Number(metric))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
+   {effect==='ascii'&&tab==='範圍'&&<><div className="art-presets">{[['亮部',0],['暗部',3],...(isNative()?[['主體',4]]:[]),['邊緣',1],['色彩',2]].map(([x,metric])=><button key={x} aria-pressed={settings.metric===metric} aria-busy={metric===4&&subjectWait} onClick={()=>void pickMetric(Number(metric))}>{x}</button>)}</div>{slider('範圍',100-settings.low,0,100,v=>setSettings(s=>withAsciiCoverage(s,v)),1,'%')}</>}
    {effect==='ascii'&&tab==='外觀'&&<><div className="art-color"><span>字符顏色</span><div className="art-presets"><button aria-pressed={settings.color} onClick={()=>setSettings(s=>({...s,color:true}))}>原色</button><button aria-pressed={!settings.color} onClick={()=>setSettings(s=>({...s,color:false}))}>白色</button></div></div>{binary('保留底圖',settings.background,value=>setSettings(s=>({...s,background:value})))}{binary('發光',!!settings.glow,value=>setSettings(s=>({...s,glow:value?50:0})))}</>}
    {effect==='tracking'&&tab==='節點'&&<>{groups(['偵測','輪廓','連線','顏色'])}
     {section==='顏色'&&<ArtColorControls value={tracking.palette} onChange={color=>updateTracking('palette',color)}/>}
@@ -315,7 +321,6 @@ export function ArtStudio({onClose,initialSrc=''}:{onClose:()=>void;initialSrc?:
   </div></section>
   <input hidden ref={input} type="file" accept="image/*" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;const revision=++importRevision.current;setBusy(true);setReady(false);setError('');setCompare(false);try{const next=(isNative()?await import('../utils/nativeImage').then(m=>m.nativeImportCapped(f,MOBILE_MAX_PIXELS)).catch(()=>null):null)??await processImageFile(f);if(revision===importRevision.current){setSrc(next);setSourceRevision(revision);setTracking(s=>({...s,zones:[]}));}}catch(err){if(revision===importRevision.current)setError(String(err));}finally{if(revision===importRevision.current)setBusy(false);}}}/>
   {saving&&<HeldBusy label="儲存中"/>}
-  {exportFile&&<div data-export-screen className="art-export" role="dialog" aria-modal="true" aria-label="儲存預覽"><ExportActionLift/><header><button aria-label="返回主頁" onClick={onClose}><ChevronLeft size={22}/></button></header><div data-export-media className="art-export-image">{(exportPreview?previewUrl:exportUrl)&&<img ref={dropImgOnUnmount} className="allow-callout" src={exportPreview?previewUrl:exportUrl} alt="匯出預覽"/>}</div><footer data-export-actions>{exportUrl&&<SaveButton urls={[exportUrl]}/>}<div><button onClick={()=>void revealBack(()=>setExportFile(null))}>繼續編輯</button><button onClick={()=>{setExportFile(null);input.current?.click();}}>修下一張</button></div></footer></div>}
-  {error&&<div role="alert" className="art-error" onClick={()=>setError('')}>{error}</div>}
+  {exportFile&&(<div data-export-screen className="art-export" role="dialog" aria-modal="true" aria-label="儲存預覽"><ExportActionLift/><header><button aria-label="返回主頁" onClick={onClose}><ChevronLeft size={22}/></button></header><div data-export-media className="art-export-image">{(exportPreview?previewUrl:exportUrl)&&<img ref={dropImgOnUnmount} className="allow-callout" src={exportPreview?previewUrl:exportUrl} alt="匯出預覽"/>}</div><footer data-export-actions>{exportUrl&&<SaveButton urls={[exportUrl]} picture={picture}/>}<div><button onClick={()=>void revealBack(()=>setExportFile(null))}>繼續編輯</button><button onClick={()=>{setExportFile(null);input.current?.click();}}>修下一張</button></div></footer></div>)}
  </div>;
 }

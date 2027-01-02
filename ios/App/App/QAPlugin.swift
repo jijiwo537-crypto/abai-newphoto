@@ -24,6 +24,9 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "whiteWatch", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "whitePause", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "glassTitles", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sampleAlert", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "realPanel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scenario", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "log", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "makePhoto", returnType: CAPPluginReturnPromise),
@@ -46,10 +49,16 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "recStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "filmStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "killWeb", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "killReport", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "knob", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loopSlider", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "bigCube", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openNativeCollage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPrepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "parityPaint", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pageMenu", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "presented", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pace", returnType: CAPPluginReturnPromise),
     ]
 
     /// 同一份紀錄也寫進 App 的 Documents/abaiqa.log，CI 從模擬器裡直接拿檔案（不靠系統紀錄）
@@ -73,7 +82,14 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     private static var mainPing: CFTimeInterval = 0
     private static var stuckReported = false
     private static var watchdog: DispatchSourceTimer?
-    private static var scenarioName: String {
+    private static let scenarioName: String = {
+        let s = launchArgument()
+        guard !s.isEmpty, ABAIVariant.isQA else { return s }
+        let args = ProcessInfo.processInfo.arguments, i = args.firstIndex(of: "-abaiSHA")
+        if ABAIVariant.allows(s, commit: i.flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "") { return s }
+        write("QA REFUSED scenario=\(s) commit=\(ABAIVariant.commit)"); return ""
+    }()
+    private static func launchArgument() -> String {
         if let v = UserDefaults.standard.string(forKey: "abaiQA"), !v.isEmpty { return v }
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-abaiQA"), i + 1 < args.count { return args[i + 1] }
@@ -87,6 +103,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         /* 測試期間（和兩輪測試之間的等待）手機不要自動鎖：鎖了之後沒有人在旁邊就接不下去。只有電腦帶這兩個參數打開時才算，平常開 App 不受影響 */
         if !s.isEmpty || ProcessInfo.processInfo.arguments.contains("-abaiAwake") { DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = true } }
         guard !s.isEmpty else { return }
+        if ABAIVariant.isQA { Self.write("QA IDENTITY bundle=\(Bundle.main.bundleIdentifier ?? "") commit=\(ABAIVariant.commit) scenario=\(s)") }
         Self.write("native loaded scenario=\(s) args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
         /* App 切到背景、收到記憶體警告、網頁的處理程序被系統收掉：都記下來 */
         let nc = NotificationCenter.default
@@ -206,21 +223,6 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
     /// path：輸入圖（PNG／JPEG）；fx：跟網頁 PhotoFx 同一個物件。回傳 path、ms、w、h
     /// 比對沒過的圖留下來（Documents/qa-parity/，CI 會一起收）：path 複製成 name
     /// 開原生創意拼圖畫面：state＝作品狀態 JSON（照片用 {__img: 代號}）、images＝[{key, path}]、regionSrc＝照片區 src → 代號
-    /// 讀照片給原生拼圖：照 EXIF 方向轉正、長邊最多 3072（4800 萬像素的原圖不整張解開，記憶體才不會爆）。
-    /// 回傳照片＋轉正後的原始尺寸（網頁的 naturalWidth／naturalHeight，算底圖工作尺寸用）
-    static func loadCollagePhoto(_ path: String, maxSide: Int = 3072) -> (img: CGImage, w: Int, h: Int)? {
-        let url = path.hasPrefix("file://") ? URL(string: path) : URL(fileURLWithPath: path)
-        guard let u = url, let src = CGImageSourceCreateWithURL(u as CFURL, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
-              let pw = props[kCGImagePropertyPixelWidth] as? Int, let ph = props[kCGImagePropertyPixelHeight] as? Int, pw > 0, ph > 0 else { return nil }
-        let orient = props[kCGImagePropertyOrientation] as? Int ?? 1
-        let (w, h) = orient >= 5 && orient <= 8 ? (ph, pw) : (pw, ph)
-        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                     kCGImageSourceThumbnailMaxPixelSize: min(maxSide, max(w, h)), kCGImageSourceShouldCacheImmediately: true]
-        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        return (img, w, h)
-    }
-
     /// 開原生創意拼圖。兩種給法：
     /// ‧ state：已經是作品狀態（照片用 {__img: 代號}）
     /// ‧ draft：網頁草稿（toolDraft 'collage' 的 state）＋ baseKey：底圖是 images 裡哪一張 —— 由共用核心 draftToSceneJSON 轉換（規則跟網頁讀草稿同一份）
@@ -233,7 +235,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.global(qos: .userInitiated).async {
             var images: [String: CGImage] = [:], dims: [String: (Int, Int)] = [:], paths: [String: String] = [:]
             for item in items {
-                guard let key = item["key"] as? String, let path = item["path"] as? String, let r = Self.loadCollagePhoto(path) else { continue }
+                guard let key = item["key"] as? String, let path = item["path"] as? String, let r = ABAIImageCore.loadCollagePhoto(path) else { continue }
                 images[key] = r.img; dims[key] = (r.w, r.h); paths[key] = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : path
             }
             var json = stateStr
@@ -373,9 +375,41 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             let sel = NSSelectorFromString("_killWebContentProcess")
             guard wv.responds(to: sel) else { call.resolve(["ok": false, "why": "這版 WebKit 沒有測試用的關閉方法"]); return }
             call.resolve(["ok": true])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { _ = wv.perform(sel) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                /* 關掉的前後，每 1/60 秒數一次網頁旁邊還掛著幾塊原生按鈕：網頁一重來就要是 0，等新的首頁自己要才回來 */
+                let t0 = CACurrentMediaTime(), was = MainViewController.restarts; self.killBefore = NativeGlassPlugin.qaLeft; self.killRows = []; self.killLeft = -1
+                Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { t in
+                    let n = NativeGlassPlugin.qaLeft, ms = Int((CACurrentMediaTime() - t0) * 1000)
+                    if MainViewController.restarts > was && self.killLeft < 0 { self.killLeft = n }
+                    if self.killRows.last?.1 != n { self.killRows.append((ms, n)) }
+                    if ms > 15000 { t.invalidate() }
+                }
+                _ = wv.perform(sel)
+            }
         }
     }
+    private var killRows: [(Int, Int)] = [], killBefore = 0, killLeft = -1
+    /// 測試用：在暫存資料夾寫一份 129 階、約 80MB 的濾鏡檔（顏色有公式，讀回來可以對）
+    @objc func bigCube(_ call: CAPPluginCall) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent("abai-qa-big.cube"), n = 129
+            FileManager.default.createFile(atPath: u.path, contents: Data("TITLE \"qa\"\nLUT_3D_SIZE \(n)\n".utf8))
+            guard let h = try? FileHandle(forWritingTo: u) else { call.reject("寫不了"); return }
+            h.seekToEndOfFile(); let v = (0..<n).map { i -> (String, String) in let x = Double(i) / Double(n - 1); return (String(format: "%.10f", x * x), String(format: "%.10f", 1 - x)) }
+            for b in 0..<n { autoreleasepool { var s = ""; s.reserveCapacity(n * n * 40); for g in 0..<n { for r in 0..<n { s += v[r].0; s += " "; s += v[g].1; s += " "; s += v[b].0; s += "\n" } }; h.write(Data(s.utf8)) } }
+            try? h.close(); call.resolve(["path": u.path, "bytes": (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int) ?? 0])
+        }
+    }
+    /// 跨頁拼圖動畫頁的循環間隔：按住、推到 t、放開（不送值給網頁），回報線和鈕的位置
+    @objc func loopSlider(_ call: CAPPluginCall) { let t = call.getDouble("t") ?? 0.5
+        DispatchQueue.main.async {
+            func find(_ v: UIView) -> ABAILoopSlider? { if v.isHidden { return nil }; if let s = v as? ABAILoopSlider { return s }; for c in v.subviews { if let s = find(c) { return s } }; return nil }
+            guard let root = self.bridge?.webView?.window, let s = find(root) else { call.resolve(["found": false]); return }
+            s.qaHold(t) { call.resolve($0) }
+        }
+    }
+    @objc func knob(_ call: CAPPluginCall) { DispatchQueue.main.async { var o: [String: Any] = ABAISliderKnob.qa; if call.getBool("reset") == true { ABAISliderKnob.qaReset() }; if let web = self.bridge?.webView, let k = web.superview?.subviews.last(where: { $0 is ABAISliderKnob }) { let c = web.convert(k.center, from: web.superview); o["x"] = c.x; o["y"] = c.y }; call.resolve(o) } }
+    @objc func killReport(_ call: CAPPluginCall) { DispatchQueue.main.async { call.resolve(["before": self.killBefore, "left": self.killLeft, "rows": self.killRows.map { [$0.0, $0.1] }, "restarts": MainViewController.restarts]) } }
     @objc func recStop(_ call: CAPPluginCall) {
         let label = call.getString("label") ?? "rec"
         /* 12/21 第十八輪（使用者：創意拼圖正常縮放，上方遮罩、圖案時不時閃一下）：網頁給幾段「畫面應該完全不動」的時間
@@ -427,6 +461,28 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                    同一格有 2 塊以上才算（排除雜訊）。moving＝前後兩格本來就在動（過場中），這時網點、條紋剛好移半格也會像一閃 → 由網頁看佔多少塊再判；
                    連續幾格的只在畫面本來靜止時算（移動中東西經過一塊再離開，也會連續幾格不同） */
                 var flashes: [[String: Any]] = []
+                /* 12/29（使用者影片：切換比例時圖片出現兩張）：畫面上的拼圖一定是一個完整的長方形。
+                   照片跟色塊大小差一格時，外框會變成十字形 → 四個角有兩個以上是背景色，就是疊了兩張 */
+                var doubles: [[String: Any]] = [], boxed = 0
+                if call.getBool("oneBox") == true, let ar = call.getObject("area"), num(ar, "sw") > 0, fr.count > 0 {
+                    let q = Double(fr[0].1.width) / num(ar, "sw"), box = CGRect(x: num(ar, "x") * q, y: num(ar, "y") * q, width: num(ar, "w") * q, height: num(ar, "h") * q).integral
+                    for (i, f) in fr.enumerated() { autoreleasepool {
+                        guard let cut = f.1.cropping(to: box) else { return }
+                        let w = cut.width, h = cut.height; var px = [UInt8](repeating: 0, count: w * h * 4)
+                        guard w > 20, h > 20, let g = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
+                        g.interpolationQuality = .none; g.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+                        let bg = (Int(px[(w + 1) * 4]), Int(px[(w + 1) * 4 + 1]), Int(px[(w + 1) * 4 + 2]))
+                        func fg(_ x: Int, _ y: Int) -> Bool { let k = (y * w + x) * 4; return max(abs(Int(px[k]) - bg.0), abs(Int(px[k + 1]) - bg.1), abs(Int(px[k + 2]) - bg.2)) > 22 }
+                        var col = [Int](repeating: 0, count: w), row = [Int](repeating: 0, count: h)
+                        for y in 0..<h { for x in 0..<w where fg(x, y) { col[x] += 1; row[y] += 1 } }
+                        /* 邊條要夠長才算（排除畫面角落的小按鈕） */
+                        let cm = (col.max() ?? 0) * 2 / 5, rm = (row.max() ?? 0) * 2 / 5
+                        guard cm > 10, rm > 10, let x0 = col.firstIndex(where: { $0 > cm }), let x1 = col.lastIndex(where: { $0 > cm }), let y0 = row.firstIndex(where: { $0 > rm }), let y1 = row.lastIndex(where: { $0 > rm }), x1 - x0 > 12, y1 - y0 > 12 else { return }
+                        boxed += 1
+                        let empty = [(x0 + 1, y0 + 1), (x1 - 1, y0 + 1), (x0 + 1, y1 - 1), (x1 - 1, y1 - 1)].filter { !fg($0.0, $0.1) }.count
+                        if empty >= 2 { let c4 = [(x0 + 1, y0 + 1), (x1 - 1, y0 + 1), (x0 + 1, y1 - 1), (x1 - 1, y1 - 1)].map { p -> String in let k = (p.1 * w + p.0) * 4; return "\(px[k]).\(px[k + 1]).\(px[k + 2])" }; doubles.append(["i": i, "ms": Int(f.0), "empty": empty, "box": [x0, y0, x1, y1], "size": [w, h], "bg": "\(bg.0).\(bg.1).\(bg.2)", "corners": c4.joined(separator: " "), "rows": [row[y0], row[y0 + 2], row[y0 + 6], row[y1 - 6], row[y1 - 2], row[y1]], "cols": [col[x0], col[x0 + 2], col[x0 + 6], col[x1 - 6], col[x1 - 2], col[x1]]]) }
+                    } }
+                }
                 if let ar = call.getObject("area"), num(ar, "sw") > 0, num(ar, "w") > 1, num(ar, "h") > 1, fr.count > 3 {
                     let q = Double(fr[0].1.width) / num(ar, "sw"), box = CGRect(x: num(ar, "x") * q, y: num(ar, "y") * q, width: num(ar, "w") * q, height: num(ar, "h") * q).integral
                     let gw = 36, gh = max(4, Int((36 * box.height / max(1, box.width)).rounded())), size = gw * gh
@@ -489,7 +545,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                     stills.append(["name": (o["name"] as? String) ?? "", "frames": idx.count, "changed": changed, "worst": (worst * 10).rounded() / 10, "at": at])
                 }
-                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "spikes": spikes, "flashes": flashes, "still": stills])
+                call.resolve(["n": fr.count, "ms": fr.last?.0 ?? 0, "wall": wall, "spikes": spikes, "flashes": flashes, "still": stills, "doubles": doubles, "boxed": boxed])
             }
         }
         if live && call.getBool("keep") == true && RPScreenRecorder.shared().isRecording { done(nil); return }
@@ -751,6 +807,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// 某一組原生玻璃按鈕現在真正的字（網頁那邊對、原生沒跟上的情況，只有看這裡才知道）
+    @objc func glassTitles(_ call: CAPPluginCall) { let g = call.getString("group") ?? ""; DispatchQueue.main.async { call.resolve(["titles": NativeGlassPlugin.qaTitles(g)]) } }
     private static var watchPaused = false
     /// 量流暢度時暫停白屏監看（截圖會佔住主執行緒，讓量到的每格時間失真）
     @objc func whitePause(_ call: CAPPluginCall) {
@@ -758,8 +816,60 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async { Self.watchPaused = on; call.resolve() }
     }
 
+    /// 真的叫網頁跳一次 alert／confirm，讀按鈕的字，替使用者按（pick＝好／取消；drop＝框直接被收掉），回傳網頁收到的答案
+    @objc func realPanel(_ call: CAPPluginCall) {
+        let js = call.getBool("confirm") ?? true ? "String(confirm('測試'))" : "((window.__abaiRawAlert||alert)('測試'),'完')", yes = call.getBool("yes") ?? true, drop = call.getBool("drop") ?? false
+        DispatchQueue.main.async {
+            guard let web = self.bridge?.webView, let host = self.bridge?.viewController else { call.reject("沒有網頁"); return }
+            var words: [String] = []
+            web.evaluateJavaScript(js) { v, _ in call.resolve(["words": words, "answer": v as? String ?? ""]) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                let a = host.presentedViewController as? UIAlertController; words = a?.actions.map { $0.title ?? "" } ?? []
+                if !drop { WebPanels.open?.give(yes) }; a?.dismiss(animated: false)
+            }
+        }
+    }
+
+    /// 拍照用：用跟網頁提示完全一樣的系統框顯示一段字（網頁自己跳的會把程式停住，沒辦法拍）；沒給 text＝收起來
+    @objc func sampleAlert(_ call: CAPPluginCall) {
+        let text = call.getString("text"), confirm = call.getBool("confirm") ?? false
+        DispatchQueue.main.async {
+            guard var top = self.bridge?.viewController else { call.reject("沒有視窗"); return }
+            if let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+            guard let text else { if top is UIAlertController { top.dismiss(animated: false) { call.resolve() } } else { call.resolve() }; return }
+            let a = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+            if confirm { a.addAction(UIAlertAction(title: WebPanels.cancel, style: .default)) }
+            a.addAction(UIAlertAction(title: WebPanels.ok, style: .default))
+            top.present(a, animated: false) { call.resolve() }
+        }
+    }
+
     /// pageMenu({ id, pick? })：真的打開某一頁「⋯」的系統選單，量它開在哪裡、由上到下的順序、分成幾段，再收起來。
     /// pick＝選單項目的標題：收起來後真的執行那一項
+    /// 現在蓋在 App 上面的系統畫面（例如檔案選擇器）；cancel＝當成使用者按取消，關掉它
+    /// 每一格記：離開始幾毫秒、欄位真正畫在哪個高度。off＝停下來把紀錄交出去
+    private final class Pace { var link: CADisplayLink?, t0: CFTimeInterval = 0, rows: [[Double]] = []
+        @objc func tick(_ l: CADisplayLink) { rows.append([(CACurrentMediaTime() - t0) * 1000, Double(NativeGlassPlugin.qaPanelTop ?? -1), (l.targetTimestamp - t0) * 1000]) } }
+    private static let pacer = Pace()
+    @objc func pace(_ call: CAPPluginCall) {
+        let off = call.getBool("off") ?? false
+        DispatchQueue.main.async {
+            let p = Self.pacer; p.link?.invalidate(); p.link = nil
+            if off { call.resolve(["rows": p.rows]); return }
+            p.rows = []; p.t0 = CACurrentMediaTime(); let l = CADisplayLink(target: p, selector: #selector(Pace.tick(_:))); l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120); l.add(to: .main, forMode: .common); p.link = l; call.resolve()
+        }
+    }
+    @objc func presented(_ call: CAPPluginCall) {
+        let cancel = call.getBool("cancel") ?? false
+        DispatchQueue.main.async {
+            guard let top = self.bridge?.viewController?.presentedViewController, !top.isBeingDismissed else { call.resolve([:]); return }
+            let name = String(describing: type(of: top))
+            guard cancel, let picker = top as? UIDocumentPickerViewController else { call.resolve(["name": name]); return }
+            picker.delegate?.documentPickerWasCancelled?(picker)
+            picker.dismiss(animated: true) { call.resolve(["name": name]) }
+        }
+    }
+
     @objc func pageMenu(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? "", pick = call.getString("pick")
         DispatchQueue.main.async {
@@ -903,7 +1013,21 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
                            let png = UIImage(cgImage: cg).pngData() { try? png.write(to: dir.appendingPathComponent(n.replacingOccurrences(of: "~", with: "-") + ".png")) }
                     }
                 }
-                call.resolve(["ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
+                /* 不一樣清楚時直接把數字帶回來（那一塊正中間連續 14 點的紅、綠、藍），不用另外拿圖 */
+                var why = ""
+                if let m = r.isEmpty ? nil : Optional(r[r.count / 2]), m < 0.9 || m > 1.11 {
+                    var at = 0
+                    for i in 0..<Swift.min(da.count, db.count) where abs(da[i] - db[i]) > abs(da[at] - db[at]) { at = i }
+                    let cols = Swift.max(1, (w - 2 - T + T - 1) / T)
+                    let y = 1 + (at / cols) * T + T / 2, x0 = 1 + (at % cols) * T + 16
+                    func row(_ g: [UInt8], _ yy: Int) -> String {
+                        var o: [String] = []
+                        for i in 0..<14 { let p = (yy * w + x0 + i) * 4; o.append("\(g[p]).\(g[p + 1]).\(g[p + 2])") }
+                        return o.joined(separator: " ")
+                    }
+                    why = String(format: "細節 %.2f/%.2f、第 %d 塊 %.2f/%.2f", da.reduce(0, +) / Double(da.count), db.reduce(0, +) / Double(db.count), at, da[at], db[at]) + "；按 \(row(A.px, y)) | \(row(A.px, y + 1))；放 \(row(B.px, y)) | \(row(B.px, y + 1))"
+                }
+                call.resolve(["why": why, "ratio": r.isEmpty ? 0 : r[r.count / 2], "tiles": r.count, "all": da.count, "dx": sh.dx, "dy": sh.dy, "gain": sh.gain, "mean": sh.mean])
             }
         }
     }
@@ -952,7 +1076,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
         let name = call.getString("name") ?? "diff"
         DispatchQueue.main.async {
         guard let A = Self.grabs[a], let B = Self.grabs[b] else { call.reject("找不到截圖"); return }
-        if call.getBool("keepA") != true { Self.grabs[a] = nil }; Self.grabs[b] = nil   // keepA：同一張基準要跟好幾張比（12/8 繼續編輯連拍）
+        if call.getBool("keepA") != true { Self.grabs[a] = nil }; if call.getBool("keepB") != true { Self.grabs[b] = nil }   // keepA：同一張基準要跟好幾張比（12/8 繼續編輯連拍）
         guard A.w == B.w, A.h == B.h else { call.reject("尺寸不同"); return }
         let blurR = call.getInt("blur") ?? 0
         DispatchQueue.global(qos: .userInitiated).async {

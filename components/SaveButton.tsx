@@ -1,3 +1,5 @@
+import {releasePictures,finishPictures,type PictureOutput} from '../utils/pictureOutput';
+import { qaExpose } from '../utils/qaExpose';
 import { haptic } from '../utils/haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import { BusyLayer, HeldBusy, heldBusyShowing, afterBusyGone, finishHeldBusy } from './BusyLayer';
@@ -35,6 +37,8 @@ function coverLayer() {
 /** 已經算過「儲存成功一次」的成品 */
 const reviewCounted = new Set<string>();
 type SaveProps = {
+  picture?: PictureOutput;
+  pngSource?: boolean;
   urls: string[];
   writeFiles?: typeof saveToPhotos;
   className?: string;
@@ -46,10 +50,10 @@ type SaveProps = {
 };
 export function SaveButton(props: SaveProps) {
   // 成品更換必須同步清除舊檔。等到 effect 才清，另一個 effect 仍會拿到上一批。
-  return <SaveSession key={JSON.stringify(props.urls)} {...props} />;
+  return <SaveSession key={JSON.stringify([props.urls,props.picture?.format,props.picture?.width])} {...props} />;
 }
 
-function SaveSession({ urls, className, label, review = false, onSaved, writeFiles = saveToPhotos }: SaveProps) {
+function SaveSession({ picture, pngSource, urls, className, label, review = false, onSaved, writeFiles = saveToPhotos }: SaveProps) {
   const [files, setFiles] = useState<File[]>([]);
   /* App 裡直接存進相簿：按下去顯示「儲存中…」，存好變成「已存到相簿」，失敗就說原因 */
   const [phase, setPhase] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -58,9 +62,10 @@ function SaveSession({ urls, className, label, review = false, onSaved, writeFil
   const [attempt, setAttempt] = useState(0);
   const [uncovered, setUncovered] = useState(false);
   const [remaining, setRemaining] = useState(0);
+  qaExpose({ saveFailed: setPrepareFailed, saveRemaining: setRemaining, savePhase: setPhase });
   const buzz = useRef<'success' | 'error' | null>(null);
   const alive = useRef(false);
-  const key = JSON.stringify(urls);
+  const key = JSON.stringify([urls,picture?.format,picture?.width]);
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -111,9 +116,9 @@ function SaveSession({ urls, className, label, review = false, onSaved, writeFil
       finishHeldBusy();
     };
     const timer = window.setTimeout(fail, 30000);
-    prepareFiles(urls, 'abai').then(fs => {
-      if (!live) return;
-      if (fs.length !== urls.length) fail();
+    prepareFiles(urls, 'abai').then(fs => finishPictures(fs,picture,pngSource)).then(fs => {
+      if (!live) { void releasePictures(fs); return; }
+      if (fs.length !== urls.length) { void releasePictures(fs); fail(); }
       else setFiles(fs);
     }, fail).finally(() => clearTimeout(timer));
     return () => { live = false; clearTimeout(timer); };
@@ -124,6 +129,10 @@ function SaveSession({ urls, className, label, review = false, onSaved, writeFil
     void save(true);
   }, [files]);
 
+  useEffect(() => () => {
+    const pending = jobs.get(key)?.running;
+    void Promise.resolve(pending).catch(()=>{}).then(()=>releasePictures(files));
+  }, [files,key]);
   const ready = files.length > 0;
   const videos = files.filter(f => f.type.startsWith('video')).length;
   const text = label ?? (
@@ -187,7 +196,10 @@ function SaveSession({ urls, className, label, review = false, onSaved, writeFil
       {prepareFailed ? '檔案準備失敗，點此重試' : !ready ? (isNative() ? '儲存中…' : '準備中…') : phase === 'saving' ? '儲存中…'
         : phase === 'saved' ? '已存到相簿' : remaining ? `重試剩餘 ${remaining} 個` : text}
     </button>
-
+    {remaining > 0 && phase === 'idle' && files.some(f=>f.type==='image/x-adobe-dng') &&
+      <button className="h-12 rounded-full px-4 text-white bg-white/10" onClick={e=>{
+        e.stopPropagation(); void shareSheet(files.slice(-remaining));
+      }}>分享未存檔案</button>}
     </>
   );
 };

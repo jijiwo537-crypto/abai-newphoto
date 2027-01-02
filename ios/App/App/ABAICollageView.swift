@@ -303,6 +303,7 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
     private enum PickTarget { case mask, base }
     private var pickTarget: PickTarget = .mask
     private func pickPhoto(for t: PickTarget) {
+        guard ABAIVariant.photos else { return }
         pickTarget = t
         var cfg = PHPickerConfiguration(); cfg.filter = .images; cfg.selectionLimit = 1
         let p = PHPickerViewController(configuration: cfg); p.delegate = self
@@ -316,7 +317,7 @@ final class ABAICollageViewController: UIViewController, PHPickerViewControllerD
             // 暫存檔只在這個區塊裡有效：先複製出來，再到背景讀
             guard let url = url, let kept = ABAICollageDocument.persistPhoto(url) else { return }
             DispatchQueue.global(qos: .userInitiated).async {
-                guard let r = QAPlugin.loadCollagePhoto(kept.path) else { return }
+                guard let r = ABAIImageCore.loadCollagePhoto(kept.path) else { return }
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     switch target {

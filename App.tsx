@@ -38,9 +38,11 @@ const LUT_LIST = [
   /* F18 已刪除：內部編號與檔案不動（舊作品才不會套錯），只有名字往前一號 */
   { id: 'f19', name: 'F18', url: './luts/f19.webp?v=2' },
   { id: 'f20', name: 'F19', url: './luts/f20.webp?v=2' },
-  { id: 'f21', name: 'F20', url: './luts/f21.webp?v=2' },
+  { id: 'f21', name: 'F20', url: './luts/f21.webp?v=3' },
   { id: 'f22', name: 'F21', url: './luts/f22.webp?v=2' },
   { id: 'f23', name: 'F22', url: './luts/f23.webp?v=2' },
+  { id: 'f24', name: 'F23', url: './luts/f24.png?v=2' },
+  { id: 'f25', name: 'F24', url: './luts/f25.png?v=2' },
 ];
 
 // 支援 RAW、HEIC，其他格式交給 ImageMagick 處理
@@ -520,7 +522,7 @@ const App: React.FC = () => {
           catch (err) { console.error('Failed to process image:', f.name, err); bad.push(f.name || '（未命名）'); }
         }
         if (!urls.length) throw new Error('全部都無法處理');
-        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常加入：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
+        if (bad.length) window.setTimeout(() => alert(`有${bad.length}張無法處理，已略過\n其餘${urls.length}張照常加入：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
         setEditorRawMap(prev => ({ ...prev, ...map }));
         setEditorImages(prev => [...prev, ...urls]);
       } catch (err) {
@@ -735,7 +737,7 @@ const App: React.FC = () => {
         if (!urls.length) throw new Error('全部都無法處理');
         await ImageEditor.warm();
         if (firstGood && firstGood !== files[0]) setEditorFile(firstGood);
-        if (bad.length) window.setTimeout(() => alert(`有 ${bad.length} 張無法處理，已略過，其餘 ${urls.length} 張照常開啟：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
+        if (bad.length) window.setTimeout(() => alert(`有${bad.length}張無法處理，已略過\n其餘${urls.length}張照常開啟：` + '\n' + bad.slice(0, 5).join('\n') + (bad.length > 5 ? '\n' + `…等 ${bad.length} 張` : '')), 0);
         setToolDraftState(templateState());
         if (template) { setHistKey(null); setReturnToTemplates(true); }
         if (Object.keys(rawMap).length) rawHintToEditorRef.current = true;
@@ -806,6 +808,45 @@ const App: React.FC = () => {
     });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /* 別人傳來的範本（.abaitemplate）：存成一份新的拼圖專案再打開，不動到手上的作品。
+     正在編輯時先留著，回到主頁就打開 */
+  const pendingTemplate = useRef<string | null>(null), openingTemplate = useRef(false);
+  const openPendingTemplate = async () => {
+    const text = pendingTemplate.current;
+    if (!text || openingTemplate.current || resumeLock.current || currentViewRef.current !== 'home') return;
+    openingTemplate.current = true; pendingTemplate.current = null;
+    try {
+      const [{ openTemplate }, { archiveLayoutProject, newLayoutProjectId }] = await Promise.all([import('./utils/layoutShare'), import('./utils/collageDraft')]);
+      const draft = await openTemplate(text), id = newLayoutProjectId(), ok = await archiveLayoutProject(draft, id);
+      for (const f of draft.floatingImages) if (f.slot && f.src) URL.revokeObjectURL(f.src);
+      if (!ok) { alert('範本沒有存成功，請確認手機還有空間後再試一次。'); return; }
+      await handleResume({ id, kind: 'layout' });
+    } catch (e) { alert(/template-newer/.test(String(e)) ? '這個範本是用較新版的 ABAI 做的，請先更新。' : '這個範本無法打開，檔案可能不完整。'); }
+    finally { openingTemplate.current = false; }
+  };
+  const openTemplateNow = useRef(openPendingTemplate); openTemplateNow.current = openPendingTemplate;
+  useEffect(() => { if (currentView === 'home' && pendingTemplate.current) void openTemplateNow.current(); }, [currentView]);
+  useEffect(() => {
+    const take = (text: string) => { pendingTemplate.current = text; if (currentViewRef.current === 'home') void openTemplateNow.current(); else alert('收到範本了，回到主頁就會打開。'); };
+    const onText = (e: Event) => take(String((e as CustomEvent).detail));
+    window.addEventListener('abai:open-template', onText);
+    let sub: { remove(): Promise<void> } | undefined, gone = false, last = '';
+    if (isNative()) void (async () => {
+      const [{ App: Shell }, { Filesystem, Encoding }] = await Promise.all([import('@capacitor/app'), import('@capacitor/filesystem')]);
+      const fromFile = async (url?: string) => {
+        if (!url || url === last || !/^file:.*\.abaitemplate$/i.test(url)) return;
+        last = url;
+        try {
+          const size = (await Filesystem.stat({ path: url })).size; if (size > 4 * 1024 * 1024) throw new Error('template-too-big');
+          const { data } = await Filesystem.readFile({ path: url, encoding: Encoding.UTF8 }); take(String(data));
+        } catch { alert('這個範本無法打開，檔案可能不完整。'); }
+        finally { last = ''; if (/\/Documents\/Inbox\//.test(url)) void Filesystem.deleteFile({ path: url }).catch(() => {}); }   // 系統放進 App 的那份副本，讀完就刪
+      };
+      const s = await Shell.addListener('appUrlOpen', ({ url }) => void fromFile(url)); if (gone) { void s.remove(); return; } sub = s;
+      void fromFile((await Shell.getLaunchUrl())?.url);
+    })();
+    return () => { gone = true; window.removeEventListener('abai:open-template', onText); void sub?.remove(); };
   }, []);
   const handleResume = async (project?: {id:string;kind:ToolKind|'layout'}) => {
     if ((!resume && !project) || resumeLock.current) return;

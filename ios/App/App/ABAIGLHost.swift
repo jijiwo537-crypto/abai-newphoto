@@ -309,7 +309,7 @@ final class ABAIGLHost {
 }
 
 /// 多道遮罩保留在同一個指令緩衝，只有最後一張會讀回原生畫布。
-private final class BackdropMetal {
+final class BackdropMetal {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let stages: [String: MTLComputePipelineState]
@@ -510,7 +510,7 @@ private final class BackdropMetal {
         let slot: Int, width: Int, height: Int
     }
 
-    private static let shaders = """
+    static let shaders = """
     #include <metal_stdlib>
     using namespace metal;
     constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);

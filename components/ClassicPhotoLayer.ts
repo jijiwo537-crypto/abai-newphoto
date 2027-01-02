@@ -32,6 +32,10 @@ export class ClassicPhotoLayer {
   private content = document.createElementNS(NS, 'g');
   private image: SVGImageElement = document.createElementNS(NS, 'image');
   private shade = document.createElementNS(NS, 'rect');
+  /* 看不見的擦除範圍。WebKit 算「哪裡要重畫」時把範圍取整到最近的螢幕像素，照片邊緣只佔不到半個像素的那一條就被漏掉，
+     移動、擠壓時沿路留下一根根細線。這個框比照片大一圈、不畫任何東西、也不受頁面裁切，
+     它動的時候舊位置和新位置整塊都會重畫 */
+  private guard = document.createElementNS(NS, 'rect');
   private strips: SVGSVGElement[] = [];
   private images: SVGImageElement[] = [];
   private seamStrips: { side: number; svg: SVGSVGElement; image: SVGImageElement }[] = [];
@@ -57,7 +61,8 @@ export class ClassicPhotoLayer {
     }
     this.image.setAttribute('preserveAspectRatio', 'none');
     this.shade.setAttribute('fill', 'black');
-    this.content.append(this.image, this.shade); host.append(this.root);
+    this.guard.setAttribute('fill', 'none'); this.guard.dataset.photoGuard = '1';
+    this.content.append(this.image, this.shade); this.root.append(this.guard); host.append(this.root);
   }
   /* 換成另一份解析度（放大縮小時小副本↔原圖）：直接改 href 的話，新的那張載入、解碼好之前
      這張照片是空的 —— 就是放大縮小時「閃一下」。所以新的那份先在旁邊載好（看不見），
@@ -106,6 +111,9 @@ export class ClassicPhotoLayer {
     // 不重設 viewBox：跟線條、頁面位置完全同一套邏輯單位。viewport 的範圍不能跟著某一張照片
     const column = this.root.parentElement?.parentElement;
     attr(this.root, { width: parseFloat(column?.style.width || '1'), height: parseFloat(column?.style.height || '1') });
+    /* 多留的一圈用螢幕點算：預覽縮到最小 0.06 倍也還有一個點以上 */
+    const spread = 20, bw = Math.abs(matrix.a) * w + Math.abs(matrix.c) * h, bh = Math.abs(matrix.b) * w + Math.abs(matrix.d) * h;
+    attr(this.guard, { x: matrix.e - bw / 2 - spread, y: matrix.f - bh / 2 - spread, width: bw + 2 * spread, height: bh + 2 * spread });
     attr(this.content, { transform: `matrix(${matrix.a} ${matrix.b} ${matrix.c} ${matrix.d} ${matrix.e} ${matrix.f})` });
     if (clip) { attr(this.clipRect, clip); attr(this.clipped, { 'clip-path': `url(#${this.clipId})` }); }
     else if (this.clipped.getAttribute('clip-path') !== null) this.clipped.removeAttribute('clip-path');

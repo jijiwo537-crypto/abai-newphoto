@@ -4,6 +4,7 @@ import { nativePlugin, fileSrc, nativePathOf } from './nativeBridge';
 import { setImageBudget } from './memoryBudget';
 
 interface NativeImageApi {
+  pictureFile(o: {path:string;format:string;width:number}): Promise<{path:string;format?:string}>;
   memory(): Promise<{ available: number; physical: number }>;
   info(o: { path: string }): Promise<{ width: number; height: number }>;
   downsample(o: { path: string; maxPixel: number; quality?: number }): Promise<{ path: string; width: number; height: number }>;

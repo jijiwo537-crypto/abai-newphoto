@@ -23,6 +23,21 @@ enum ABAIAdjustment {
 }
 
 enum ABAIImageCore {
+    /// 讀照片給原生拼圖：照 EXIF 方向轉正、長邊最多 3072（4800 萬像素的原圖不整張解開，記憶體才不會爆）。
+    /// 回傳照片＋轉正後的原始尺寸（網頁的 naturalWidth／naturalHeight，算底圖工作尺寸用）
+    static func loadCollagePhoto(_ path: String, maxSide: Int = 3072) -> (img: CGImage, w: Int, h: Int)? {
+        let url = path.hasPrefix("file://") ? URL(string: path) : URL(fileURLWithPath: path)
+        guard let u = url, let src = CGImageSourceCreateWithURL(u as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let pw = props[kCGImagePropertyPixelWidth] as? Int, let ph = props[kCGImagePropertyPixelHeight] as? Int, pw > 0, ph > 0 else { return nil }
+        let orient = props[kCGImagePropertyOrientation] as? Int ?? 1
+        let (w, h) = orient >= 5 && orient <= 8 ? (ph, pw) : (pw, ph)
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: min(maxSide, max(w, h)), kCGImageSourceShouldCacheImmediately: true]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return (img, w, h)
+    }
+
 
     // MARK: 色域與 context
 
@@ -675,6 +690,12 @@ enum ABAIImageCore {
         var f = [Float](repeating: 1, count: n)
         d.withUnsafeBytes { (p: UnsafeRawBufferPointer) in for i in 0..<n where i & 3 != 3 { f[i] = Float(p[i]) / 255 } }
         return Cube(size: size, data: f.withUnsafeBufferPointer { Data(buffer: $0) })
+    }
+
+    /// 原生自己算好的 RGBA 位元組
+    static func cube(rgba: [UInt8], size: Int) -> Cube {
+        let d = rgba.withUnsafeBufferPointer { s in [Float](unsafeUninitializedCapacity: s.count) { o, n in for i in 0..<s.count { o[i] = i & 3 == 3 ? 1 : Float(s[i]) / 255 }; n = s.count } }.withUnsafeBufferPointer { Data(buffer: $0) }
+        return Cube(size: size, data: d)
     }
 
     /// 同上，但色彩表放在檔案裡（64³ 的表 base64 有 5MB 多，不適合整包塞進橋接）

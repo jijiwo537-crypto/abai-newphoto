@@ -25,7 +25,12 @@ interface NativeGlassApi {
   closeMenu?(options?: { projectOnly: true }): Promise<void>;
   dialog?(o: NativeDialogOpts): Promise<{ id: string }>;
   closeDialog?(): Promise<void>;
+  systemAlert?(o: SystemAlertOpts): Promise<{ id: string }>;
+  closeSystemAlert?(o: { pick?: string }): Promise<void>;
+  tip?(o: { text: string; x?: number; y?: number; angle?: number; ms?: number }): Promise<{ w: number; h: number }>;
+  alertWords?(o: { ok: string; cancel: string }): Promise<void>;
   offset?(o: { group: string; x: number; y: number }): Promise<void>;
+  sliderKnob?(o: { phase: 'warm' | 'down' | 'move' | 'up' | 'hide'; x?: number; y?: number; /** 白點多寬（點） */ w?: number }): Promise<{ shown?: boolean } | void>;
   sheet?(o: NativeSheetPage): Promise<void>;
   closeSheet?(): Promise<void>;
   addListener(ev: 'sheet', cb: (d: { id: string }) => void): Promise<{ remove: () => void }>;
@@ -222,6 +227,7 @@ export async function openGlassMenu(anchor: HTMLElement, items: GlassMenuItem[],
   if (projectMenu) return openProjectGlassMenu(anchor, items, onChange);
   const p = await nativeGlass();
   if (!p?.menu) return false;
+  const g = globalThis as any; (g.__abaiMenus ||= []).push(`${Math.round(performance.now())}ms ${anchor.getAttribute('aria-label') || anchor.title || '選單'}`); if (g.__abaiMenus.length > 20) g.__abaiMenus.shift();   // 測試用：什麼時候開過哪個選單
   menuSubs.forEach(s => s.remove()); menuSubs = [];
   menuSubs.push(await p.addListener('menu', d => { if (!d.projectToken) onChange(String(d.id), String(d.value)); }));
   menuSubs.push(await p.addListener('menuClosed', d => { if (!d?.projectToken) { menuSubs.forEach(s => s.remove()); menuSubs = []; } }));
@@ -258,6 +264,27 @@ export async function closeNativeDialog(): Promise<void> {
   if (!isNative()) return;
   try { await (await nativeGlass())?.closeDialog?.(); } catch { /* 沒開著 */ }
 }
+
+/** 系統提示框（跟 alert() 同一個樣子的玻璃框，按鈕的字自己決定、不會把畫面停住）。回傳按了哪一顆的 id；被收掉回傳 ''。
+ *  沒有原生（電腦瀏覽器開發時）退回 alert／confirm */
+export type SystemAlertOpts = { title?: string; message?: string; buttons: { id: string; title: string }[] };
+export async function systemAlert(o: SystemAlertOpts): Promise<string> {
+  try { const p = isNative() ? await nativeGlass() : null; if (p?.systemAlert) return (await p.systemAlert(o)).id ?? ''; } catch { /* 往下退回 */ }
+  const text = [o.title, o.message].filter(Boolean).join('\n'), last = o.buttons[o.buttons.length - 1]?.id ?? '';
+  if (o.buttons.length < 2) { alert(text); return last; }
+  return confirm(text) ? last : o.buttons[0].id;
+}
+export async function closeSystemAlert(pick?: string): Promise<void> {
+  try { if (isNative()) await (await nativeGlass())?.closeSystemAlert?.({ pick }); } catch { /* 沒開著 */ }
+}
+/** 一行字的玻璃膠囊：x、y 是中心，過一下自己消失；text 空的＝馬上收掉。電腦瀏覽器開發時沒有 */
+export async function glassTip(text: string, at?: { x: number; y: number; angle?: number }, ms = 2000): Promise<{ w: number; h: number } | null> {
+  try { return (isNative() ? await (await nativeGlass())?.tip?.({ text, ...at, ms }) : null) ?? null; } catch { return null; }
+}
+/** 只有一句話的提示 */
+export const tell = (message: string) => systemAlert({ message, buttons: [{ id: 'ok', title: '好' }] });
+/** 網頁自己的 alert／confirm 那兩顆按鈕的字也跟著 App 的語言（換語言會重新載入，所以開 App 說一次就好） */
+export const nameAlertButtons = async () => { try { if (isNative()) await (await nativeGlass())?.alertWords?.({ ok: '好', cancel: '取消' }); } catch { /* 沒有就維持原生的預設字 */ } };
 
 /** 深色原生面板的一頁（設定、語言、條款…）。rows：一列一列的選項；sections：一段可以捲動的文字 */
 export type NativeSheetPage = { title: string; back?: boolean; rows?: { id: string; title: string; checked?: boolean; symbol?: string }[]; foot?: string; intro?: string; note?: string; sections?: { head?: string; body: string }[] };

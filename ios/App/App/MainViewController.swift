@@ -51,23 +51,39 @@ class MainViewController: CAPBridgeViewController {
         keyboardObservers.append(nc.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in self?.setTextInteraction(false) })
     }
 
+    /// 網頁的 alert／confirm：按鈕的字用「好／取消」（Capacitor 寫死成 Ok／Cancel）
+    private var panels: WebPanels?
     override open func capacitorDidLoad() {
+        if let web = bridge?.webView, let old = web.uiDelegate { let p = WebPanels(old, self); panels = p; web.uiDelegate = p }
         #if DEBUG
         /* 開發版：讓 Mac 的 Safari 網頁檢閱器看得到這個 WebView（iOS 16.4 起預設關閉），
            用來讀實機量測（[abai-perf]）。正式版（Release）不會開 */
         bridge?.webView?.isInspectable = true
         #endif
+        let raw = RawDecodePlugin(), preview = NativePreviewPlugin(), collage = NativeCollageLayerPlugin(), camera = NativeCameraPlugin()
+        let swap = SwapThumbPlugin(), stage = CrossStagePlugin(), zoom = ToolZoomPlugin(), glass = NativeGlassPlugin()
+        /* 每一個會在網頁上面或下面放原生畫面的外掛，照它自己平常離開的那條路收乾淨 */
+        dropLayers = {
+            func run(_ f: (CAPPluginCall) -> Void, _ o: [String: Any] = [:]) {
+                if let c = CAPPluginCall(callbackId: "abai-restart", methodName: "restart", options: o, success: { _, _ in }, error: { _ in }) { f(c) }
+            }
+            glass.webRestarted()
+            run(stage.watch, ["on": false]); run(swap.watch, ["on": false]); run(zoom.off)
+            run(raw.closeEditor); run(camera.stop); run(collage.hide); run(preview.hide)
+        }
         bridge?.registerPluginInstance(HeicExportPlugin())
-        bridge?.registerPluginInstance(RawDecodePlugin())
+        bridge?.registerPluginInstance(raw)
         bridge?.registerPluginInstance(MemoryPressurePlugin())
         bridge?.registerPluginInstance(NativeImagePlugin())
         bridge?.registerPluginInstance(NativePhotosPlugin())
-        bridge?.registerPluginInstance(NativePreviewPlugin())
-        bridge?.registerPluginInstance(NativeCollageLayerPlugin())
-        bridge?.registerPluginInstance(NativeCameraPlugin())
+        bridge?.registerPluginInstance(preview)
+        bridge?.registerPluginInstance(collage)
+        bridge?.registerPluginInstance(camera)
         bridge?.registerPluginInstance(HapticsPlugin())
-        bridge?.registerPluginInstance(SwapThumbPlugin())
-        bridge?.registerPluginInstance(NativeGlassPlugin())
+        bridge?.registerPluginInstance(swap)
+        bridge?.registerPluginInstance(stage)
+        bridge?.registerPluginInstance(zoom)
+        bridge?.registerPluginInstance(glass)
         bridge?.registerPluginInstance(VideoWriterPlugin())
         bridge?.registerPluginInstance(PhotoLibraryPlugin())
         /* 自動測試外掛只在 Debug（模擬器 CI、「更新到手機」裝到自己手機的版本）裡；
@@ -76,7 +92,57 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(QAPlugin())
         #endif
         bridge?.registerPluginInstance(StabilityPlugin())
+        restartWatch = bridge?.webView?.observe(\.isLoading, options: [.new]) { [weak self] web, _ in
+            guard let self, web.isLoading else { return }
+            if self.pageStarted { self.webRestarted() } else { self.pageStarted = true }
+        }
     }
+
+    /* 網頁重新開始時，上一頁的原生按鈕還在（使用者：放到背景很久再回來，開頭 logo 還在，底下那排按鈕卻已經出現）。
+       iOS 在背景把網頁程序收掉之後，Capacitor 只會重新載入網頁；原生這一側的按鈕、玻璃、預覽是 App 自己的畫面，沒有人收。
+       「網頁開始載入」這件事不管是被系統收掉還是自己重新整理都會發生，所以一律在這一刻收乾淨，等新的網頁自己要才出現。 */
+    private var restartWatch: NSKeyValueObservation?, pageStarted = false
+    private var dropLayers: (() -> Void)?
+    private(set) static var restarts = 0
+    private func webRestarted() {
+        Self.restarts += 1
+        // 舊網頁開的系統相簿、選色視窗：結果已經沒有人收，一起關掉
+        if let open = bridge?.viewController?.presentedViewController { open.dismiss(animated: false) }
+        dropLayers?()
+    }
+}
+
+/// 網頁的 alert／confirm 換成自己的按鈕字（跟著 App 的語言，見 utils/nativeGlass 的 alertWords）；其他事情原封不動交給 Capacitor。
+/// 樣子跟原本一樣是系統的 UIAlertController。不管框是怎麼不見的（沒有地方可以跳、網頁重新載入時被收掉），一定會回答網頁 ——
+/// 沒回答的話 WebKit 會直接讓 App 閃退。
+final class WebPanels: NSObject, WKUIDelegate {
+    static var ok = "好", cancel = "取消"
+    /// 只回答一次；整個框被丟掉時當成取消
+    final class Answer { private var f: ((Bool) -> Void)?; init(_ f: @escaping (Bool) -> Void) { self.f = f }; func give(_ v: Bool) { let g = f; f = nil; g?(v) }
+        deinit { if let f { DispatchQueue.main.async { f(false) } } } }
+    static weak var open: Answer?
+    private weak var old: (NSObjectProtocol & WKUIDelegate)?, host: UIViewController?
+    init(_ old: WKUIDelegate, _ host: UIViewController) { self.old = old; self.host = host }
+    override func responds(to s: Selector!) -> Bool { super.responds(to: s) || (old?.responds(to: s) ?? false) }
+    override func forwardingTarget(for s: Selector!) -> Any? { old }
+    private func ask(_ text: String, _ both: Bool, _ done: @escaping (Bool) -> Void) {
+        let answer = Answer(done); Self.open = answer
+        let a = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        if both { a.addAction(UIAlertAction(title: Self.cancel, style: .default) { _ in answer.give(false) }) }
+        a.addAction(UIAlertAction(title: Self.ok, style: .default) { _ in answer.give(true) })
+        show(a, answer, 12)
+    }
+    /// 上一個框正在收的那一瞬間跳不出來：等它收完再跳，不會默默不見
+    private func show(_ a: UIAlertController, _ answer: Answer, _ tries: Int) {
+        guard var top = host else { answer.give(false); return }
+        while let p = top.presentedViewController, !p.isBeingDismissed { top = p }
+        if top.presentedViewController != nil {
+            guard tries > 0 else { answer.give(false); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.show(a, answer, tries - 1) }
+        } else { top.present(a, animated: true) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) { ask(message, false) { _ in completionHandler() } }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) { ask(message, true, completionHandler) }
 }
 
 /// 網頁 → 原生的二進位通道：`fetch("abai-io://local/put?ext=png", { method: "POST", body: 位元組 })`

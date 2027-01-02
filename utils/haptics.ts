@@ -5,6 +5,8 @@
  *   detentMajor  主刻度、回到 0、回到預設值：明顯一點的一下
  *   edge         拉到頭：硬硬的一下（碰到擋塊）
  *   tick         切換選項、選濾鏡、開關（系統的「選取」手感）
+ *   dial         構圖的角度、梯形轉盤每一格：系統滾輪那種乾脆的一小格
+ *   turn         構圖的旋轉、翻轉、梯形按鈕：清楚俐落的一下
  *   press        一般按鈕：柔和的輕觸
  *   snap         物件吸附到對齊線
  *   select       拼圖裡選中一個物件：清楚但不吵的一下（同時有別的觸感就讓給它）
@@ -15,7 +17,7 @@ import { crossedZero } from './hapticDetents';
 import { isNative } from './native';
 import { nativePlugin } from './nativeBridge';
 
-type Kind = 'select' | 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'pagePickup' | 'pageZoomRebound' | 'success' | 'error';
+type Kind = 'dial' | 'turn' | 'select' | 'tick' | 'detent' | 'detentMajor' | 'press' | 'shutter' | 'snap' | 'edge' | 'edgeSoft' | 'pagePickup' | 'pageZoomRebound' | 'success' | 'error';
 let api: any = null;
 let loading = false;
 
@@ -36,7 +38,7 @@ export function prepareHaptics() { load(); installClickHaptics(); }
 
 /* 同一種回饋太密就略過（快速拖動時不會變成一串嗡嗡聲）。刻度最短 28ms 一下，其他 40ms */
 const last: Partial<Record<Kind, number>> = {};
-const GAP: Partial<Record<Kind, number>> = { detent: 28, detentMajor: 34 };
+const GAP: Partial<Record<Kind, number>> = { dial: 28, detent: 28, detentMajor: 34 };
 export function haptic(kind: Kind) {
   if (!isNative()) return;
   if (!api) { load(); return; }
@@ -48,7 +50,8 @@ export function haptic(kind: Kind) {
   { const g = globalThis as { __abaiHapticLog?: { kind: string; t: number }[] }; const l = (g.__abaiHapticLog ||= []); l.push({ kind, t: Math.round(now) }); if (l.length > 40) l.splice(0, l.length - 40); }
   try {
     switch (kind) {
-      case 'tick': api.selection(); break;
+      case 'tick': case 'dial': api.selection(); break;
+      case 'turn': api.impact({ style: 'light', intensity: 0.85 }); break;
       case 'select': api.impact({ style: 'medium', intensity: 0.7 }); break;   // 12/28 使用者：light 0.4 太不明顯
       case 'detent': api.impact({ style: 'light', intensity: 0.42 }); break;
       case 'detentMajor': api.impact({ style: 'rigid', intensity: 0.62 }); break;
@@ -93,11 +96,8 @@ export function sliderHaptic(prev: number, next: number, min: number, max: numbe
 const rangePrev = new WeakMap<HTMLInputElement, number>();
 export function noteRangeValue(el: HTMLInputElement) { rangePrev.set(el, parseFloat(el.value)); }
 
-/** 刻度轉盤用（相機的曝光、白平衡）：跟編輯頁「構圖角度」轉盤同一種手感 —— 每一格一下柔和、乾淨的輕觸 */
-export function dialHaptic(_index: number, _count: number, _major: boolean) {
-  if (!isNative()) return;
-  haptic('press');
-}
+/** 刻度轉盤（構圖的角度與梯形、相機的曝光與白平衡，全部同一種）：每一格是系統滾輪那種乾脆的一小格，回到預設值明顯一下。沒有聲音 */
+export const dialHaptic = (home: boolean) => haptic(home ? 'detentMajor' : 'dial');
 
 /* App 裡的開關、分頁、選項：點下去就有「選取」的觸感。
    靠屬性自動判斷（aria-pressed、role=tab／switch／radio，或寫了 data-haptic），不必每顆按鈕各自呼叫 */
@@ -131,7 +131,7 @@ export function installClickHaptics() {
     if (el.closest('[data-abai-gallery]')) return;
     const k = el.getAttribute('data-haptic');
     if (k === 'none') return;
-    haptic(k === 'press' || k === 'detentMajor' || k === 'shutter' ? k : 'tick');
+    haptic(k === 'press' || k === 'turn' || k === 'detentMajor' || k === 'shutter' ? k : 'tick');
   }, true);
 }
 

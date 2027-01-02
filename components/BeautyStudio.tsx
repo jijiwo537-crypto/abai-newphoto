@@ -1,3 +1,6 @@
+import {usePictureOutput} from '../utils/pictureOutput';
+import { StudioLookLayer, type StudioLook, type StudioLookApi } from './StudioLook';
+import { ZoomDriver } from '../utils/zoomDriver';
 import { slideBack, revealBack } from '../utils/pageTransition';
 import { dropImgOnUnmount } from '../utils/imgRelease';
 import { canvasToUrl, revokeUrl, revokeUrlsLater } from '../utils/blobUrl';
@@ -62,10 +65,11 @@ const MAKEUP_HARDNESS = 12;
 // 雙指縮放時第一根手指總是會先落下，沒有這道門檻就會先畫下一筆、也會閃出筆刷圈。
 const DRAG_START_PX = 5;
 /** 預覽最小可以縮到幾倍（跟編輯器一樣可以縮小，不是只能放大） */
-const VIEW_K_MIN = 0.5;
 /** 鬆手後筆刷圈停留的時間 */
 const RING_FLASH_MS = 217;
 
+/** 主頁美顏：沒有上排按鈕的工具，滑桿欄位矮多少 */
+const LOW_PANEL = 32;
 type BeautyTool = 'blemish' | 'clone' | 'patch' | 'wrinkle' | 'smooth' | 'liquify' | 'makeup';
 
 interface ToolDef { id: BeautyTool; label: string; icon: string; }
@@ -157,6 +161,9 @@ function makeWritable(s: Session) {
 
 interface BeautyStudioProps {
   onPainted?: () => void;
+  /** 嵌在編輯器裡：目前套的濾鏡、調節、特效（只管顯示，見 StudioLook） */
+  look?: StudioLook | null;
+  onLookReady?: (on: boolean) => void;
   imageSrc: string;
   /** 嵌在編輯器裡：照片目前的構圖（畫面照構圖顯示，作畫仍在原圖座標，見 studioGeo） */
   geo?: GeoParams | null;
@@ -298,7 +305,7 @@ const unionRect = (a: Rect | null, b: Rect): Rect => {
 };
 
 export const BeautyStudio: React.FC<BeautyStudioProps> = ({
-  imageSrc, onCancel, onHome, onRequestExit, onImportNew, onSendToEditor, initialState, embedded, align, onPainted, geo,
+  imageSrc, onCancel, onHome, onRequestExit, onImportNew, onSendToEditor, initialState, embedded, align, onPainted, geo, look, onLookReady,
 }) => {
 
   const [tool, setTool] = useState<BeautyTool>('blemish');
@@ -347,8 +354,10 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return [dx * k, dy * k];
   };
   const [saveState, setSaveState] = useState<'idle' | 'processing' | 'success'>('idle');
+
   /* 儲存格式（跟編輯、仿色一樣：JPG／PNG／HEIC，預設 PNG）。App 裡用原生黑色液態玻璃面板選，網頁版用網頁面板 */
-  const [exportFormat, setExportFormat] = useState<'jpg' | 'png' | 'heic'>('png');
+  const picture = usePictureOutput();
+  const exportFormat=picture.renderFormat, setExportFormat=picture.setFormat;
   const exportFormatRef = useRef(exportFormat); exportFormatRef.current = exportFormat;
   const [formatOpen, setFormatOpen] = useState(false);
   const [finalImage, setFinalImage] = useState<string | null>(null);
@@ -413,8 +422,19 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
   const stageRef = useRef<HTMLDivElement>(null);
   const [viewT, setViewT] = useState({ k: 1, tx: 0, ty: 0 });
   const viewTRef = useRef(viewT);
-  viewTRef.current = viewT;
-  const pinchRef = useRef<{ d0: number; k0: number; cx: number; cy: number } | null>(null);
+  const viewLayerRef = useRef<HTMLDivElement>(null);
+  /* 縮放手感跟編輯頁同一套（最小就是剛好放滿、縮過頭有阻力會彈回）。這一頁單指是筆刷，所以只有兩指會動照片 */
+  const zoomNativeOk = useRef(false);
+  const zoomRef = useRef<ZoomDriver | null>(null), lookApi = useRef<StudioLookApi | null>(null);
+  const zoom = zoomRef.current ??= new ZoomDriver({ max: 6, native: { two: true, canvas: () => lookApi.current?.canvas() ?? viewRef.current, blocks: 'button,label,input', ok: () => zoomNativeOk.current }, stage: () => stageRef.current, layer: () => viewLayerRef.current, photo: () => viewRef.current, commit: c => { viewTRef.current = c; setViewT(v => v.k === c.k && v.tx === c.tx && v.ty === c.ty ? v : c); } });
+  useEffect(() => { const d = zoomRef.current!; d.tool?.start(); return () => { d.stop(); d.tool?.stop(); }; }, []);
+  /* 欄位高度跟著工具變，預覽區的中心會差一半；放大中的照片以中心縮放，所以補回來，照片在螢幕上不動 */
+  const lowPanel = !embedded && tool !== 'liquify' && tool !== 'makeup', lowWas = useRef(lowPanel);
+  useLayoutEffect(() => {
+    if (lowWas.current === lowPanel) return; lowWas.current = lowPanel;
+    const d = zoomRef.current!, c = d.z.cam; d.set({ k: c.k, tx: c.tx, ty: c.ty + (lowPanel ? 1 : -1) * LOW_PANEL / 2 * (c.k - 1) });
+  }, [lowPanel]);
+  const pinchRef = useRef(false);
 
   const stageCenter = () => {
     const el = stageRef.current;
@@ -423,14 +443,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
   };
 
-  const applyView = useCallback((k: number, tx: number, ty: number) => {
-    const c = stageCenter();
-    const kk = clamp(k, VIEW_K_MIN, 6);
-    // 限制平移範圍，避免把圖拖到畫面外找不回來
-    const mx = Math.max(0, (kk - 1) * c.w * 0.5);
-    const my = Math.max(0, (kk - 1) * c.h * 0.5);
-    setViewT({ k: kk, tx: clamp(tx, -mx, mx), ty: clamp(ty, -my, my) });
-  }, []);
+  const applyView = useCallback((k: number, tx: number, ty: number) => zoomRef.current!.set({ k, tx, ty }), []);
 
   const isTapOnly = useCallback(() => {
     const c = cfg.current;
@@ -913,15 +926,8 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       // 第二根手指落下 → 進入縮放手勢，把已經畫下去的部分還原
       cancelStroke();
       gestureLockRef.current = true;
-      const [a, b] = [...pointersRef.current.values()];
-      const c = stageCenter();
-      pinchRef.current = {
-        d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
-        k0: viewTRef.current.k,
-        // 記錄雙指中心在「內容座標」的位置，縮放時以它為錨點
-        cx: ((a.x + b.x) / 2 - c.x - viewTRef.current.tx) / viewTRef.current.k,
-        cy: ((a.y + b.y) / 2 - c.y - viewTRef.current.ty) / viewTRef.current.k,
-      };
+      pinchRef.current = true;
+      zoom.fingers([...pointersRef.current.values()]);
       return;
     }
     if (gestureLockRef.current) return;
@@ -982,14 +988,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
 
     // 雙指：縮放 + 平移，完全不碰筆刷
     if (pinchRef.current && pointersRef.current.size >= 2) {
-      const [a, b] = [...pointersRef.current.values()];
-      const pin = pinchRef.current;
-      const c = stageCenter();
-      const d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
-      const k = clamp(pin.k0 * (d / pin.d0), VIEW_K_MIN, 6);
-      const mx = (a.x + b.x) / 2 - c.x;
-      const my = (a.y + b.y) / 2 - c.y;
-      applyView(k, mx - pin.cx * k, my - pin.cy * k);
+      zoom.move([...pointersRef.current.values()]);
       e.preventDefault();
       return;
     }
@@ -1057,6 +1056,9 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
      放開手指：從「這一筆之前」的像素切出工作範圍，丟到背景執行緒補洞（不會卡畫面），
      回來後整塊寫回（紅色提示一起被蓋掉）、記成一步。算的時候不接新的筆。 */
   const [patchBusy, setPatchBusy] = useState(false);
+  /* 縮放交給原生 120 格畫的條件：照片就是那一張畫布（沒有構圖矩陣、沒有跟著照片動的修補框） */
+  zoomNativeOk.current = !sg.gh && !isLoading && !healEdit;
+  useEffect(() => { zoomRef.current?.tool?.sync(); }, [sg.gh, isLoading, healEdit, tool]);
   const patchBusyRef = useRef(false);
   const patchWorkerRef = useRef<Worker | null | undefined>(undefined);
   const patchJobRef = useRef(0);
@@ -1553,7 +1555,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const move = (e: PointerEvent) => handleMoveRef.current(e);
     const up = (e: PointerEvent) => {
       pointersRef.current.delete(e.pointerId);
-      if (pointersRef.current.size < 2) pinchRef.current = null;
+      if (pinchRef.current && pointersRef.current.size < 2) { pinchRef.current = false; zoomRef.current!.fingers([]); }
       // 所有手指都離開才解鎖，否則放開一根手指會馬上變成畫筆
       if (pointersRef.current.size === 0) gestureLockRef.current = false;
       if (healGestRef.current) { upHealGestureRef.current(e); return; }
@@ -1580,11 +1582,12 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     const s = sessionRef.current, cv = viewRef.current;
     if (!s || !cv || isLoading) return;
     if (showOriginal) {
+      lookApi.current?.original(true);
       const g = cv.getContext('2d')!, im = originalRef.current;
       if (embedded && im) drawOriginalInto(g, im, cv.width, cv.height);
       else g.putImageData(s.orig, 0, 0);
     }
-    else render();
+    else { render(); lookApi.current?.original(false); }
   }, [showOriginal, isLoading, render]);
 
   const requestLeave = useCallback(async () => {
@@ -1693,7 +1696,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
     return () => { if (ref.current === takeResult) ref.current = null; };
   });
   if (embedded?.viewApi) embedded.viewApi.current.beauty = {
-    get: () => { const v = viewTRef.current; return centerViewToShared(v.k, v.tx, v.ty, stageCenter()); },
+    get: () => { const v = zoom.z.legal(zoom.z.cam); return centerViewToShared(v.k, v.tx, v.ty, stageCenter()); },
     set: (sv) => { const v = sharedToCenterView(sv, stageCenter()); applyView(v.k, v.tx, v.ty); },
   };
   const onPaintedRef = useRef(onPainted); onPaintedRef.current = onPainted;
@@ -1852,13 +1855,14 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
             </button>
           </header>
           <div className="flex-1 flex flex-col items-center justify-center p-6 relative">
-            <div data-export-media className="relative shadow-2xl rounded overflow-hidden max-h-[52vh] max-w-full mb-4">
+            <div data-export-media className="relative rounded overflow-hidden max-h-[52vh] max-w-full mb-4">
               <img ref={dropImgOnUnmount} src={finalImage} alt="美顏結果" className="max-w-full max-h-[52vh] object-contain allow-callout relative z-10" />
               <div className="absolute inset-0 pointer-events-none ring-1 ring-white/10 rounded"></div>
             </div>
           </div>
           <div data-export-actions className="flex flex-col gap-3 px-6 pb-8">
-            <SaveButton onSaved={savedProjectRef.current?.output === finalImage && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={finalImage ? [finalImage] : []} />
+            <SaveButton picture={picture} onSaved={savedProjectRef.current?.output === finalImage && savedProjectRef.current ? markEditableProjectSaved.bind(null,savedProjectRef.current.id) : undefined} urls={finalImage ? [finalImage] : []} />
+
             <button
               onClick={() => onSendToEditor(finalImage)}
               className="h-12 rounded-full border border-white/20 bg-white/5 text-white font-bold tracking-widest uppercase hover:bg-white/10 active:scale-95 transition-all text-xs"
@@ -1938,7 +1942,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
             <div className="h-8 flex items-center bg-white text-black rounded-full overflow-hidden shadow-lg">
               <button onClick={() => { setFormatOpen(false); handleSave(); }} className="pl-4 pr-3 py-1.5 text-[11px] font-black uppercase tracking-wider active:opacity-70 whitespace-nowrap">儲存</button>
               <span aria-hidden="true" className="w-px h-4 bg-black/20" />
-              <button aria-label="匯出選項" aria-expanded={formatOpen} onClick={e => { const el = e.currentTarget; void openGlassMenu(el, [{ id: 'format', type: 'choice', title: '匯出格式', value: exportFormat, options: [{ label: 'JPG', value: 'jpg' }, { label: 'PNG', value: 'png' }, { label: 'HEIC', value: 'heic', enabled: canExportHeic() }] }], (_id, v) => setExportFormat(v as 'jpg' | 'png' | 'heic')).then(ok => { if (!ok) setFormatOpen(v => !v); }); }} className="h-8 px-2 flex items-center active:opacity-60"><Icon name="more_horiz" className="text-xl" /></button>
+              <button aria-label="匯出選項" aria-expanded={formatOpen} onClick={e => { const el = e.currentTarget; void openGlassMenu(el, picture.items, picture.change).then(ok => { if (!ok) setFormatOpen(v => !v); }); }} className="h-8 px-2 flex items-center active:opacity-60"><Icon name="more_horiz" className="text-xl" /></button>
             </div>
           </div>
           {formatOpen && <div role="dialog" aria-label="匯出格式" className="absolute top-full left-4 right-4 mt-2 rounded-xl p-3 z-[81]" style={SAVE_MENU_GLASS}>
@@ -1951,25 +1955,22 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
       {/* 畫布。單指在畫布上是繪製，雙指縮放平移。 */}
       <div
         ref={stageRef}
+        /* 12/31 嵌在編輯裡時底下還有編輯自己的畫面，WebKit 會把這裡的照片各自分一層、照「沒放大」的大小畫好再拉大 → 放手後變糊。
+           整個舞台自己一層，照片就畫在同一層裡，放大後照放大的大小重畫 */
         onPointerDown={(e) => {
           // 舞台上的按鈕（前後對比、色票、液化模式）自己處理
           if ((e.target as HTMLElement).closest('button, label, input')) return;
           onPointerDown(e);
         }}
         className="flex-1 relative bg-[#080808] min-h-0 overflow-hidden"
-        style={{ touchAction: 'none' }}
-        onWheel={(e) => {
-          const c = stageCenter();
-          const v = viewTRef.current;
-          const k = clamp(v.k * (e.deltaY < 0 ? 1.18 : 1 / 1.18), VIEW_K_MIN, 6);
-          const ax = e.clientX - c.x, ay = e.clientY - c.y;
-          const cx = (ax - v.tx) / v.k, cy = (ay - v.ty) / v.k;
-          applyView(k, ax - cx * k, ay - cy * k);
-        }}
+        style={{ touchAction: 'none', willChange: embedded ? 'transform' : undefined }}
+        onWheel={(e) => zoom.wheel(e.clientX, e.clientY, e.deltaY)}
       >
         <div
+          ref={viewLayerRef}
+          data-zoom-content
           className={`absolute inset-0 flex items-center justify-center ${fitPad ? 'studio-fit' : 'p-4'}`}
-          style={{ transform: `translate(${viewT.tx}px, ${viewT.ty}px) scale(${viewT.k})`, ...fitPad }}
+          style={{ transform: `translate(${viewT.tx}px, ${viewT.ty}px) scale(${viewT.k})`, ...(lowPanel ? { paddingBottom: 16 + LOW_PANEL } : null), ...fitPad }}
         >
           <div
             ref={sg.boxRef}
@@ -1992,6 +1993,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
               }}
             />
             </div>
+            {embedded && <StudioLookLayer look={look ?? null} ready={!isLoading && geoReady} geo={geo} className="beauty-paint" source={viewRef} over={healPrevRef} api={lookApi} onReady={onLookReady} onSwap={() => zoomRef.current?.tool?.sync()} />}
           </div>
         </div>
 
@@ -2081,7 +2083,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
                   if (m.brush !== undefined) setBrush(b => ({ ...b, liquify: m.brush! }));
                   if (m.force !== undefined) setForceMap(f => ({ ...f, liquify: m.force! }));
                 }}
-                className={`h-7 px-3 rounded-full text-[11px] shrink-0 transition-colors active:scale-95 ${lqPreset === m.id ? 'bg-white text-black font-bold' : 'bg-black/45 backdrop-blur-sm text-white/80'}`}>
+                className={`h-7 px-[11px] rounded-full text-[11px] shrink-0 border bg-black/45 backdrop-blur-sm transition-colors active:scale-95 ${lqPreset === m.id ? 'text-white border-white font-bold' : 'text-white/60 border-transparent'}`}>
                 {m.label}
               </button>
             ))}
@@ -2147,7 +2149,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
             </div>
             <div data-beauty-toolbar style={{ flex: '0 1 6rem' }} className="min-h-0 bg-[#080808] flex items-center px-4 gap-2 overflow-x-auto no-scrollbar">
               {BEAUTY_TOOLS.map(t => (
-                <button key={t.id} onClick={() => pickTool(t.id)} className="flex flex-col items-center gap-1 shrink-0 group w-16">
+                <button key={t.id} onClick={() => pickTool(t.id)} className="tool-cell flex flex-col items-center gap-1 shrink-0 group w-16">
                   <div className={`w-10 h-10 rounded-full flex items-center justify-center transition-[background-color,color,transform] ${tool === t.id ? 'bg-white text-black scale-110' : 'bg-white/5 text-white/40'}`}>
                     <Icon name={t.icon} className="text-lg" fill={tool === t.id} />
                   </div>
@@ -2159,10 +2161,10 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
           </div>
         );
       })() : (<>
-      {/* 參數區固定高度：切換工具時圖片不會跳動，滑桿位置也永遠對齊。
-          額外控制列即使沒有內容也保留空間，四個工具的滑桿才會落在同一個位置。 */}
-      <div className="h-[144px] shrink-0 border-t border-white/[0.06] py-3 flex flex-col" data-beauty-controls>
-        <div className="h-8 shrink-0 flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar px-5">
+      {/* 液化、修容上面多一排按鈕，欄位 144；其他五個沒有那一排，少 LOW_PANEL（五個一樣高、滑桿上下空間相同）。
+          滑桿離底部的位置七個工具都相同；少掉的高度給預覽區，照片用同樣的留白墊回來，切工具時大小和位置都不動 */}
+      <div className={`${lowPanel ? 'h-[112px]' : 'h-[144px]'} shrink-0 border-t border-white/[0.06] py-3 flex flex-col`} data-beauty-controls>
+        <div className={`${lowPanel ? 'hidden' : 'flex'} h-8 shrink-0 items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar px-5`}>
           {tool === 'liquify' && LIQUIFY_PRESETS.map(m => (
             <button
               key={m.id}
@@ -2174,7 +2176,7 @@ export const BeautyStudio: React.FC<BeautyStudioProps> = ({
               className={`px-3.5 py-1 rounded-full text-[11px] shrink-0 border transition-[opacity,transform,background-color,color,border-color] active:scale-95 ${
                 lqPreset === m.id
                   ? 'bg-white text-black border-white font-bold'
-                  : 'bg-white/5 text-white/60 border-white/15'
+                  : 'bg-white/5 text-white/60 border-transparent'
               }`}
             >
               {m.label}

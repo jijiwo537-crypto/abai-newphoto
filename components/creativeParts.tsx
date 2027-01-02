@@ -18,7 +18,7 @@ export const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth={1.7}
     strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14" />
+    <path transform="translate(.36 1.3)" d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14" />
   </svg>
 );
 
@@ -360,7 +360,7 @@ export const RafRange = ({ min, max, step, value, onChange }: any) => {
 
 /* wide＝圓點用「寬的那一種」（跟特效細項的並排滑桿同一顆）。
    只有指定要換的那幾頁會傳，其他地方維持原樣。 */
-export const CompactSlider = ({ label, value, min, max, onChange, step = "any", decimals = 0, fixedDecimals = false, onCommit, wide = false, format }: any) => {
+export const CompactSlider = ({ label, value, min, max, onChange, step = "any", decimals = 0, fixedDecimals = false, onCommit, wide = false, format, loop = false }: any) => {
   const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
   const requestedMax = Number.isFinite(Number(max)) ? Number(max) : 100;
   const safeMax = Math.max(safeMin, requestedMax);
@@ -386,7 +386,7 @@ export const CompactSlider = ({ label, value, min, max, onChange, step = "any", 
         onPointerCancel={end}
         onTouchEnd={end}
         onKeyUp={end}
-        className={wide ? 'slim-slider w-full' : 'premium-slider w-full'} onPointerDown={e => e.stopPropagation()} />
+        className={`${wide ? 'slim-slider' : 'premium-slider'} w-full${loop ? ' loop-slider' : ''}`} style={loop ? { '--fill': (shown - safeMin) / Math.max(1e-9, safeMax - safeMin) } as React.CSSProperties : undefined} onPointerDown={e => e.stopPropagation()} />
     </div>
   </div>
   );
@@ -401,17 +401,16 @@ export const LayoutIcon = ({ type, active }: any) => {
     );
   }
   // 四周包圍：畫成一個「框」，中間留白就是那張原圖
+  /* 白色那一半連框底下一起畫（背景畫到邊框外緣）：以前框和色塊分兩層，選中放大 1.1 倍後中間會露出一條灰線 */
+  const ink = active ? '#fff' : '#333', look = `w-5 h-5 rounded-[2px] border ${active ? 'border-white scale-110 shadow-lg' : 'border-[#333]'} relative overflow-hidden transition-all shrink-0`;
+  const fill = (image: string) => ({ backgroundImage: image, backgroundOrigin: 'border-box', backgroundClip: 'border-box' } as React.CSSProperties);
   if (pos === 'around') {
     return (
-      <div className={`w-5 h-5 rounded-[2px] border ${active ? 'border-white scale-110 shadow-lg' : 'border-[#333]'} relative overflow-hidden transition-all shrink-0`}>
-        <div className={`absolute inset-0 transition-colors ${active ? 'bg-white' : 'bg-[#333]'}`} />
+      <div data-layout-icon className={look} style={fill(`linear-gradient(${ink}, ${ink})`)}>
         <div className="absolute inset-[4px] bg-[#111] rounded-[1px]" />
       </div>
     );
   }
-  return (
-    <div className={`w-5 h-5 rounded-[2px] border ${active ? 'border-white scale-110 shadow-lg' : 'border-[#333]'} relative overflow-hidden transition-all shrink-0`}>
-      <div className={`absolute transition-colors ${active ? 'bg-white' : 'bg-[#333]'} ${pos === 'top' ? 'top-0 left-0 right-0 h-1/2' : pos === 'bottom' ? 'bottom-0 left-0 right-0 h-1/2' : pos === 'left' ? 'top-0 left-0 bottom-0 w-1/2' : 'top-0 right-0 bottom-0 w-1/2'}`} />
-    </div>
-  );
+  const side = pos === 'top' ? 'bottom' : pos === 'bottom' ? 'top' : pos === 'left' ? 'right' : 'left';
+  return <div data-layout-icon className={look} style={fill(`linear-gradient(to ${side}, ${ink} 50%, transparent 50%)`)} />;
 };

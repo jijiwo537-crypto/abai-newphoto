@@ -27,7 +27,7 @@ export const hashId = (id: string) => {
 
 /** 動畫的一格：k=縮放倍率，dx/dy=位移（單位是元素自己的大小），rot=角度，a=透明度 */
 /** burst：泡泡破掉的那一圈放射線畫到幾成（0＝沒有、1＝剛破）。只有「泡泡」會用到。 */
-export type MoFrame = { lab?: SelectedFrame; k: number; dx: number; dy: number; rot: number; a: number; burst?: number; draw?: number; seq?: number; gridWave?: number; gridReveal?: number; ringReveal?: number; waveMix?: number; idleT?: number; rayK?: number };
+export type MoFrame = { lab?: SelectedFrame; /** 離開動畫頁時常駐收回多少（0～1） */ calm?: number; k: number; dx: number; dy: number; rot: number; a: number; burst?: number; draw?: number; seq?: number; gridWave?: number; gridReveal?: number; ringReveal?: number; waveMix?: number; idleT?: number; rayK?: number };
 export const FLAT: MoFrame = { k: 1, dx: 0, dy: 0, rot: 0, a: 1 };
 export const GONE: MoFrame = { k: 0, dx: 0, dy: 0, rot: 0, a: 0 };
 export const easeOutCubic = (p: number) => 1 - Math.pow(1 - p, 3);

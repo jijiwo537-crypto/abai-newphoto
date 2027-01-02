@@ -23,6 +23,7 @@ function open(): Promise<IDBDatabase> {
   });
 }
 async function tx<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
+  if (mode === 'readwrite' && (window as any).__abaiQARefs) return undefined;   // 自動測試中：只放在記憶體，不寫進使用者的參考圖庫、也不擠掉舊的
   const db = await open();
   return new Promise((res, rej) => {
     const t = db.transaction(STORE, mode), s = t.objectStore(STORE);

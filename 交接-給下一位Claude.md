@@ -1,4 +1,187 @@
-# 【最新・12/28 跨頁拼圖介面十件事】
+# 【最新・1/2　v135】先讀 `進度-v135.md`
+
+> 下面第 AA 輪寫的「三個點打不開」「複製範本敬請期待」都是舊狀態，以 `進度-v135.md` 為準。
+
+# 【最新・12/31　第 AA 輪】跨頁拼圖頂部大改＋原生匯出頁（**做到一半，三個點選單打不開**）
+
+> 只在 Mac 的 `~/Developer/abai-v134-claude`、分支 `claude/v134-fixes` 做。`main` 沒更新（問過兩次，使用者還沒回答）。
+> 前一個完整做好的版本是 `91dc47c6`；本輪的提交是「進行中」，不能當正式版。
+
+## 使用者原話（本輪需求）
+「玻璃條的樣子看起來還行 等等截一個正式的圖給我確認就好／方案詳情現在先改成 點擊不會出現頁面 而是出現一個 原生玻璃欄位 上面寫 敬請期待／我的頁中 版本應該要在最下面吧／跨頁拼圖的頂部我想要大改 首先刪除那個會擋到預覽畫面的黑色遮罩 然後吧按鈕改成像我的影片這樣（都是原生液態玻璃）尤其要特別注意看三個點點開來的動畫 但是圖標都要維持現在的 然後儲存按鈕按下去也要跟他一樣 直接顯示一個待導出頁面 然後這邊可以調整導出品質 以及要導出到哪裡 我希望那排導出選項的順序是 相機膠卷 Instagram threads 複製範本（可以直接用連結的方式分享你的完整專案） 然後最後一個是 更多 點開後就是系統原生的分享。」
+之後使用者回報：「真的打不開」（前後文是三個點的選單）。
+
+影片裡三個點的動畫：膠囊〔復原、重做、⋯〕整條縮起來、變成水滴往左下流、展開成玻璃選單（約 0.35 秒，稍微過頭再回來），關掉時流回膠囊。
+
+## 第一件事：修好三個點
+- 程式：`ios/App/App/ABAICrossHeader.swift`。獨立的 `UINavigationBar`（沒有 `UINavigationController`），`more = UIBarButtonItem(image:menu:)`，選單在 `apply()` 換（內容沒變不會重設）。
+- 證據：真螢幕錄影，呼叫 `performPrimaryAction()` 後 ⋯ 變暗，但選單沒出現（前後畫面差 0.0）；使用者也說打不開。
+- **原因還沒查出來**。`crossHeader` 測試裡「三個點打開再收起來：按鈕都還在」只看按鈕沒消失，**沒有證明選單打得開**，不要當成通過。
+- 還沒驗證的猜測：(1) 導覽列沒有控制器，系統找不到從哪裡展開；(2) `ABAICrossHeader.hitTest` 影響了長按／選單手勢。
+- 建議先試：把它改成真的 `UINavigationController` 子控制器（透明、同樣的穿透規則），膠囊變選單的動畫才會是系統的。不行再退到玻璃膠囊裡放 `UIButton`＋`showsMenuAsPrimaryAction`；頁面下方的「⋯」就是這種而且打得開（`crossMenu`、`QAPlugin.pageMenu`），但動畫可能不像影片。
+- 中斷前剛寫、**還沒編譯驗證、沒測過**：測試版的 `menu-open` 改走 `_presentMenuAtLocation:`（在 `#if DEBUG` 裡）；匯出頁提示字改放到預覽圖上緣裡面（`tipY`）。
+- 驗收：`crossMenuFilm`（真螢幕錄影，畫格存 `Documents/qa-film/rec-menu-*`）要過，再請使用者用手指按一次、跟影片比。
+
+## 已做好的
+- **我的頁**（`HomePage.tsx`）：方案詳情只出「敬請期待」玻璃欄位（`plansSoon`；開賣時換回 `setPlanOpen(true)`）；版本在最下面。
+- **頂部**：網頁那排照常排版但透明（`.cross-topbar[data-native]`），原生由 `utils/crossHeader.ts` 接手；沒有液態玻璃的系統用網頁按鈕。左右各留 16 點。「儲存」維持文字。構圖時只留返回。
+- **黑色遮罩拿掉**：工作區往上伸到螢幕最頂（`CROSS_TOP_LIFT`，上內距同量增加，排版不變）；系統在狀態列後面自動加的漸層用 `topShade` 關掉，離開時還原。`previewRect`＝看得到的整塊，`workRect`＝標題列以下排版用的那塊，不要混用。
+- **匯出頁**：`ABAIExportPage.swift`（畫面）＋`utils/exportPage.ts`（流程）＋`GridLayoutTool.tsx` 的 `startExport`、`handleExport({ page | onPage })`。同一組設定只算一次、相簿不重複存。
+  - Instagram：存相簿後開 `instagram://library?LocalIdentifier=`（非官方網址）。**沒有真的按過，未驗證**。
+  - Threads：官方沒有直接帶圖的方法，改開系統分享。**未實際按過**。「更多」＝系統分享，**在新頁面也未實際按過**。
+  - 複製範本：目前只提示「敬請期待」。需要雲端（儲存空間、資料表、連結頁），會上傳使用者照片、有費用，要使用者決定。
+- 翻譯加在 `locales/copy.tsv`，已重新產生。
+
+## 手機測試結果（iPhone 13 Pro，0 閃退）
+- 過：`crossHeader`（除了上面說的選單）、`crossExport`、`crossExportVideo`、`dotPages`、`crossSheetGlide`、`crossPanelZoom`、`crossPhotoDock`、`crossDelete120`、`crossLift`、`crossMixLift`、`crossRatioRide`、`crossMenu`、`crossPanels`、`crossMotion`、`crossZoomCenter`、`crossKeepPick`、`crossParts`、`crossGlass`、`crossReal`。
+- 沒過：`crossMenuFilm`。
+- `crossPlusGlue`：有一輪 12 次開關裡 5 次加號第一格沒跟上（最多 47.6 點），之後連續三輪全過。那一輪還沒關系統漸層，但**沒證明是它造成的**，修完選單請再跑兩次。
+- 單元測試：改完後三個受影響的檔案沒有失敗，**整套還沒重跑**。`QA_RULES_VERSION` 維持 21。
+- 舊測試按網頁的「儲存」走舊成品頁，靠 `__abaiQAOldSave`（只有測試會設）。
+
+## 接下來依序
+1. 修三個點 → 編譯 → `crossMenuFilm,crossHeader,crossExport,crossExportVideo,crossPlusGlue`。
+2. 整套單元測試、`npx tsc --noEmit`、`node scripts/build-native-core.mjs` 後提交，推工作分支。
+3. 給使用者看相機玻璃條的正式圖：Mac `/tmp/abai-tap/y/camera-pill.png`（真手機畫面，後面是測試圖，重開機可能會不見；`crossMenuFilm` 會重拍）。截圖經 GitHub 傳出 Mac 被系統擋過，要傳先問使用者。
+4. 裝正式版：上一次 `91dc47c6` 的正式版安裝被自動審核擋下，使用者還沒回答。手機現在是**測試版**（會攔系統提示框），交給使用者前要換正式版。
+5. 回報時列出跑了哪幾項、為什麼，並問：要不要更新 `main`、複製範本要不要做雲端。
+
+## 指令
+- 編譯：`/tmp/abai-tap/build.sh Debug <8碼>`（不見了就照下面 12/30 段落「正式版做法」，測試版改 `-configuration Debug`）。
+- 安裝：`xcrun devicectl device install app --device 00008110-000119E23C82801E ~/Library/Caches/abai-official-94234f6a/dd-debug/Build/Products/Debug-iphoneos/App.app`
+- 跑測試：`xcrun devicectl device process launch --device 00008110-000119E23C82801E --terminate-existing com.abai.photo.quality -- -abaiQA pro-1-qa<新數字>-over-nat:<項目,項目>`（上一個試圖用的是 qa12310264，中斷了，從 265 開始）。
+- 紀錄：`xcrun devicectl device copy from --device <同上> --domain-type appDataContainer --domain-identifier com.abai.photo.quality --source Documents/abaiqa.log --destination <檔案>`
+
+## 使用者定過的範圍（仍有效）
+- 只做 ABAI 修圖，手機上其他 App 不碰；正式代號 `com.abai.photo.quality`，不卸載。不看、不複製使用者相簿內容；測試只寫合成圖，不批量刪相簿。
+- 不讀簽章描述檔與憑證內容。開發階段可以直接更新手機上的 ABAI，不在乎草稿。
+- 被自動審核擋下的動作：不換寫法繞過，告訴使用者並請他決定。
+
+# 【12/31　第 T 輪】點陣文字改版、「我的」頁拿掉方案
+- 點陣文字的排法全部在 `utils/dotLayout.ts`（畫面、放大、光暈、存檔、手指畫點共用）。使用者改名：**密度**＝以前的數量（幾個字，內部 id 還是 `width`）、**數量**＝以前的間距（幾個點一組，`group`）、**間距**＝新的（點跟點空隙的倍率 0～3，`spacing`，1＝原本、每個像素都一樣）。間距只改畫面和圖片，複製的文字不可能帶間距。
+- 擦除併進筆刷頁：滑桿左邊 `data-dot-brush-toggle`，圖示用創意拼圖同一個 lucide `Paintbrush`／`Eraser`。
+- 光暈三層大小減半（0.15／0.3／0.6 個字寬）、`GLOW_GAIN` 8：往外的距離剛好一半、點旁邊的亮度不變；格子跟著細一倍，有總數上限。
+- 間距接近 0 時手指畫點走「整塊重畫」（單擦一個點會擦到隔壁）。
+- 「我的」頁的「方案」已拿掉；`MembershipPlans.tsx` 檔案還在但沒有入口，也不會打包。
+- 測試：`dotPages`（`utils/nativeQADot.ts`）、`dotSameAsPreview`、`tests/dot-layout.test.mjs`。
+
+# 【12/31 深夜　第 N～S 輪】（main 還沒更新，等使用者看過）
+- **編輯進仿色照片變形**（使用者回報，手機重現過：最多歪 136%）：`studioAlign.ts` 的「撐滿」規則把帶濾鏡的那一層也撐成整個舞台。那一層（`canvas[data-studio-look]`）的大小由 `StudioLook.tsx` 的 `place()` 自己擺，任何「撐滿照片」的 CSS 都要排除它。測試 `matchRatio`：8 種比例＋有無濾鏡，每一格都量。
+- **套了濾鏡再進人像／仿色帶著濾鏡**：`StudioLook.tsx`＋`utils/studioLookGl.ts`。仿色直接用工具自己的顯示卡畫布接著畫（`share`／`live`），不要改回上傳整張（每格 18ms，只剩 37 格）。`renderOneCanvasNow` 不可以清掉呼叫者傳進來的圖。`maskShowOverlay` 不算「有套東西」。
+- **自動選取（主體、人物）先辨識、找到才新增**：`pickAutoMask`。以前先新增再退回，介面會閃、還多一步復原。照片上的即時提示一律用 `components/HintPill.tsx`（跟「修補」同款）。測試 `autoHint`。
+- 測試模式（`-abaiQA`）會把 `alert` 攔下來寫進紀錄，所以手機裝測試版時看不到系統提示框；交給使用者用之前一定要換回正式版。
+- 少見畫面截圖：`utils/nativeQARare.ts` 的 `rareShots`（`utils/qaExpose.ts` 讓測試直接切到某個狀態，平常不存在）。
+- 滑桿鈕 13.5 正圓（兩個循環間隔維持 19×15）；濾鏡／特效選中框往外 1.35；相機柔光／朦朧／右下角是原生玻璃（`useNativeOver` 的 `cam-fx`、`cam-looks`，會跟著手機轉）；相簿已勾選的按下去不變暗、勾勾沒有影子；相簿三個分頁下面有分割線；「隨機排列」框 15%。
+- 動畫頁、液化的按鈕選中只亮字和框；點陣文字方案是系統玻璃條；主頁美顏五個工具的滑桿欄位一樣高。
+
+# 【12/31 晚　滑桿果凍感、大濾鏡檔】（main 還沒更新，等使用者看過）
+- **滑桿**：鈕 19×15（動畫頁「循環間隔」是系統元件，維持 23×15）；走過的地方不變白（`sliderFill.ts` 已刪）。按住時由原生 `ABAISliderKnob`（液態玻璃，數值照系統那顆量出來）畫，網頁 `utils/sliderKnob.ts` 只報位置；iOS 26 以前用網頁的簡單樣子。
+- **成對登記**：`sliderTouch.ts` 有 `notifyStart` 就一定要 `notifyEnd`。以前「點一下線」沒有登記放手，背景重畫會一直以為手指按著（舊漏洞，已修）。
+- 禁止圖標走 `components/Icon.tsx` 的 `reset_look`（遮罩畫法，重疊處不會變亮）。新圖標都照這個做，不要用半透明線條疊。
+- **濾鏡匯入**：`utils/cubeReader.ts` 一次讀 4MB、邊讀邊算，在背景執行緒做；.cube 沒有檔案大小限制、到 256 階；超過 64 階換成 64 階存。
+- **內建 F23** ＝ `public/luts/f24.png`（由使用者的 AS10_2.6.cube 算出）。內建濾鏡可以是 .webp 或 .png，原生 `loadFilmTable` 兩種都找。
+- **濾鏡號碼**：編輯紀錄記的是「第幾顆」。草稿現在多存 `lutIds`，打開時由 `fixLutNumbers` 換算；以後增減內建濾鏡不會讓舊草稿錯號。
+- 測試：`bigLut`、`sliderJelly`、`sliderLook`、`tests/cube-reader.test.mjs`。整項仍記「沒過」是因為回主頁照片 97～146MB（以前就有）。
+
+# 【12/31　跨頁七項修正】（手機裝的是 ec5bcd0b 正式版；main 還沒更新，等使用者看過）
+- 加號離頁面 14；四顆照片圖示重畫（上下緣同一條線）；構圖用工具頁自己的座標（以前瀏海高度多算一次）；虛線框四邊各自算整段；循環間隔＝系統 UISlider 縮 0.62；沒選中的按鈕、比例鍵調亮。
+- 「提前備好」只留有效的（創意：圖案；編輯：特效、濾鏡；跨頁：文字、貼圖、照片四項）。
+- `ABAISheetClock`：原生加號跟著頁面動畫真正的開始時間。iOS 27 的頁面動畫包在長度無限的群組裡、縮放是另一段 valueFunction，而且本來就是 120。手機實測最多差 0.7 點。
+- 手機測試 `crossSheetGlide` 畫面與同步全過；整項仍記「沒過」是因為回主頁照片 102MB（相簿縮圖快取）＋47MB（構圖原圖），那兩段以前就有、沒動。
+- 等使用者決定：跨頁其他偏暗文字（圖案名稱、字型名稱、文字分頁、色相／飽和度／明度、「實心」）要不要調亮；構圖「梯形」圖示與文字比旁邊高一點點。
+
+# 【12/30　欄位升降、選取框、第一次點擊、相簿首次授權】
+
+> 工作分支 `claude/v134-fixes`；`main` 要等使用者在手機上看過、說可以才更新。
+
+- 使用者 12/30 明確說：開發階段可以直接更新手機上的 ABAI（`com.abai.photo.quality`），不在乎測試動到草稿。用 `devicectl device install app` 蓋上去更新，不刪 App、不碰手機上其他 App。
+- 正式版做法：`git archive` 到 `~/Library/Caches/abai-official-<編號>/src` → `cp -Rc node_modules` → `npm run build` → `npx cap sync ios` → `xcodebuild -configuration Release ABAI_BUNDLE_ID=com.abai.photo.quality`。簽章 2027/01/06 到期，之後要重編。
+- **跨頁欄位開關**：`utils/sheetMove.ts`。頁面先一次擺好終點，位移縮放交給網頁合成器（最高 60 格）；原生加號由 `NativeGlass.reposition` 的 `slide` 用同一條曲線走。中途量到的位置都不是終點，要量位置先看 `sheetMoving()`。
+- 任何「打開欄位」都要走 `crossRise`／`crossEdit`，不要直接 `setActiveTab`，不然外框要等內容建好才升。
+- **固定螢幕大小的介面**用 `utils/crossUi.ts` 的 `uiPx`，不要在畫的當下用 1／倍率 算死。
+- 第一次點擊慢：`components/PanelWarmup.tsx` 閒置時先把分頁內容備好。新增分頁要一起加進去。
+- 比例動畫的「物件在圖案底下」已走原生；仍由網頁畫的：影片、毛玻璃／馬賽克物件、空格、無縫照片、全部照片特效、圖案太大張。
+- 電腦上可以先跑 `crossSheetGlide`、`crossPhotoDock`；`crossSheetGlide` 還沒加進固定測試入口的名單，也還沒在手機上自動跑過。
+
+# 【12/28 晚　拼圖與縮放全部走原生 120 格】
+
+> 比下面所有內容新；衝突時以這節為準。分支 `claude/v134-fixes`，`origin/main` 還停在舊版，要手機測過才合併。
+
+
+
+## Part X（1/1）：圓點、貼圖式發光、仿色按鈕置中、好／取消
+- 點陣的點是正圓（面積＝以前的方點，亮度不變）。預覽、放大、存檔、光暈全部由 `utils/dotZoomGL.ts` 一支畫，存檔分塊畫。
+- 發光＝貼圖同一個算式：每個點往外三層高斯（×1、×2、×3），`1 − Π(1 − 光)` 疊起來；滑桿調的是散多遠，不是透明度。最大散多遠看 `GLOW_UNIT`。
+- 仿色兩個方案按鈕在正中間（主頁、編輯都是）；參考圖和「新增參考圖」的弧線＝濾鏡卡片的 `look-card`。點陣左下的照片沒有加號、圓角 8。
+- 網頁自己的 alert／confirm 由 `MainViewController.swift` 的 `WebPanels` 接手，按鈕是「好／取消」（跟著語言）；框被收掉也一定回答網頁。
+- 自動測試加的仿色參考圖以前會真的存進使用者的圖庫，現在測試中只放記憶體（`__abaiQARefs`）。
+- 「回主頁後照片佔 35～41MB」：12/31 只出現一次，之後同順序重跑兩次都是 6～20MB。再出現時 log 會寫出是哪個畫面的圖。
+
+## Part U／V（12/31）：少見提示改版、點陣間距重做、仿色退不掉
+- 提示框一律用 `utils/nativeGlass.ts` 的 `systemAlert`／`tell`（原生 UIAlertController，跟 alert() 同一個樣子）。相機裡不顯示任何文字；只有權限沒開才跳（相簿、定位這一次開 App 只問一次）。登出／刪除帳號也是它。
+- 相簿：權限問不到就自己重問、不顯示字；沒有權限（50）、只開放部分又沒照片（55）整塊放在螢幕高度 47%。
+- 點陣「間距」：整張大小、照片內容、點的數量都不動，只把每一組收緊、組跟組拉開（1～3 整數，`utils/dotLayout.ts`）。不可以再做成整張變寬變高。
+- 線稿／陰影：`useNativeOver(..., early)` 進場時先在背後備好，再淡入。
+- 仿色退不掉有兩個原因，都修了：編輯器第一筆復原紀錄沒有記 `srcs`（第一步就換照片時退不回去）；退回「工具一開始那張」時工具沒重開。人像同一套機制一起修。
+- 「我的」頁的方案加回來了。
+- 測試：`matchUndo`（新）、`dotPages`、`dotSameAsPreview`、`rareShots`。`rareShots` 拍相簿前一定要先確認畫面上沒有任何照片（曾經拍到使用者的相簿）。每項的 ✅ 現在會把記憶體檢查算進去（以前只有總結算）。
+
+## 12/31：第 G～L 輪（構圖原生玻璃、仿色、卡片圓角、曲線原生）
+
+**做好並在 iPhone 13 Pro 驗證過**
+- 構圖：進去不再黑（剛匯入就點也 0% 黑）；角度／翻轉／梯形是原生玻璃（`utils/nativeOver.ts`、`ABAIOverButtons.swift`），離開構圖同一格收掉；比例按鈕全部改成只有白邊框。
+- 編輯的仿色：上方有復原／重做（仿色自己的步驟退完接編輯的）；人像、仿色切換不閃、工具列不消失；「合併特效」準時不見。
+- 仿色：專業／快速是系統玻璃分頁列（`ABAIGlassStrip.swift`，iOS 27 以上，舊系統用網頁按鈕）；上限都是 150；放大放手變糊已修（舞台 `willChange: transform`，拿掉就會再糊）。
+- 濾鏡、特效卡片：`.look-card`，圓角 6 的曲率連續外形，照片在黑色字條底下內縮 1px（不縮會透出亮線）。
+- 創意拼圖一次選全部照片：沒有「構圖」，其餘平均分。
+- 進出構圖不再漏畫布記憶體（21 次後留 9MB）。
+
+**還沒做好**
+- 拖曲線：第一次 114～120 格，同一頁第二次起約 79 格（`curve120` 沒過）。已排除：濾鏡、拍截圖、網頁送資料、算色（約 1ms）、等畫布（約 10ms）、把更新率下限改成 120。原因還沒找到。
+- 開著柔光拖曲線約 40 格（網頁畫）。
+- 使用者 12/31 最新五件還沒改：創意拼圖動畫頁選中只亮字和框；點陣文字「線稿／陰影」改原生玻璃條並讓反轉鍵對齊；主頁美顏液化沒選中不要框（大小不變）；編輯人像液化選中只亮字和框；主頁美顏另外五個工具的滑桿欄位縮小、五個一樣高。
+
+## 12/31 滑桿、按鈕外觀、背景回來、照片編輯置中
+
+- 全 App 滑桿同一個樣子（跟跨頁「循環間隔」一樣）：`styles.css` 最後一段＋`utils/sliderFill.ts`＋原生 `ABAISliderKnob`。
+- 網頁自己重新開始時，原生按鈕會一起收掉（`MainViewController.dropLayers`）；背景回來佈局框消失：`utils/screenRevive.ts` 重畫。
+- 創意、跨頁的照片編輯滑桿：左右兩欄同寬（46），線一律在螢幕正中間、242 長。濾鏡、特效沒有「原始」那一格，改成滑桿左邊的禁止圖標（`data-reset-look`）；主頁「編輯」維持原樣。
+- 構圖：角度、梯形的刻度沒有聲音，震動用系統滾輪那一種（`dial`），回到 0 明顯一下；旋轉、翻轉、梯形按鈕用 `turn`。三個工具共用 `ComposeStudio.tsx`。
+- 使用者對亮度的底線：邊框 0.24 太亮、0.10 太淡，現在 0.15；構圖沒選中的按鈕不要外框。
+- 測項：`editRowCentre`（新）、`crossGrabSharp`、`sliderLook`、`crossRevive`、`webKillCrosspage`。
+
+## 12/29 還沒找到原因的一件事（推 main 之前先看）
+- `crossZoomLayout` 在 r85N58 失敗過一次（無縫「下大上雙」1.29 倍：整頁小圖平均差 193.6、約 3 秒後回來）。之後同一項跑了二十幾輪都過，**原因沒找到**。
+- `crossZoomStress`（新，連續縮放）在 r85N62、r85N74 各失敗一次。r85N74 的附圖證明照片沒壞：開始前的基準畫面上蓋著一塊靠近儲存按鈕的面板（四排選項），後來面板不見了，比對就對不上。面板是誰打開的還不知道；網頁收到的真手指觸控是 0 次，但原生按鈕被手指按到不會算進去。r85N62 沒有附圖，數字一樣，推測同一件事。
+- r85N79～N93 共 15 輪沒再出現。兩項測試現在會自己說出蓋著什麼、按過哪些按鈕、附小圖，再失敗時先看這些。
+
+## 12/29 縮放手感與「四周那一圈」（最新）
+- **縮放放手就停，沒有慣性**（使用者明確要求，別再加回來）。五頁共用 `utils/photoZoom.ts` ＝ `ios/App/App/ABAIPhotoZoom.swift`，改一邊一定要改另一邊，並跑 `tests/native-parity/zoom`。
+- 放大途中照片的邊當下就不離開舞台；只有拉過頭才彈回。
+- **原生縮放時網頁那層不會動**：預覽區裡不能放陰影、外框這類固定裝飾，會變成一圈蓋在照片上。測試：`zoomRing`。
+- 殘影測試：`crossPinchTrail`（縮放途中、快速來回、放手後）、`crossPinchLines`（逐像素找細線）。`crossPhotoTrail` 平常不再故意關掉防殘影，要證明抓得到時設 `__abaiProveTrail`。
+- 測試點空格＝按「新增圖片」，測試照片會自動補進去；要測空佈局先讓 `__abaiQAFiles` 回空陣列。
+- 手機連跑一小時會發熱，流暢度項目會差 5～15 毫秒：先放涼再判定。
+
+## 架構（改之前先看）
+- **一次手勢只由一層畫**。原生接手時整個預覽都由原生畫，網頁在底下照舊；放手寫回作品、網頁畫好才收掉原生。兩層各動各的一定會分離，不要再走回頭路。
+- 跨頁拼圖：`utils/crossStage.ts`（什麼時候準備圖、接手、交回）＋ `ABAICrossStage.swift`（整排頁面縮放、排頁、刪頁）＋ `ABAIObjectLift.swift`（選中的物件、整組佈局、格子裡的照片、角落和四邊把手）。網頁那邊只回答「現在長什麼樣子」（`GridLayoutTool` 的 `stageHostRef`）。
+- `crossStage.dirty(ms, view)`：**內容變了**和**只是看的方式變了**（縮放、捲動、選取）要分開報。只是看的方式變了，手上的圖馬上還能用。
+- 頁面圖裡的佈局照片直接從原圖畫（`LayoutPieces.whole` → `ClassicVectorScene.paintSheet`）。抄畫面上那張的話，縮小後再放大只有 82% 清楚。
+- 創意拼圖：平常兩層，整個畫面都在變的動作（佔比）改成網頁單一層（`webMotion`）；換比例、排版、復原用 `ABAICollageMorph` 拿前後兩張快照過渡。佔比在手指按下時就先切好單一層，第一格才不會慢。
+- 修圖、美顏、仿色、藝術效果、點陣共用同一套縮放手感：`PhotoZoom`（TS）＝`ABAIPhotoZoom`（Swift），兩邊用同一份標準答案比對（`tests/native-parity/zoom`）。改一邊一定要改另一邊。
+
+## 踩過的坑
+- WebKit 的網頁動畫上限是 60 格，要 120 格只能由原生畫；「補幀」試過，不自然，已放棄。
+- `getScreenCTM` 不算外層的 CSS 縮放 → 一律用 `utils/screenCTM.ts`。
+- 顏色交給原生一律 `#RRGGBB`；`rgb()` 會變白。
+- 選取框：先把 `<svg>` 挪到整數像素，照片的邊要照**挪之前**的位置算。
+- 系統快照拍網頁那層會糊半個像素，不能拿來判斷 1 個像素的縫；用座標算或真的螢幕錄影。
+- 量清楚度要用有細節的測試照片；平的照片差 1 階就會誤判。測試照片要登記原生檔案（`rememberNativeFile`），不然原生不會接。
+- 格子照片單指拖動：`ff61dbf3` 只改了一半（網頁那邊拿掉、畫布那邊沒接上），選中的格子單指拖不動，之後才補上。**拿掉一條路之前，要用手勢從頭測一次替代的那條**。
+- 長按互換中的畫面（別格變暗）不能拿去準備原生的圖。
+
+# 【12/28 跨頁拼圖介面十件事】
 
 - 使用者 12/28 提的十件事都做了：圖案發光深色鋸齒邊、頁面下方兩個按鈕錯位與大小、比例／直橫式連續過渡、對齊不再改變大小（創意拼圖也是）、欄位升降全程同一個原生材質、縮放時分割線粗細固定、文字工具列只留 輸入／編輯／移動、升降 320 毫秒、預覽點陣加密。手機上是 `3ac591a9`。
 - 主要檔案：`utils/crosspagePageMorph.ts`（換比例；佈局用舊畫面蓋著、照片畫好才換上）、`utils/crosspageNativeSheet.ts`＋`NativeGlassPlugin.swift`（升降由原生動畫，網頁替身不露出）、`utils/dragSnap.ts`、`utils/previewCopies.ts`（`sharpNeed`：4 張以下最多 3072、16 張以下 2048、再多不加）。
@@ -1380,3 +1563,72 @@ Lightroom、VSCO 這類 App 都用 Metal 直接畫照片。修圖和相機早就
   - 欄位玻璃沒有跟著欄位變高（一直停在 126 點，下半截沒有玻璃；後面是黑的所以看不出來）→ `NativeGlassPlugin` 盯著圖層大小同一刻跟上，測試直接量玻璃真正的高度。
   - 去背最外圈帶著原背景的淡色 → 補第二層較大範圍的主體顏色。
 - **120 幀（使用者 12/28 已同意全部做）**：實機量到網頁一秒只更新 59 次，是 WebKit 的刻意限制，公開 API 沒有開關（iOS 27.3 SDK 查過）；只有私有 API 能關，有審核風險，**沒有使用者明確同意不要用**。不用私有 API 就得讓物件、選取框、對齊線在手勢中由原生畫（手指也由原生讀，見 `SwapThumbPlugin.swift`、`NativeCollageLayerPlugin.swift`）。
+
+## 12/29 使用者第二批（比例、排版、對齊線、點兩下）
+- 創意拼圖**比例**：`CollageTool.ratioSmoothly`，途中的比例放在 `liveRatio`（`liveMaskScale` 同時有值），跟拖佔比同一條即時畫法，畫面永遠只有一張。結束才 `setCanvasRatio`。碰到別的地方（window 的 pointerdown／click）立刻到定位。網頁畫，上限約每秒 60 格；連續 3 格超過 45ms 就直接到定位。
+- 創意拼圖**排版**、上一步：使用者不要動畫。`switchSmoothly` 只剩「蓋住 → 備好 → 拿掉」，原生的疊畫變形（go、ABAIMorphPath）已刪。
+- 跨頁**對齊線**碰到分割線：`utils/seamGuide.ts`＝`ABAIObjectLift.guidePlace`，畫在物件那一邊，只改畫的位置、不改吸附。
+- 五個工具**點兩下放大**拿掉（使用者不喜歡）；藝術效果留原本的「放大後點兩下回原本大小」。
+- 跨頁「自己跳出來的面板」＝儲存旁邊「⋯」的原生選單；程式裡只有按那顆按鈕會開。`__abaiMenus` 記錄開啟時間，測試失敗時會附上。
+- 測試：改 `collageSwitch`、`zoomFeel-*`，新增 `crossSeamGuide`、`tests/seam-guide.test.mjs`。
+- 實機 r85N94（d53d3c01，0 閃退）：collageOneLayer、zoomRing、zoomFeel-edit、zoomFeel-art 過；`collageSwitch` 只剩「局部一閃」沒過（多半落在連續快按那段，來回切換本來就會變回去；已拆成兩段錄影分開判）、`crossSeamGuide` 沒量到（測試沒先開兩頁，已修）。**這兩項要重跑**。
+- 對齊線在電腦上量過：物件在左頁、右頁、騎在線上三種，虛線都完整 5 像素、跟分割線隔 1 像素，物件停的位置不變；原生與網頁算式 3,864 筆完全相同。
+- 使用者已選：比例動畫「各自滑到新位置」、0.4 秒（跟現在一樣）。使用者說**不是什麼都要 120 格**（例如滑桿）。
+- **離開動畫頁**補漏：圖案呼吸（預設常駐）、縮放II、波浪、訊號、花式排列的常駐不在 k／dx／a 這些數字裡，是畫的時候另外算的，`settleFrame` 沒收到，`atRest` 還誤認為靜止 → 退回 0.16 秒淡入淡出。改成 `calm`、`waveMix`、`settleTag` 一起收。新增常駐動畫時，要確認 `settleFrame` 收得到它。剩下：圖片的「會動的虛線」描邊，收尾最後 0.1 秒仍是淡入。
+- 電腦回歸檢查（zoom、layout-pinch）沒過的幾條，正式版 a4a3c25b 也一樣沒過，不是這批造成的；兩版要分開單獨跑，同時跑會互相干擾。
+
+## 12/29 傍晚：工具縮放 120 格、比例動畫兩張圖
+
+- **美顏、仿色縮放**：手指期間由原生畫（`ABAIToolZoom.swift`＋`utils/toolZoom.ts`，掛在 `ZoomDriver` 的 `native`）。照片停著時把畫布原樣複製給原生；畫布被任何人畫過就馬上作廢重送。原生沒備好就照舊由網頁畫。藝術效果、點陣文字每格照螢幕像素重畫（約 60 格），直接搬會變成「放手才清楚」，還沒動。
+- **點兩下**：全部工具都拿掉了（使用者：藝術效果也不要）。
+- **創意拼圖切換比例／拖佔比出現兩張圖**（使用者影片）：網頁自己畫整張時，原生照片還在底下跟著走，差一格就露出來。現在用主題色 `#010204` 通知原生用背景色蓋住（`veilNative`／`setVeil`），跟網頁畫面同一次送出。
+- 比例動畫改用位移＋縮放（`placeRatio`），途中排版大小不變；一定要 `will-change: transform`，不然畫面上會留一條細線。
+- **離開動畫頁到定位時照片從上緣露出一格**：`showCover` 的截圖後面連外圍一起鋪底色。
+- 新檢查 `recOneBox`：真螢幕逐格看拼圖外框是不是完整長方形。
+- **還沒做**：創意拼圖比例動畫搬原生（使用者希望純原生）；跨頁比例切換、含影片／毛玻璃／馬賽克／混合模式的物件 120 格；collageLift120 貼圖；editFluency 滑桿第一格約 66ms。main 還沒更新。
+- collageMotionLeave 偶爾報 2～5 塊（0%）的一閃：測試圖細格紋在慢速移動時的邊緣，沒有放寬標準。
+
+## 12/29 下午實機結果（r85N95～r85P07，手機上是 44f8be4a，0 閃退）
+- **修好一個真問題**：跨頁拼圖慢慢拖選中的照片，0.25 秒內只走 3～10 點時會被「長按互換」搶走、照片跳回原位。現在拖超過 3 點就不算長按（`GridLayoutTool.tsx` 兩個 `holdTimeout`）。`crossSeamGuide` 會查「沒有被搶走」。
+- 通過：跨頁 35 項左右（縮放、排頁、刪頁、左右滑、對齊線、互換、欄位、玻璃、樣式）、五個工具縮放手感、`zoomRing`、`zoomHero`、`collageSwitch/OneLayer/OccupancyFirst/MotionToggle/MotionLeave/SwapLift/FastNoSnap/HoldPinch/HoldThrough/Seam/ManyObjects/OverlaySwap`。
+- `crossPan120` 第一次有 1 格文字晚了 22 點（極限速度甩），後兩次都過 → 偶發，未根治。
+- 測試本身修正：`crossSortLook` 以前沒假裝手指，量到的一直是網頁備援；現在原生、網頁都量。`crossGlass` 深度改在沒有反光處量（系統玻璃上緣反光會變，同一份程式 14～30）。`collageSwitch` 的閃爍用準確時間分出動畫中與動畫外。
+- **還沒過、擋住 main**：`collageLift120`：貼圖移動按著 vs 放手平均差 57（要接近 0），從 r85N5 起一直都這樣，main 沒有這個功能；右邊把手原生沒接（退回網頁，功能正常）。查這項需要的搜尋被系統擋下，不要換方法繞。
+- `editFluency`：線性遮色片 曝光中位約 56 格／秒、第一格 66ms；調節 高光 39 個值更新 31 次。
+- main 仍是 a4a3c25b。
+
+## 12/30 比例動畫原生、玻璃合成、長按互換（都還沒在手機上測；main 沒更新）
+- **淡陰影**：拖動中的縮圖、排頁面拿起的那一頁、原生互換縮圖，陰影全部拿掉。按鈕、把手、選單、選取線的陰影保留（淺色照片上要看得清楚）。
+- **創意拼圖比例動畫**、**跨頁拼圖切換比例**（`utils/crossRatio.ts`）都改原生圖層。不走原生的情況看 `rideWhy`：影片（播放中的影片在網頁裡，搬過去會停住）、玻璃／混合模式、塗鴉、格紋…，照舊由網頁做、約 60 格。
+- **跨頁拼圖玻璃、馬賽克、玻璃磚、負片、混合模式的物件**（還有上面蓋著這些的照片、佈局、格子照片）拖動縮放旋轉：`ABAIMixLayer`（圖層）＋`ABAIMixStage`（合成、材質）。網頁 `crossStage.stack()` 把上面的東西拆成一層層交過去；上面超過 16 層或 1600 萬像素就交回網頁。材質公式跟 `BackdropMetal` 同一份，逐點比對：`tests/native-parity/mix/run.cjs`。
+- 同一張畫布依序畫兩個玻璃時，上面那個以前看不到下面那個（底圖被當成沒變過）→ `ClassicVectorScene.backdrop` 在依序畫的途中清掉 `backdropCacheStamp`。
+- **collageLift120 一直沒過的原因**（兩個都是測試）：四邊把手畫在 `[data-creative-stage]` 外面，模擬手指沒送進原生；原生自己走 0.9 秒時網頁以為手指停著，變成「長按互換照片」，截到的是互換縮圖。
+- 順便查到真的問題：選中的貼圖按著不動再拖，縮圖和貼圖會一起動 → 長按成立時 `liftDrop` 讓原生放開。
+- 手機上要測：collageLift120、crossMixLift（新）、crossRatioRide、crossRatioEdge、crossMotion、collageSwitch、collageOneLayer、collageMotionLeave／Toggle、互換與排頁面、crossLift／crossLayoutLift／crossGrip／crossParts、editFluency。
+
+### 12/30 第一次實機（928ddc90，Dot 跑 collageLift120、crossMixLift：0/2，沒有閃退）
+- **資料保護**：跨頁的測試項以前接在「還原」後面 → 還原做完才開始測。現在 `utils/qaProtect.ts` 固定備份最先、還原最後，沒點名也自動加上；備份失敗就整輪不跑。注意：上一輪中斷留下的備份會被沿用，中斷之後使用者自己新做的草稿會被那份蓋掉 → 中斷後要先單獨跑一次 `qaRestoreUserData`。
+- 毛玻璃等四組「沒準備好」：原生其實接好了，`prepare()` 最後記尺寸時讀了不存在的物件圖。
+- 其餘四組 120 格、漏 0 格，但截圖整塊不同：以前就記過系統截圖拍 Metal 剛換的那格會全黑；**還沒證實**。現在停手 4 格後改成跟系統畫面同一次更新，並回報圖層自己畫的平均色和顯示卡錯誤，下一次就分得出來。
+- 貼圖移動的差異是對齊虛線（測試改成先挪開）；縮放、擠壓按著比放手銳利 21～27%：途中重畫的那張改用跟停下來時同一種縮圖方法。
+
+### 12/30 第二次實機（92639f67：collageLift120 ✅、crossMixLift ❌、沒有閃退）
+- 八種都接手、120 格、漏 0 格，圖層自己畫的不是黑的、顯示卡沒出錯；但系統截圖整塊不同。**手機上到底黑不黑還沒有人看過，不能說沒問題。**
+- 上一版「停手後跟系統同一次更新」沒生效：手指按著不動時每格都走 `apply()→place()`，一直被當成有變動。現在 `posed` 一樣就不重畫（也省電）。
+- 判定拆成三個：系統回報真的顯示到螢幕的格數（`addPresentedHandler`）、讀回內容用一般圖層蓋在同一位置比對（`stand`）、原本的系統截圖。系統截圖沒過就照樣算沒過，不放寬。
+
+### 12/30 獨立的「ABAI 測試」App 與固定入口（阿白同意建立）
+- **以後實機測試只用這個，不再用使用者的 ABAI 跑。** 代號 `com.abai.photo.qa`，資料自成一份；不登入、沒有回跳網址、沒有共用容器與鑰匙圈群組。這是「不要裝成另一個 App」的唯一例外；使用者的 ABAI 仍是 `com.abai.photo.quality`。
+- 指令：`node scripts/qa-app/cli.mjs check｜compile｜build｜install｜run 項目…｜results`。規則都在 `scripts/qa-app/rules.mjs`（手機序號雜湊、動作、測試名單），不接受其他參數；要改就改檔、走提交。
+  - `compile` 不簽章，只檢查編得過；`build` 要簽章，團隊編號放在 `~/Library/Application Support/ABAI-QA-App/team.txt`，不會自動申請描述檔，第一次由阿白在 Xcode 處理。
+  - 只編、只跑已提交的版本；安裝前核對代號、版本、權限；手機上的 App 也會自己核對版本，不符就不跑。
+- 相簿：瀏覽、選照片、讀原圖一律擋下；「存到相簿」改放 App 自己的 `Documents/qa-saved`（留 3 份）。所以**真的存進相簿、從相簿匯入、相機、真實 RAW／影片素材這些測試不在名單上**，要另外安排。
+- 新增會碰相簿的原生程式時，要先用 `ABAIVariant.photos` 擋（`tests/qa-app.test.mjs` 會查）。改了 `Info.plist` 要同步 `Info-QA.plist`（同一個測試會查）。
+- 使用者的 ABAI 目前仍接受舊的測試參數；新入口在手機上驗證可用後再關掉。
+
+## 12/31 下午：加號抖動、比例欄位、圓形按鈕置中、相機玻璃條
+- 加號（跨頁拼圖）：打開欄位時原生用系統捲動位置擺加號，頁面縮到不用捲時 WebKit 會把捲動區塊拆掉、位置留在舊值 → `NativeGlassPlugin.slideHold`：升降中照網頁給的終點算。收起時頁面那一格畫太久，以前等 80ms 就先走 → `ABAISheetClock.follow(page: true)` 等到看見頁面動畫，並在畫面送出前的同一輪接上。
+- 比例欄位兩排間距 23→14、欄位矮 9 點（下排位置不變）。
+- 圓形按鈕＋名稱：`.tool-cell`（styles.css），小白點不佔位置。新增同款按鈕要加這個 class。
+- 相機提示：`cameraTip` → `NativeGlass.tip`（一行字、2 秒消失、橫拿會轉）。「沒套到濾鏡」與「排隊滿了」照舊不顯示。
+- 測試：`crossPlusGlue`、`roundCells`、`rareShots`（30～36）。Mac 上 `npm test` 偶爾整批停住不結束，逐支跑就好。

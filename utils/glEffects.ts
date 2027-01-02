@@ -899,8 +899,9 @@ registerTrim('shared-fx-surface',releaseSharedFx);
 let fxSurfaceLog:WeakRef<HTMLCanvasElement>[]|null=null;
 export function startFxSurfaceLog(){fxSurfaceLog=typeof WeakRef!=='undefined'?[]:null;}
 export function disposeLoggedFxSurfaces(){const l=fxSurfaceLog;fxSurfaceLog=null;if(!l)return 0;let n=0;for(const r of l){const c=r.deref();if(c&&surfaces.has(c)&&!c.isConnected){disposeFxSurface(c);n++;}}return n;}
+/** 回 false＝這張畫布不歸這裡管（只調色、沒開過特效），呼叫端要自己收 */
 export function disposeFxSurface(canvas:HTMLCanvasElement){
- const c=surfaces.get(canvas);if(!c)return;const {gl,pool}=c;
+ const c=surfaces.get(canvas);if(!c)return false;const {gl,pool}=c;
  c.lowfiHalo?.dispose(gl);
  c.gpuHistogram?.dispose();
  if(c.colour)for(const t of [c.colour.full,c.colour.plain,c.colour.target])gl.deleteTexture(t);
@@ -910,7 +911,7 @@ export function disposeFxSurface(canvas:HTMLCanvasElement){
  if(pool){gl.deleteTexture(pool.src);pool.texs.forEach(t=>gl.deleteTexture(t));if(pool.aux)gl.deleteTexture(pool.aux);if(pool.narrow)gl.deleteTexture(pool.narrow);if(pool.spillSeed)gl.deleteTexture(pool.spillSeed);gl.deleteFramebuffer(pool.fb);}
   c.progs.forEach(p=>gl.deleteProgram(p));gl.deleteBuffer(c.quad);surfaces.delete(canvas);c.canvas.remove();c.canvas.width=c.canvas.height=canvas.width=canvas.height=1;
  // 明確釋放過的畫布絕不重用。原生的 context 也一起放掉，不等手機 Safari 不確定什麼時候才跑的回收（實驗開關見 releaseSharedGl）
- releaseSharedGl(gl);
+ releaseSharedGl(gl);return true;
 }
 
 type Building = { p: WebGLProgram; v: WebGLShader; f: WebGLShader };

@@ -56,7 +56,12 @@ test('unchanged rounded and canvas clips do not invalidate SVG on every frame',(
  for(let i=0;i<240;i++)layer.update(matrix,photo);
  assert.equal(mutations,0,'stable clips and image geometry produce no attribute writes');
  layer.update({...matrix,e:151},photo);
- assert.equal(mutations,1,'movement changes only the shared transform');
+ /* 照片本身只改一個矩陣；另一次是看不見的擦除範圍跟著走（沒有它，經過的地方會留下細線） */
+ const guard=layer.root.children.find(n=>n.dataset.photoGuard);
+ assert.equal(guard.getAttribute('x'),String(151-150-20));
+ assert.equal(mutations,2,'movement changes only the shared transform and the repaint guard');
+ assert.ok(!layer.root.children[1].children.includes(guard),'the guard is outside the page clip');
+ assert.equal(guard.getAttribute('fill'),'none');
  layer.update(matrix,{...photo,radius:0,clip:null});
  assert.equal(layer.root.children[1].getAttribute('clip-path'),null);
  assert.equal(layer.root.children[1].children[0].getAttribute('clip-path'),null);

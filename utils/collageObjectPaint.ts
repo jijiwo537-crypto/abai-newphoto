@@ -1,6 +1,7 @@
 /* 創意拼圖的「物件」繪製（圖片、文字、符號、貼圖、圖形、遮罩物件、每種動畫）：從 components/CollageTool.tsx 原封搬出來。
    網頁（CollageTool）跟原生（共用核心 JavaScriptCore＋原生畫布，scripts/build-native-core.mjs）執行同一份，兩邊畫出來一定一樣。
    元件裡的狀態（選取、手勢、動畫時鐘…）由呼叫端透過 env 傳進來；這個檔不碰 React。 */
+import { pinnedPhoto } from './pinnedPhotos';
 import { paintSelectedAnimation, blurKeyOf } from './selectedAnimations';
 import { paintTextBg, paintTextShadow, layoutText, drawTextRuns, drawUnderline, needsTextLayout, textInkShift, textInkShiftX, drawTextRunsAnimated, textFillStyle, setRunGradient, paintOuterStroke, paintTextDepth, paintDecoLines } from './textDeco';
 import { waveWarp, revealPathD, drawWaveBatch, type WaveJob } from './waveWarp';
@@ -307,7 +308,7 @@ export const releaseLowResGlow = () => {
 /** 物件小圖：單張、全部加起來最多幾個像素（4 bytes/px：全部約 24MB） */
 const OBJECT_TILE_MAX = 2_400_000, OBJECT_TILES_MAX = 6_000_000;
 /** 會往外散開的（發光、陰影、立體、底色、裝飾、邊框、模糊圖形…）：小圖要多留白，不然邊緣會被切掉 */
-const inkSpreads = (o: any) => glowAmount(o.glow) > 0 || (o.type === 'text'
+export const inkSpreads = (o: any) => glowAmount(o.glow) > 0 || (o.type === 'text'
   ? !!(o.shadowAmt || o.depth || o.bgOn || o.deco || o.stroke2Width)
   : isFrameShape(o.kind) || isScatterFrame(o.kind) || isBlurShape(o.kind) || isScoreKind(o.kind));
 export type ObjectPaintEnv = { photoDrawn?: string; objects: any; isMain: any; waveObjectCanvasRef: any; vp: any; targetCanvas: any; ctx: any; animRef: any; swapHoverRef: any; aabbOf: any; s: any; backdropObjectTokens: any; backdropObjectSerial: any; imageState: any; backdropSceneFingerprint: any; photoRegion: any; compactSceneValue: any; maskScale: any; imageTransform: any; holes: any; objWarmStage: any; fxCanvasOf: any; objPlacement: any; polaPhotoRef: any; previewCapture: any; hideChromeRef: any; objPinchRef: any; editingFieldRef: any; editCaretRef: any; editingTextRef: any; objDragging: any; objPinching: any; symbolSizeTuningRef: any; motionTargetFlashRef: any; objStretching: any; tuningEdge: any; uiPx: any; shapeSel: any; fxTick: any; selectedObj: any; editingTextId: any; staticObjectTilesRef: any; directMaskPhotos: any };
@@ -444,6 +445,7 @@ export function makeObjectPainter(env: ObjectPaintEnv) {
         let src2: any = objWarm ? objWarm.canvas : liveStroke
           ? (fxCanvasOf({ ...o, id: `${o.id}@nodash`, imgStrokeWidth: 0 }, isMain, onPx) || o.img)
           : (fxCanvasOf(o, isMain, onPx) || o.img);
+        if (isMain && src2 === o.img && typeof HTMLImageElement !== 'undefined' && src2 instanceof HTMLImageElement) src2 = pinnedPhoto(src2, onPx);
         // 拍黑／白那兩張時記下這顆物件在場景裡的位置（見 objComposite）
         if (objWarm) objPlacement.current = { inv: ctx.getTransform().inverse(), ew: o.w * s, eh: o.h * s };
         /* 有形狀效果時畫布比原圖大一圈（留給發光與描邊），

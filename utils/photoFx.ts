@@ -13,7 +13,7 @@ import { hslToRgb, generateNoisePattern } from './editorPixels';
 import { DEFAULT_PARAMS, type EditorParams } from './editorParams';
 import { stabilityCrumb, glLiveContexts } from './stability';
 import { registerTrim } from './memoryPressure';
-import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
+import { applyGlEffects, hasActiveFx, FX_DEFS, disposeFxSurface, compactFxSurface, disposeFxScene, warmFx, warmFxScene, composeFxScene, invalidateFxSurface, presentFxSource, type FxScene } from './glEffects';
 import type {FxColourInput} from './fxColourInput';
 import {highlightHistogram,selectHighlights,highlightWeight,luminanceBin} from './highlightSelection';
 import { bakeBasicToneCube } from './photoPixelCore';
@@ -185,7 +185,7 @@ function trimIdlePipes(keep:HTMLCanvasElement){
       const r=effectInputs.get(o);
       if(!r||r.surface.isConnected)continue;
       stabilityCrumb(`收掉沒在用的一般特效環境（${glLiveContexts()} 個開著）`,true);
-      r.surface.remove();disposeFxSurface(r.surface);r.source.width=r.source.height=1;effectInputs.delete(o);
+      dropEffectSurface(r.surface);r.source.width=r.source.height=1;effectInputs.delete(o);
     }else{
       const op=opticalInputs.get(o);
       if(!op||op.canvas?.isConnected)continue;
@@ -193,6 +193,13 @@ function trimIdlePipes(keep:HTMLCanvasElement){
       op.layer.dispose();releasePhotoFxSurface(op.source);op.source.width=op.source.height=1;opticalInputs.delete(o);
     }
   }
+}
+/** 收掉一張特效畫布。只調色、沒開過特效的那種，disposeFxSurface 不認得：顏色的表、照片貼圖、黑白兩張場景都在它自己的環境裡，
+ *  要在這裡放 —— 以前什麼都沒放，每編輯一張貼上去的照片就漏一組（1/1 回主頁後量到 311MB） */
+function dropEffectSurface(surf:HTMLCanvasElement){
+  const g=surfaceGpus.get(surf);surf.remove();
+  if(!disposeFxSurface(surf)&&g!==undefined){try{g?.dispose();}catch{}try{const gl=surfaceGl(surf);if(gl){disposeFxScene(gl);retireGl(gl);}}catch{}surf.width=surf.height=1;}
+  surfaceGpus.delete(surf);
 }
 function inputRecord(out:HTMLCanvasElement):EffectInput{
   let r=effectInputs.get(out);
@@ -510,7 +517,7 @@ export function releaseAnonymousPhotoFxOutputs(){
 export function releasePhotoFxSurface(input:HTMLCanvasElement){
   dropGlowAndOptical(input);
   const retained=effectInputs.get(input);if(!retained)return;
-  retained.surface.remove();disposeFxSurface(retained.surface);retained.source.width=retained.source.height=1;effectInputs.delete(input);
+  dropEffectSurface(retained.surface);retained.source.width=retained.source.height=1;effectInputs.delete(input);
 }
 /** 一次性的原尺寸成品（放開滑桿後、閒下來才算的那張）：把結果留在呼叫端自己那張
  *  2D 畫布上，然後把這一趟開的 GPU 管線（WebGL context、原尺寸貼圖）立刻收掉。
@@ -873,6 +880,15 @@ export function warmColourBakers(): void {
   if (!pool) return;
   const keys = ['exposure', 'contrast', 'brightness', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'sat', 'vib'];
   pool.forEach((w, wi) => {
+    /* 先跑幾次「每一種調整都開著」：引擎是照跑過的路編譯的，之後第一次碰到沒跑過的那段（色溫、HSL、曲線）會退回慢的重編，
+       12/30 實機量到一顆 20～30 毫秒（平常 5～8），算好時已經過時被丟掉，拖動時照片就少更新幾次 */
+    for (let i = 0; i < 10; i++) {
+      const id = -(++bakeId), v = 8 + i * 5 + wi, s = i % 2 ? 1 : -1, params: any = toParams({ exposure: v * s, contrast: v, brightness: -v * s, highlights: v, shadows: -v, whites: v, blacks: v, temp: v * s, tint: -v * s, sat: v * s, vib: v * s } as any);
+      params.hsl = params.hsl.map((_: any, k: number) => ({ h: v * s - k, s: k * 6 - 20, l: 10 - k * 3 }));
+      if (i % 3 === 0) params.temp = params.tint = 0;
+      bakeWaiting.set(id, () => {});
+      giveBake(w, { id, params, film: null, filmSize: 0, curves: IDENTITY_CURVE_LUTS, reuseTonePermutations: true });
+    }
     for (let i = 0; i < 14; i++) {
       const id = -(++bakeId);
       const fx: any = { [keys[(i + wi) % keys.length]]: i % 2 ? 40 : -40, exposure: (i * 7) % 50 };

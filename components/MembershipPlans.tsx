@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
@@ -54,6 +55,7 @@ export function MembershipPlans({ onDismiss, reducedMotion, lifetime, onLifetime
   const refreshNative = useRef<(() => Promise<void>) | null>(null);
   const noteRef = useRef<HTMLParagraphElement>(null);
   const [claimError, setClaimError] = useState(false);
+  qaExpose({ planError: setClaimError });
   const ctaTitle = lifetime ? '已解鎖終身會員' : '免費解鎖終身會員';
   activeRef.current = lifetime;
   const onLifetimeChangeRef = useRef(onLifetimeChange);

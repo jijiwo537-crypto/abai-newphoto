@@ -28,7 +28,7 @@ test('dark detection reverses luminance before character mapping',()=>{
  const s=read('utils/asciiRenderer.ts');assert.match(s,/metric>2\.5\)\{v=1\.-v;/);assert.match(s,/ink=.*gate/);
 });
 test('art controls expose glow and pinch zoom without invert or a header title',()=>{
- const s=read('components/ArtStudio.tsx');assert.match(s,/glow:value\?50:0/);assert.doesNotMatch(s,/range\('發光'/);assert.match(s,/TransformWrapper/);assert.match(s,/'暗部'/);assert.doesNotMatch(s,/反轉字符|<span>藝術效果<\/span>/);
+ const s=read('components/ArtStudio.tsx');assert.match(s,/glow:value\?50:0/);assert.doesNotMatch(s,/range\('發光'/);assert.match(s,/<ZoomStage /);assert.match(s,/'暗部'/);assert.doesNotMatch(s,/反轉字符|<span>藝術效果<\/span>/);
 });
 test('GPU effects retain a single visible presentation canvas',()=>{
  const s=read('components/ImageEditor.tsx');const f=s.slice(s.indexOf('const showFxSurface='),s.indexOf('const visibleEditorCanvas='));

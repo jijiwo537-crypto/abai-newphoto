@@ -14,6 +14,7 @@ import { TEMPLATE_MAP } from './layoutTemplates';
 import { SYMBOL_FONT } from './fonts';
 import { videoPoster } from './videoPoster';
 import { sourceHasAlpha } from './photoFx';
+import { alphaOnce } from './alphaOnce';
 import { PhotoFx } from './photoFx';
 import { FX_DEFS } from './glEffects';
 import { DEFAULT_COLORS, SHAPE_COLORS, TEXT_COLORS as NEW_TEXT_COLORS } from './colorPalettes';
@@ -115,17 +116,9 @@ export const MIN_LAYOUT_SCALE = 0.4;
    的預設物件壓到約 16px，任何螢幕都只剩幾顆實體像素，不可能保留細節。 */
 export const MIN_FLOATING_SCALE = 0.2;
 export const MIN_FLOATING_IMAGE_SCALE = MIN_FLOATING_SCALE * 2;
-export const floatingIsAlpha = (item: Partial<FloatingImage> | null | undefined): boolean => {
-  if (!item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src) return false;
-  const known = floatingAlpha.get(item.src);
-  if (known !== undefined) return known;
-  const im = new Image();
-  /* 等真的解碼完才看透明像素：大圖（RAW 沖出來的）剛 onload 時畫出來可能是一片透明 */
-  im.onload = () => { const src = item.src!; void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => floatingAlpha.set(src, sourceHasAlpha(im))); };
-  im.src = item.src;
-  if (im.complete && im.naturalWidth) { const v = sourceHasAlpha(im); floatingAlpha.set(item.src, v); return v; }
-  return false;
-};
+const lookAlpha = alphaOnce(floatingAlpha, sourceHasAlpha);
+export const floatingIsAlpha = (item: Partial<FloatingImage> | null | undefined): boolean =>
+  !item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src ? false : lookAlpha(item.src);
 /** 已經知道是不是去背圖就回 true／false；還沒判斷過回 null（面板會自己等） */
 export const floatingAlphaKnown = (item: Partial<FloatingImage> | null | undefined): boolean | null => {
   if (!item || item.text !== undefined || item.shape || (item as any).isVideo || !item.src) return false;
@@ -494,6 +487,8 @@ export interface AlignmentGuideline {
   /** 橫線只畫在這一頁的左右範圍內（內容座標）。沒填就畫滿整排（舊行為）。 */
   x0?: number;
   x1?: number;
+  /** 正在動的物件的中心（內容座標）：直線碰到分割線時，畫在物件那一邊 */
+  cx?: number;
 }
 
 /** 新增文字時的預設內容；點進去打字會自動清掉，沒打東西再放回來 */
@@ -601,6 +596,9 @@ export interface FloatingImage {
   /** 這一層是影片（預覽用 <video> 播、匯出取當下那一格） */
   isVideo?: boolean;
   poster?: string;
+  /** 範本裡的空格子：還沒放照片（src 是深灰底圖），匯出時不畫；slotFx＝原作的濾鏡，放進照片時套回去 */
+  slot?: boolean;
+  slotFx?: PhotoFx;
   imgGlow?: number;
   imgGlowColor?: string;
   /** 濾鏡與調節，跟「編輯」共用同一套像素管線 */

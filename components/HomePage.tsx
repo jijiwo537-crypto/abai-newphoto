@@ -1,3 +1,4 @@
+import { qaExpose } from '../utils/qaExpose';
 import { MembershipPlans } from './MembershipPlans';
 import { lifetimeMembership } from '../utils/lifetimeMembership';
 import { HomeTemplateGallery } from './HomeTemplateGallery';
@@ -16,7 +17,7 @@ import { sec as motionSec, ms as motionMs } from '../utils/motionTimings';
 import { Icon } from './Icon';
 import { LOCALES, changeLocale, getLocale, t } from '../utils/locale';
 import { isNative } from '../utils/native';
-import { nativeDialog, closeNativeDialog, openGlassMenu, closeNativeProjectMenu, nativeSheet, closeNativeSheet, onNativeSheet, useNativeHomeTabs, type NativeSheetPage } from '../utils/nativeGlass';
+import { tell, nativeDialog, closeNativeDialog, systemAlert, closeSystemAlert, openGlassMenu, closeNativeProjectMenu, nativeSheet, closeNativeSheet, onNativeSheet, useNativeHomeTabs, type NativeSheetPage } from '../utils/nativeGlass';
 import { haptic } from '../utils/haptics';
 import {
   type AuthUser, isAuthReady, authErrText, getUser, onAuthChange,
@@ -398,7 +399,7 @@ const AvatarView: React.FC<{
   );
 };
 
-const PROJECT_FOLDER_PATH = "M4.05 20L3 7Q2.85 5 5 5H10.4Q11.5 5 12 5.7L14.3 8H22Q24.2 8 24 10L23.05 20Q22.85 22 21.05 22H6.05Q4.2 22 4.05 20Z";
+import { PROJECT_FOLDER_PATH } from './CrossMediaIcons';
 
 const NAV_ITEMS = [
   { id: 'home', label: '首頁', icon: House, symbol: 'house', selectedSymbol: 'house.fill' },
@@ -504,6 +505,8 @@ export const HomePage: React.FC<HomePageProps> = ({
     return () => document.removeEventListener('keydown', escape);
   }, [projectMenu]);
   const [planOpen, setPlanOpen] = useState(false);
+  /* 方案還沒開賣：先只出一個原生玻璃欄位。方案頁（MembershipPlans）留著，開賣時把這裡換回 setPlanOpen(true) */
+  const plansSoon = () => { void tell('敬請期待'); };   // 畫面正中間的系統玻璃框，跟其他提示同一種
   const [lifetime, setLifetime] = useState(false);
   useEffect(() => {
     let current = true;
@@ -576,6 +579,7 @@ export const HomePage: React.FC<HomePageProps> = ({
      只存在這台裝置（localStorage），不會上傳雲端。換帳號就換一張。 */
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarErr, setAvatarErr] = useState('');
+  qaExpose({ homeNav: setNav, homeFilter: setProjectFilter, homeLogin: setLoginOpen, homeLoginErr: setLoginErr, homeLoginNote: setLoginNote, homeLoginStep: setStep, homeEmail: setEmailOpen, homeDelete: setDelOpen, homeDeleteBusy: setDelBusy, homeLogout: setOutOpen, homePlan: setPlanOpen, homeCopied: setCopied });
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -787,10 +791,9 @@ export const HomePage: React.FC<HomePageProps> = ({
     try {
       await signOut();
       setAccount(null);
-      setOutOpen(false);
       setAcctOpen(false);
     } catch { alert('登出失敗，請檢查連線後重試。'); }
-    finally { setLoggingOut(false); }
+    finally { setLoggingOut(false); setOutOpen(false); }
   };
 
   /** 刪除帳號（App Store 規定一定要能在 App 裡刪） */
@@ -801,11 +804,26 @@ export const HomePage: React.FC<HomePageProps> = ({
       await deleteAccount();
       /* 帳號都刪了，本機這張頭貼也不用留 */
       if (id) removeAvatar(id);
-      setAccount(null); setAvatar(null); setDelOpen(false); setAcctOpen(false);
+      setAccount(null); setAvatar(null); setAcctOpen(false);
     }
     catch (e) { alert(authErrText(e)); }
-    finally { setDelBusy(false); }
+    finally { setDelBusy(false); setDelOpen(false); }
   };
+
+  /* 登出、刪除帳號都再問一次：系統的玻璃提示框 */
+  const askActs = useRef({ logout, removeAccount }); askActs.current = { logout, removeAccount };
+  useEffect(() => {
+    if (!outOpen && !delOpen) return;
+    let live = true;
+    void systemAlert(outOpen
+      ? { message: '確認登出帳號', buttons: [{ id: 'cancel', title: '取消' }, { id: 'go', title: '登出' }] }
+      : { title: '確認刪除帳號', message: '刪除後會員資料無法復原', buttons: [{ id: 'cancel', title: '取消' }, { id: 'go', title: '刪除' }] }).then(id => {
+      if (!live) return;
+      if (id !== 'go') { setOutOpen(false); setDelOpen(false); return; }
+      void (outOpen ? askActs.current.logout() : askActs.current.removeAccount());
+    });
+    return () => { live = false; void closeSystemAlert(); };
+  }, [outOpen, delOpen]);
 
   const switchTab = useCallback((id: HomeTab) => {
     const sc = scrollRef.current;
@@ -1156,7 +1174,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             </ProfileGroup>
             <ProfileGroup title="方案">
               <ProfileRow title="目前方案" value={t(lifetime ? '終身會員' : '免費')} />
-              <ProfileRow title="方案詳情" divider action={() => setPlanOpen(true)} />
+              <ProfileRow title="方案詳情" divider action={plansSoon} />
             </ProfileGroup>
             <ProfileGroup title="關於">
               <ProfileRow title="Instagram" href={CONTACT_IG_URL} />
@@ -1166,11 +1184,11 @@ export const HomePage: React.FC<HomePageProps> = ({
               <ProfileRow title="隱私權政策" action={() => openProfile('privacy')} />
               <ProfileRow title="使用條款" divider action={() => openProfile('terms')} />
             </ProfileGroup>
-            <ProfileGroup title="應用程式詳情">
-              <ProfileRow title="版本" value={appInfo?.version || "—"} />
-            </ProfileGroup>
             <ProfileGroup title="語言">
               <ProfileRow title="語言" value={LOCALES.find(l => l.id === getLocale())?.name} action={() => openProfile('language')} />
+            </ProfileGroup>
+            <ProfileGroup title="應用程式詳情">
+              <ProfileRow title="版本" value={appInfo?.version || "—"} />
             </ProfileGroup>
           </div>
         </div>
@@ -1806,98 +1824,12 @@ export const HomePage: React.FC<HomePageProps> = ({
 
               {/* App Store 審核指南 5.1.1(v)：App 內能註冊，就必須能在 App 內刪除帳號 */}
               <button
-                onClick={() => setDelOpen(true)}
-                className="mt-2.5 w-full h-[50px] rounded-[14px] border border-white/10 text-[14px] font-bold tracking-[0.04em] text-white/40 active:scale-[0.985] transition-transform"
+                onClick={() => setDelOpen(true)} disabled={delBusy}
+                className="mt-2.5 w-full h-[50px] rounded-[14px] border border-white/10 text-[14px] font-bold tracking-[0.04em] text-white/40 active:scale-[0.985] transition-transform flex items-center justify-center gap-2"
               >
-                刪除帳號
+                {delBusy ? <><span className="w-4 h-4 rounded-full border-2 border-white/15 border-t-white/60 animate-spin" />刪除中</> : '刪除帳號'}
               </button>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* --- 登出：按錯很煩，所以再問一次 --- */}
-      <AnimatePresence>
-        {outOpen && (
-          <motion.div
-            key="out"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: motionSec('homeBackdrop') }}
-            onClick={() => setOutOpen(false)}
-            className="absolute inset-0 z-[70] flex items-center justify-center px-8 bg-black/80 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ duration: motionSec('homeDialog'), ease: [0.16, 1, 0.3, 1] }}
-              onClick={e => e.stopPropagation()}
-              className="w-full max-w-[320px] rounded-[20px] bg-[#141414] border border-white/10 p-6"
-            >
-              <p className="text-[15px] font-black tracking-[0.04em] text-white">確認登出帳號</p>
-              <div className="mt-5 flex gap-3">
-                <button
-                  onClick={() => setOutOpen(false)}
-                  className="flex-1 h-[46px] rounded-[12px] bg-white/[0.06] border border-white/10 text-[13px] font-bold text-white/70 active:scale-[0.98] transition-transform"
-                >
-                  取消
-                </button>
-                <button
-                  onClick={logout} disabled={loggingOut}
-                  className="flex-1 h-[46px] rounded-[12px] bg-white text-black text-[13px] font-black active:scale-[0.98] transition-transform"
-                >
-                  登出
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-
-      {/* --- 刪除帳號：不可逆，所以一定要再問一次 --- */}
-      <AnimatePresence>
-        {delOpen && (
-          <motion.div
-            key="del"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: motionSec('homeBackdrop') }}
-            onClick={() => !delBusy && setDelOpen(false)}
-            className="absolute inset-0 z-[70] flex items-center justify-center px-8 bg-black/80 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.94, opacity: 0 }}
-              transition={{ duration: motionSec('homeDialog'), ease: [0.16, 1, 0.3, 1] }}
-              onClick={e => e.stopPropagation()}
-              className="w-full max-w-[320px] rounded-[20px] bg-[#141414] border border-white/10 p-6"
-            >
-              <p className="text-[15px] font-black tracking-[0.04em] text-white">確認刪除帳號</p>
-              <p className="mt-2 text-[12px] leading-relaxed text-white/45">刪除後會員資料無法復原</p>
-              <div className="mt-5 flex gap-3">
-                <button
-                  onClick={() => setDelOpen(false)}
-                  disabled={delBusy}
-                  className="flex-1 h-[46px] rounded-[12px] bg-white/[0.06] border border-white/10 text-[13px] font-bold text-white/70 active:scale-[0.98] transition-transform disabled:opacity-30"
-                >
-                  取消
-                </button>
-                <button
-                  onClick={removeAccount}
-                  disabled={delBusy}
-                  className="flex-1 h-[46px] rounded-[12px] bg-white text-black text-[13px] font-black active:scale-[0.98] transition-transform disabled:opacity-40 flex items-center justify-center gap-2"
-                >
-                  {delBusy
-                    ? <><span className="w-4 h-4 rounded-full border-2 border-black/25 border-t-black animate-spin" />刪除中</>
-                    : '刪除'}
-                </button>
-              </div>
-            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -40,14 +40,14 @@ export const ReplayIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth={1.7}
     strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14" />
+    <path transform="translate(.36 1.3)" d="M8.25 6.75H4.2V2.7 M4.45 6.55A8 8 0 1 1 4 14" />
   </svg>
 );
 
 /* 經典拼圖動畫頁原先直接使用了創意拼圖檔案內的區域元件；那個元件沒有
    export，桌面開發環境有時直到點進動畫才報錯，iPhone WebKit 則會直接把
    整個 React 畫面清成黑色。這裡保留同款外觀，但讓經典拼圖自己持有元件。 */
-export const CompactSlider = ({ label, value, min, max, onChange, step = 'any', decimals = 0, fixedDecimals = false, onCommit, disabled = false, format }: any) => {
+export const CompactSlider = ({ label, value, min, max, onChange, step = 'any', decimals = 0, fixedDecimals = false, onCommit, disabled = false, format, loop = false }: any) => {
   const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
   const requestedMax = Number.isFinite(Number(max)) ? Number(max) : 100;
   const safeMax = Math.max(safeMin, requestedMax);
@@ -73,7 +73,7 @@ export const CompactSlider = ({ label, value, min, max, onChange, step = 'any', 
           onChange={e => input(Number(e.target.value))}
           onPointerUp={end} onPointerCancel={end} onTouchEnd={end} onKeyUp={end}
           onPointerDown={e => e.stopPropagation()}
-          className="premium-slider w-full"
+          className={`premium-slider w-full${loop ? ' loop-slider' : ''}`} style={loop ? { '--fill': (shown - safeMin) / Math.max(1e-9, safeMax - safeMin) } as React.CSSProperties : undefined}
         />
       </div>
     </div>
@@ -446,6 +446,17 @@ export const GridShapePicker = React.memo(({ onPick }: { onPick: (it: any) => vo
     ))}
   </>
 ));
+/** 貼圖清單第一次做要一百多毫秒：進來閒著時先在畫面外做一次（可被打斷、不會卡到手勢），之後打開就快 */
+let shapesWarm = false;
+export const WarmShapes = React.memo(() => {
+  const [on, setOn] = React.useState(false);
+  React.useEffect(() => {
+    if (shapesWarm) return; let off = 0;
+    const t = window.setTimeout(() => { React.startTransition(() => setOn(true)); off = window.setTimeout(() => { shapesWarm = true; setOn(false); }, 900); }, 1200);
+    return () => { clearTimeout(t); clearTimeout(off); };
+  }, []);
+  return on ? <div aria-hidden="true" inert style={{ position: 'fixed', left: 0, top: 0, width: 340, height: 300, overflow: 'hidden', visibility: 'hidden', pointerEvents: 'none', contain: 'strict' }}><GridShapePicker onPick={() => {}} /></div> : null;
+});
 export const ShapeGlyph: React.FC<{ item: ShapeItem; size?: number }> = ({ item, size = 20 }) => {
   const maskId = React.useId().replace(/:/g, '');
   // 樂譜：寬寬的，照比例畫成按鈕寬度的大約八成（比其他圖示大）
@@ -1086,6 +1097,8 @@ export interface FloatingImageComponentProps {
   onDragStart?: () => void;
   onDragMove?: (rawX: number, rawY: number) => void;
   onDragEnd?: () => void;
+  /** 拉角落、拉四邊：請原生接手；taken＝原生答應了 */
+  onGrip?: (grip: Record<string, unknown>, taken: () => void) => void;
   onScaleStart?: () => void;
   onScaleMove?: (
     newX: number,

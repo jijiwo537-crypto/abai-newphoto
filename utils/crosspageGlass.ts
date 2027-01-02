@@ -32,8 +32,18 @@ export function useCrosspageGlass(version: string) {
   return attached;
 }
 
-/** 預覽區會往下延伸到欄位後面（玻璃才有東西可以透）；要「看得到的那一塊」時用這個 */
+/** 預覽區本身的留白；多出來的內距都是往標題列、欄位後面延伸的 */
+const EDGE = 8;
+/** 標題列以下、欄位以上：排版用的那一塊 */
+export function workRect(el: Element) {
+  const r = previewRect(el), up = Math.max(0, (parseFloat(getComputedStyle(el).paddingTop) || 0) - EDGE);
+  return new DOMRect(r.left, r.top + up, r.width, Math.max(0, r.height - up));
+}
+/** 預覽區會往上延伸到標題列、狀態列後面，往下延伸到欄位後面（玻璃才有東西可以透）；要「看得到的那一塊」時用這個 */
+/** 交給原生畫的範圍：一直到螢幕底，包括下面那排原生按鈕後面。
+ *  按鈕本身不擋畫面，少了這一條，縮放時按鈕後面看到的是網頁還沒跟上的舊樣子，上下對不起來（1/1 使用者錄影） */
+export const stageRect = (el: Element) => el.getBoundingClientRect();
 export function previewRect(el: Element) {
-  const r = el.getBoundingClientRect(), s = getComputedStyle(el), under = Math.max(0, (parseFloat(s.paddingBottom) || 0) - (parseFloat(s.paddingTop) || 0));
+  const r = el.getBoundingClientRect(), s = getComputedStyle(el), under = Math.max(0, (parseFloat(s.paddingBottom) || 0) - EDGE);
   return new DOMRect(r.left, r.top, r.width, Math.max(0, r.height - under));
 }

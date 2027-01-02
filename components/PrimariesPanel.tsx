@@ -1,4 +1,4 @@
-import { haptic, dialHaptic } from '../utils/haptics';
+import { haptic } from '../utils/haptics';
 import { crossedDialMark } from '../utils/hapticDetents';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { clamp, fmt, RING_STOPS, useDrag, ResetIcon, type Ev } from './grade/controls';
@@ -176,7 +176,7 @@ const WheelUnit: React.FC<Ev & { id: WheelId; label: string; w: YRGB; D: number;
   const level = s.hasY ? w.y : (w.r + w.g + w.b) / 3;
   const [jogX, setJogX] = useState(0);
   const jogTravel = useRef(0);
-  const jogTick = (dx:number) => {const previous=jogTravel.current; jogTravel.current+=dx; if(crossedDialMark(previous,jogTravel.current))dialHaptic(Math.round(jogTravel.current/6),0,false);};
+  const jogTick = (dx:number) => {const previous=jogTravel.current; jogTravel.current+=dx; if(crossedDialMark(previous,jogTravel.current))haptic('press');};
   const jog = useDrag({
     onStart: () => { jogTravel.current=0; onStart(); }, onEnd,
     onMove: dx => {
@@ -229,7 +229,7 @@ const HdrUnit: React.FC<Ev & { id: HdrZoneId | 'global'; label: string; w: HdrWh
   });
   const [jogX, setJogX] = useState(0);
   const jogTravel = useRef(0);
-  const jogTick = (dx:number) => {const previous=jogTravel.current; jogTravel.current+=dx; if(crossedDialMark(previous,jogTravel.current))dialHaptic(Math.round(jogTravel.current/6),0,false);};
+  const jogTick = (dx:number) => {const previous=jogTravel.current; jogTravel.current+=dx; if(crossedDialMark(previous,jogTravel.current))haptic('press');};
   const jog = useDrag({
     onStart: () => { jogTravel.current=0; onStart(); }, onEnd,
     onMove: dx => {
