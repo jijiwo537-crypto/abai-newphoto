@@ -57,6 +57,9 @@ async function make(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: nu
   if (m && ep !== leaveEpoch && !reg.has(src)) { m.img.removeAttribute('src'); if (m.url.startsWith('blob:')) URL.revokeObjectURL(m.url); return null; }
   return m;
 }
+/* 1/2：1600 萬 → 600 萬像素。一般 1200 萬像素的照片由網頁縮，每張要先整張解開（約 48MB）；用了很久之後再一次放 36 張，
+   網頁程序會超過上限被系統關掉。從相簿選的本來就走原生，這裡只是讓其他來源也一樣 */
+export const NATIVE_SHRINK_FROM = 6_000_000;
 async function make0(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: number): Promise<{ img: HTMLImageElement; url: string } | null> {
   /* App 裡、照片從系統選擇器來的：原生端用 ImageIO 在解碼時就縮小，WebKit 不必解開原圖 */
   const nativePath = nativePathOf(src);
@@ -71,7 +74,7 @@ async function make0(src: string, e: Pick<Entry, 'ow' | 'oh' | 'alpha'>, long: n
   /* App 裡、照片不是從系統選擇器來的（分享、拖進來、測試產生的檔案）：大照片先把檔案交給原生，
      原生解碼時就縮小 —— 網頁不必整張解開 4800 萬像素（約 190MB）再縮（12/6 實機：3 張 4800 萬像素的創意拼圖，
      換成長邊 6144 那一下網頁程序被關）。原生寫檔失敗就照舊網頁縮 */
-  if (!nativePath && isNative() && src.startsWith('blob:') && e.ow * e.oh >= 16_000_000) {
+  if (!nativePath && isNative() && src.startsWith('blob:') && e.ow * e.oh >= NATIVE_SHRINK_FROM) {
     try {
       let path = handedOff.get(src);
       if (!path) {
@@ -134,6 +137,14 @@ export async function openTiered(src: string, type: string, initialLong: number)
   return { img, ow, oh };
 }
 
+/** 接回草稿時打開一張物件照片：草稿只有網址、沒有檔案類型，先問出類型（去背圖要保留透明）。分級做不出來就用原圖；連原圖都讀不到回傳 null */
+export async function openObjectPhoto(src: string, initialLong: number): Promise<HTMLImageElement | null> {
+  let type = /\.(png|webp|gif|avif)(\?|$)/i.test(src) ? 'image/png' : /^data:([^;,]+)/.exec(src)?.[1] ?? '';
+  if (!type && src.startsWith('blob:')) try { type = (await (await fetch(src)).blob()).type; } catch { /* 讀不到就當一般照片 */ }
+  try { return (await openTiered(src, type, initialLong)).img; }
+  catch { return loadImg(src).catch(() => null); }
+}
+
 /** 這張照片現在畫用的長邊與原圖長邊（不是分級管理的照片回傳 null） */
 export function tierOf(src: string): { tier: number; long: number; img: HTMLImageElement } | null {
   const e = reg.get(src);
@@ -164,12 +175,19 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
       /* 12/8 實機：連續存 5 次 4800 萬像素拼圖，網頁程序長到 1540MB 被 iOS 收掉 —— 換下來的舊版本解開的像素要等系統回收（很慢）。
          我們自己做的舊版本：等呼叫端換上新的（1.5 秒）之後主動放掉像素、收回網址 */
       const old = e.img, oldUrl = old.src;
-      /* 只放 blob 那種（照舊）。原生檔案網址做的舊版本不在這裡放：復原紀錄裡的物件還拿著這個 <img>，
-         放掉的話復原到舊步驟會先畫出空白（要等下一次 ensureTiers 才換回來）；離開工具時 forgetTiered 會一起放 */
-      if (old !== img && e.made.includes(oldUrl)) {
-        e.made = e.made.filter(u => u !== oldUrl);
-        window.setTimeout(() => { if (e.img !== old) { old.removeAttribute('src'); URL.revokeObjectURL(oldUrl); } }, 1500);
-      } else if (old !== img && owned.has(old)) e.retired.push(old);
+      /* 1/2：原生檔案網址那種也一樣放（以前留到離開工具才放）。當初怕復原到舊步驟先畫出空白，
+         現在 CollageTool 的 applySnap 復原時一律換成最清楚的那張，舊的沒有人用了。
+         實機 36 張照片時光舊版本就多佔約 400MB，用很久之後網頁程序會超過上限被系統關掉 */
+      if (old !== img && (owned.has(old) || e.made.includes(oldUrl))) {
+        const blob = e.made.includes(oldUrl);
+        if (blob) e.made = e.made.filter(u => u !== oldUrl);
+        e.retired.push(old);
+        window.setTimeout(() => {
+          if (e.img === old) return;
+          old.removeAttribute('src'); e.retired = e.retired.filter(x => x !== old);
+          if (blob) URL.revokeObjectURL(oldUrl);
+        }, 1500);
+      }
       e.img = img; e.tier = tier >= long ? long : tier;
       scheduleBudgetCheck();
       return img;
@@ -180,7 +198,7 @@ export function ensureTier(src: string, required: number): Promise<HTMLImageElem
 }
 
 /** 給專業測試：每張照片手上還留著的自己做的版本數（12/8：換下來的舊版本要放掉，不能越存越多） */
-(globalThis as any).__abaiTierHeld = () => { let most = 0, mb = 0; for (const e of reg.values()) { most = Math.max(most, e.made.length); const k = e.tier / Math.max(e.ow, e.oh); mb += Math.round(e.ow * k) * Math.round(e.oh * k) * 4 / 1048576; } return { photos: reg.size, most, mb: Math.round(mb) }; };
+(globalThis as any).__abaiTierHeld = () => { let most = 0, mb = 0; for (const e of reg.values()) { most = Math.max(most, e.made.length); const k = e.tier / Math.max(e.ow, e.oh); mb += Math.round(e.ow * k) * Math.round(e.oh * k) * 4 / 1048576; } let old = 0; for (const e of reg.values()) for (const im of e.retired) old += im.naturalWidth * im.naturalHeight * 4 / 1048576; return { photos: reg.size, most, mb: Math.round(mb), oldMB: Math.round(old) }; };
 
 /** 已經不用的照片（或離開工具時）：把自己做的檔案網址收掉 */
 export function forgetTiered(src?: string) {

@@ -55,7 +55,9 @@ test('unchanged native photo cache returns before effect endpoint preparation',(
 });
 test('cards share bounded thumbnail sources and preload before effects tab',()=>{
  assert.match(panel,/FX_ROOT_TOOLS/);
- assert.match(panel,/cardSourceThumbCache.get\(img.src\)/);
+ assert.match(panel,/let cut=cardSourceThumbCache.get\(key\)/);
+ // 卡片小圖優先用已縮好的照片，不為了小圖打開整張原圖
+ assert.match(panel,/const img = cardPhoto\(src, previewSrc\(src, 0\)\)/);
  assert.match(panel,/cardSourceThumbCache.size>=20/);
  assert.match(panel,/old.width=old.height=1/);
 });

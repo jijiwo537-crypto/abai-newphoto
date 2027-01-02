@@ -180,7 +180,7 @@ import { AROUND, FULL, type CanvasRatio, CANVAS_RATIO_VALUES, isCanvasRatio, can
 export { creativePreviewFit, resolveMaskPhotoTransform };
 import { preferredVideoFrameRate } from '../utils/videoFrameRate';
 import { pinnedBytes, pinQA, releasePinnedPhotos } from '../utils/pinnedPhotos';
-import { openTiered, ensureTier, tierOf, forgetTiered } from '../utils/photoTiers';
+import { openTiered, openObjectPhoto, ensureTier, tierOf, forgetTiered } from '../utils/photoTiers';
 import { inkSpreads, makeObjectPainter, shapePathCache, shapePathBox, hugsShapeInk, FRAME_BITE, selectionFrameGap, measuredShapeInk, imgShapeRef, imgShapeInkOf, strokeImgShapeOutline, objectSelectionInk, lowResGlowCache, scoreWaveOf, waveSrcCache, motionSpriteCache, waveSrcVer, lowResGlowPathIds, lowResGlowSerial, releaseLowResGlow, lowResShapeGlow, easeOutBack, SPEED_SLOW, SPEED_FAST, durFromSpeed, MoCfg, MO_DEFAULT, moOf, TEXT_PLACEHOLDER } from '../utils/collageObjectPaint';
 import { hashId, FLAT, GONE, easeOutCubic, easeInOut, easeOutBounce, LINK_EASES, linkEase, glowIdleAmp, inFrame, inFlipX, idleFrame, composeMo, buildCollageAnim } from '../utils/collageAnim';
 import type { MoFrame } from '../utils/collageAnim';
@@ -2016,7 +2016,8 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
     setHoles(sn.holes.map(h => ({ ...h })));
     /* 撤銷紀錄裡可能是換下來的舊版本照片（12/8 起換下後會放掉像素）：一律換成現在最清楚的那張，不會出現空白格 */
     setObjects(sn.objects.map(o => {
-      const cur = o.src && o.img && !isVideoEl(o.img) ? tierOf(o.src)?.img : undefined;
+      /* 剛接回時的第一格紀錄沒有 img（草稿只存網址）：照片用分級那張，影片用畫面上同一個 */
+      const cur = o.src && o.type === 'image' && !o.vid && !isVideoEl(o.img) ? tierOf(o.src)?.img : o.vid && !o.img ? objectsRef.current.find(z => z.src === o.src && z.img)?.img : undefined;
       return { ...o, ...(cur && cur !== o.img ? { img: cur } : null), fx: o.fx ? { ...o.fx } : o.fx };
     }));
     // 保留選取，除非還原後的狀態裡已經沒有它
@@ -2157,6 +2158,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
        載好一張就補一張 —— 不必等全部載完，畫面不會空在那裡。 */
     if (Array.isArray(st.objects) && st.objects.length) {
       setObjects(st.objects.map((o: any) => ({ ...o })));
+      const restoreSrcs = new Map<string, any>();
       st.objects.forEach((o: any) => {
         if (o.type !== 'image' || !o.src) return;
         const put = (el: any) => setObjects(prev => prev.map(z => (z.id === o.id ? { ...z, img: el } : z)));
@@ -2167,10 +2169,22 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
             .catch(() => { /* 讀不回來就留一個空框 */ });
           return;
         }
-        const im = new Image();
-        im.onload = () => put(im);
-        im.src = o.src;
+        if (!restoreSrcs.has(o.src)) restoreSrcs.set(o.src, o);
       });
+      /* 1/2 實機抓到的閃退：以前接回時每張物件照片都整張原圖解開（36 張 1200 萬像素約 1.7GB），網頁程序一接回就被系統關掉，
+         重開又接回、又被關。改成跟新加照片同一套解析度分級，一次一張；放大、存檔時會自動從原檔換更清楚的 */
+      void (async () => {
+        let n = 0;
+        for (const src of restoreSrcs.keys()) {
+          if (leavingRef.current) return;
+          const el = tierOf(src)?.img ?? await openObjectPhoto(src, n < 8 ? TIER_OBJECT_START : 1280);
+          n++;
+          if (leavingRef.current) return;
+          if (!el) continue;   // 讀不回來就留一個空框
+          const fill = (z: any) => z.src === src && z.type === 'image' && !z.vid && !z.img ? { ...z, img: el } : z;
+          setObjects(prev => prev.map(fill));
+        }
+      })();
     }
     /* 不論來自自動草稿還是歷史項目，進入時都從乾淨的未選中畫面開始。 */
     setSelectedObj(null);
@@ -5968,7 +5982,7 @@ export const CollageTool: React.FC<CollageToolProps> = ({ onHome, onRequestExit,
       /* 最後加的那一個現在在螢幕的哪裡 */
       where: () => { const c = canvasRef.current, o: any = objectsRef.current[objectsRef.current.length - 1]; if (!c || !o) return null; const r = c.getBoundingClientRect(), k = (drawnScaleRef.current || 1) * r.width / c.width; return { left: r.left + o.x * k, top: r.top + o.y * k, width: o.w * k, height: o.h * k }; },
       move: (i: number, dx: number) => setObjects(prev => prev.map((o, n) => n === i ? { ...o, x: o.x + dx } : o)),
-      count: () => objectsRef.current.length, ids: () => objectsRef.current.map(o => o.id), pick: (i: number | null) => { setSelectedObj(i === null ? null : objectsRef.current[i]?.id ?? null); },
+      count: () => objectsRef.current.length, missing: () => (objectsRef.current as any[]).filter(o => o.type === 'image' && !o.img).length, blank: () => (objectsRef.current as any[]).filter(o => o.type === 'image' && o.img instanceof HTMLImageElement && !(o.img.complete && o.img.naturalWidth)).length, ids: () => objectsRef.current.map(o => o.id), pick: (i: number | null) => { setSelectedObj(i === null ? null : objectsRef.current[i]?.id ?? null); },
       imageMB: () => { const seen = new Set<any>(); let n = 0; for (const o of objectsRef.current as any[]) if (o.img && !seen.has(o.img)) { seen.add(o.img); n += (o.img.naturalWidth || o.img.width || 0) * (o.img.naturalHeight || o.img.height || 0) * 4; } return Math.round(n / 1048576); }, pinOff: (v: boolean) => { pinQA.off = v; }, pinnedMB: () => Math.round(pinnedBytes() / 1048576),
     };
     /* 專業測試（12/28 物件自己一個原生圖層）：空心、會發光的星形 —— 線條粗細不跟著放大，縮放途中要一直重畫 */

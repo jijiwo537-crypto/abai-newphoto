@@ -1113,15 +1113,15 @@ export function primeCardThumbs(cardSrc:string,lutList:{id:string;url:string}[],
 }
 
 /** 這一格縮圖：把來源縮成卡片大小之後才套效果，所以很快 */
-const makeCardThumb = (img: HTMLImageElement, fx: PhotoFx): HTMLCanvasElement | null => {
+const makeCardThumb = (img: HTMLImageElement, fx: PhotoFx, key = img.src): HTMLCanvasElement | null => {
   if (!img.naturalWidth) return null;
   const w = CARD_W * CARD_DPR, h = CARD_H * CARD_DPR;
   // 先等比例填滿卡片（object-cover），再把效果套在這張小圖上
-  let cut=cardSourceThumbCache.get(img.src);
+  let cut=cardSourceThumbCache.get(key);
   if(!cut){cut=document.createElement('canvas');cut.width=w;cut.height=h;
     drawCardCover(cut,img);
-    if(cardSourceThumbCache.size>=20){const key=cardSourceThumbCache.keys().next().value!;const old=cardSourceThumbCache.get(key)!;old.width=old.height=1;cardSourceThumbCache.delete(key);}
-    cardSourceThumbCache.set(img.src,cut);
+    if(cardSourceThumbCache.size>=20){const first=cardSourceThumbCache.keys().next().value!;const old=cardSourceThumbCache.get(first)!;old.width=old.height=1;cardSourceThumbCache.delete(first);}
+    cardSourceThumbCache.set(key,cut);
     dropBigPreviewImg(img);
   }
   return applyPhotoFx(cut, w, h, fx);
@@ -1156,14 +1156,14 @@ const CardThumb: React.FC<{ src: string; cacheKey: string; fx: PhotoFx; delay?: 
         let made: HTMLCanvasElement | null;
         if (cut0) made = applyPhotoFx(cut0, CARD_W * CARD_DPR, CARD_H * CARD_DPR, fx);
         else {
-          const img = getPreviewImg(previewSrc(src, 0));
+          const img = cardPhoto(src, previewSrc(src, 0));
           if (!img.complete || !img.naturalWidth) {
             const ready = () => { if (!dead) paint(); };
             img.addEventListener('load', ready, { once: true });
             if (img.decode) img.decode().then(ready).catch(() => {});
             return;
           }
-          made = makeCardThumb(img, fx);
+          made = makeCardThumb(img, fx, previewSrc(src, 0));
         }
         if (!made || !made.width || !made.height) return;
         putCardThumb(cacheKey,made);

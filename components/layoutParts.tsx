@@ -945,8 +945,8 @@ export const useImgIsAlpha = (src: string | undefined, hint?: boolean | null): b
     if (!src || now !== null) return;
     let alive = true;
     const im = new Image();
-    im.onload = () => { void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { alphaBySrc.set(src, sourceHasAlpha(im)); if (alive) bump(v => v + 1); }); };
-    im.onerror = () => { alphaBySrc.set(src, false); if (alive) bump(v => v + 1); };
+    im.onload = () => { void (im.decode ? im.decode() : Promise.resolve()).catch(() => {}).then(() => { alphaBySrc.set(src, sourceHasAlpha(im)); im.removeAttribute('src');/* 只拿來看有沒有透明：原圖解開的像素當場放 */ if (alive) bump(v => v + 1); }); };
+    im.onerror = () => { if (alphaBySrc.has(src)) return; alphaBySrc.set(src, false); if (alive) bump(v => v + 1); };
     im.src = src;
     return () => { alive = false; };
   }, [src, now]);

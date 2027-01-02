@@ -4220,7 +4220,7 @@ async function scenarioPro(run: string) {
               say(sum / n < 1 && big / n < .002, `留著的照片跟原圖畫的看不出差別（平均差 ${(sum / n).toFixed(2)}／255、明顯不同的點 ${(big / n * 100).toFixed(3)}%）`); }
             const add = await run(60, i => H().symbol('✦✿❀★♡'[i % 5], i)); await sleep(400); say(H().count() === 96 && Math.max(...add) < 130, `連續加 60 個符號：${tell(add)}（剛開始 ${(add.slice(5, 15).reduce((a, b) => a + b, 0) / 10).toFixed(1)}、最後 ${(add.slice(-10).reduce((a, b) => a + b, 0) / 10).toFixed(1)}；共 ${H().count()} 個）`);
             await sleep(1200); lines.push(`整張重畫：96 個物件 ${cost(7).toFixed(1)} 毫秒`); lines.push(`96 個時移動一個符號：${tell(await run(40, () => H().move(80, 1)))}`); H().pick(null); await sleep(900);
-            const before = H().ids().join(), Q = () => g.__abaiCollageQA; const un = await run(10, () => Q().undo()); await sleep(300); const less = H().ids().join() !== before || Q().hist().idx < Q().hist().n - 1; const re = await run(10, () => Q().redo()); await sleep(600);
+            const before = H().ids().join(), Q = () => g.__abaiCollageQA; const un = await run(10, () => Q().undo()); await sleep(300); const gone = H().blank(); const less = H().ids().join() !== before || Q().hist().idx < Q().hist().n - 1; const re = await run(10, () => Q().redo()); await sleep(600); await sleep(1500); { const held = g.__abaiTierHeld?.() ?? {}; say(gone === 0 && H().blank() === 0, `復原、重做後沒有照片變空白（復原後 ${gone}、重做後 ${H().blank()}）`); say((held.oldMB ?? 0) < 30, `換下來的舊照片有放掉（還留 ${held.oldMB}MB，要 30 以下；正在用的 ${held.mb}MB）`); }
             say(less && H().ids().join() === before, `復原十次、重做十次回到原樣：復原 ${tell(un)}；重做 ${tell(re)}`);
             /* 草稿：一個都不能少（關掉 App 再接回來靠的就是這份） */
             { const T = await import('./toolDraft'), t1 = performance.now(); let n = 0; for (let i = 0; i < 40 && n !== 96; i++) { await sleep(500); const d: any = await T.loadDraft().catch(() => null); n = d?.state?.objects?.length ?? 0; } say(n === 96, `草稿裡有 ${n} 個物件（要 96，${((performance.now() - t1) / 1000).toFixed(1)} 秒內存好）`); }
@@ -4233,6 +4233,32 @@ async function scenarioPro(run: string) {
               { const v = (a: Uint8ClampedArray) => { let s = [0, 0, 0, 0]; for (let i = 0; i < a.length; i++) s[i % 4] += a[i]; return s.map(x => Math.round(x / a.length * 4)).join(','); }; lines.push(`（平均色 預覽 ${v(want)}｜成品 ${v(got)}；預覽畫布 ${c.width}×${c.height}）`); await (await import('./nativeQAOver')).keepShot('heavy-export', { left: 0, top: 0, width: innerWidth, height: innerHeight }); }
               say(Math.abs(want.length - got.length) < 2000 && sum / n < 6 && big / n < .02 && sec < 60, `96 個物件匯出：${im.naturalWidth}×${im.naturalHeight}、${sec.toFixed(1)} 秒，跟預覽同一張畫面（縮小後平均差 ${(sum / n).toFixed(1)}／255、明顯不同 ${(big / n * 100).toFixed(2)}%）`); }
           } catch (e: any) { return { ok: false, detail: `出錯：${String(e?.message ?? e)}；` + lines.join('；') }; }
+          return { ok, detail: lines.join('；') };
+        } },
+        /* 1/2 手機抓到的真閃退：創意拼圖接回草稿時，36 張物件照片都整張原圖解開，網頁程序被收掉、重開再接回又被收掉，連續 11 次 */
+        { id: 'collageResume36', name: '創意拼圖 36 張照片：存成專案、再打開兩次，照片都在、復原不變空白、記憶體不爆', limitSec: 300, run: async (): Promise<StepOut> => {
+          const lines: string[] = []; let ok = true; const g = window as any, prior = g.__abaiQAExitAnswer, say = (good: boolean, t: string) => { if (!good) ok = false; lines.push(`${good ? '✓' : '✗'} ${t}`); };
+          const T = await import('./toolDraft'), old = new Set((await T.listEditableProjects()).map(p => p.id)); let made = '';
+          const H = () => g.__abaiCollageHeavy, home = () => waitFor(() => document.querySelector('[data-creative-stage]') ? null : findButton(TOOL_ENTRY.collage), 60000, '回到首頁');
+          const leave = async (how: string) => { g.__abaiQAExitAnswer = how; click(await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="返回主頁"]'), 8000, '返回')); await home(); await sleep(1500); };
+          const ready = () => (H()?.count() === 37 && H().missing() === 0 && H().blank() === 0) || null;
+          const look = () => { g.__abaiCollageRepaint?.(); const c = document.querySelector('[data-creative-stage] canvas') as HTMLCanvasElement, s = document.createElement('canvas'); s.width = s.height = 200; const x = s.getContext('2d', { willReadFrequently: true })!; x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, 200, 200); return x.getImageData(0, 0, 200, 200).data; };
+          try {
+            await creative(3); const png = await photos(1, { w: 2000, h: 2000, png: true }), fs = [...await photos(18), ...await photos(18), ...png]; await H().photos(fs); H().spread(); await sleep(3500); H().pick(null); await sleep(900);
+            const want = look(); await sleep(2500); await leave('save'); made = (await T.listEditableProjects()).find(p => !old.has(p.id))?.id || ''; if (!made) return { ok: false, detail: '沒有存成專案' };
+            for (let round = 1; round <= 2; round++) {
+              g.__abaiQANav('projects'); const card = await waitFor(() => document.querySelector<HTMLElement>(`[data-project-card$="${made}"] button`), 10000, '專案卡片'); await sleep(800);
+              let peak = 0, on = true; const watch = (async () => { while (on) { peak = Math.max(peak, heapTraceMB()); await sleep(40); } })(), t0 = performance.now();
+              click(card); await waitFor(ready, 40000, '接回後的照片'); const shown = performance.now() - t0; await sleep(5000); H().pick(null); await sleep(600); on = false; await watch;
+              say(!!ready(), `第 ${round} 次打開：37 個物件的照片都在（${(shown / 1000).toFixed(1)} 秒）`); say(shown < 10000, `第 ${round} 次打開：${(shown / 1000).toFixed(1)} 秒內全部出現（要 <10）`);
+              say(peak <= 700, `第 ${round} 次打開：照片等大塊記憶體最高 ${peak}MB（要 ≤700；以前約 1900MB 會閃退）`);
+              const got = look(); let sum = 0, big = 0; for (let i = 0; i < got.length; i += 4) { const d = Math.max(Math.abs(got[i] - want[i]), Math.abs(got[i + 1] - want[i + 1]), Math.abs(got[i + 2] - want[i + 2])); sum += d; if (d > 48) big++; }
+              say(sum / 40000 < 6 && big / 40000 < .02, `第 ${round} 次打開：畫面跟存之前一樣（平均差 ${(sum / 40000).toFixed(2)}、明顯不同 ${(big / 400).toFixed(2)}%）`);
+              H().move(3, 5); await sleep(900); g.__abaiCollageQA.undo(); await sleep(700); say(H().missing() === 0 && H().blank() === 0, `第 ${round} 次打開：改一下再復原到最初，沒有照片不見（不見 ${H().missing()}、空白 ${H().blank()}）`);
+              await leave(round === 1 ? 'save' : 'discard');
+            }
+          } catch (e: any) { ok = false; lines.push(`✗ 出錯：${String(e?.message ?? e)}`); }
+          finally { g.__abaiQAExitAnswer = prior; if (made) await T.removeEditableProject(made); }
           return { ok, detail: lines.join('；') };
         } },
         { id: 'layoutFontFirst', name: '剛加的新字型馬上存檔，跟字型全到之後存的一樣', limitSec: 180, run: async (): Promise<StepOut> => {
