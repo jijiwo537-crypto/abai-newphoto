@@ -41,6 +41,7 @@
 
 import { retireGl } from './glRetire';
 import { shrinkLod } from './videoFrameGL';
+import { LANCZOS, LANCZOS_COLUMN, LanczosRow } from './lanczosRow';
 import { videoStill } from './videoFirstFrame';
 import { FX_DEFS, fxActive, fxPassSource, FX_BLEND_FS, FX_VS, FX_REF, type FxDef } from './glEffects';
 import {bindLowfiLut} from './lowfiLut';
@@ -107,14 +108,17 @@ uniform vec4 uCrop;
 /* 縮小時跟沒有濾鏡的影片同一套（見 videoFrameGL）：uPx＝成品一個像素在原圖是多大（0＝沒有縮小，照原樣取） */
 uniform vec2 uPx;
 uniform float uLod;
+uniform vec4 uMid;
 in vec2 vUv;
 out vec4 fragColor;
-const float W[12]=float[12](-.0078,-.0637,-.0719,.1409,.5732,.9441,.9441,.5732,.1409,-.0719,-.0637,-.0078);
+${LANCZOS}
+${LANCZOS_COLUMN}
 
 void main() {
   vec2 uv = uCrop.xy + vUv * uCrop.zw;
   vec4 src = vec4(0.);
   if (uPx.x == 0.) src = textureLod(uImage, uv, 0.);
+  else if (uMid.w > 0.) src = clamp(column(uImage, uv.y, uPx.y, uMid), 0., 1.);
   else { float n=0.; for(int y=0;y<12;y++)for(int x=0;x<12;x++){float w=W[x]*W[y];src+=textureLod(uImage,uv+uPx*(vec2(x,y)-5.5)/3.,uLod)*w;n+=w;} src=clamp(src/n,0.,1.); }
   vec3 c = src.rgb;
   if (uHasLut) {
@@ -145,6 +149,7 @@ export class VideoGl {
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private imgTex: WebGLTexture;
+  private row: LanczosRow | null | undefined;
   private lutTex: WebGLTexture;
   private maskTex: WebGLTexture;
   private u: Record<string, WebGLUniformLocation | null> = {};
@@ -174,7 +179,7 @@ export class VideoGl {
                       lutTex: WebGLTexture, maskTex: WebGLTexture) {
     this.canvas = canvas; this.gl = gl; this.prog = prog;
     this.imgTex = imgTex; this.lutTex = lutTex; this.maskTex = maskTex;
-    for (const n of ['uScale', 'uOffset', 'uHasLut', 'uHasMask', 'uCrop', 'uPx', 'uLod']) {
+    for (const n of ['uScale', 'uOffset', 'uHasLut', 'uHasMask', 'uCrop', 'uPx', 'uLod', 'uMid']) {
       this.u[n] = gl.getUniformLocation(prog, n);
     }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; });
@@ -582,6 +587,10 @@ export class VideoGl {
       const sw = (still?.naturalWidth || video.videoWidth) * c.w, sh = (still?.naturalHeight || video.videoHeight) * c.h, small = Math.max(sw / W, sh / H) * over > 1.02, lod = small ? shrinkLod(Math.min(sw / W, sh / H) * over) : 0;
       if (lod > 0) gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lod > 0 ? gl.LINEAR_MIPMAP_NEAREST : gl.LINEAR);
+      /* 先橫的；開不了就著色器裡一次算完。做完 0 號貼圖是中間那張，下一格上傳前會再綁回 imgTex */
+      if (small && this.row === undefined) this.row = LanczosRow.open(gl);
+      const mid = small && !(globalThis as any).__abaiLanczosWhole ? this.row?.run(c.x, c.w, W, c.w * over / W, Math.max(1, (still?.naturalHeight || video.videoHeight) >> lod), lod) ?? null : null;
+      gl.useProgram(this.prog); gl.uniform4f(this.u.uMid, ...(mid ?? [0, 0, 0, 0] as const));
       gl.uniform2f(this.u.uPx, small ? c.w * over / W : 0, small ? c.h * over / H : 0); gl.uniform1f(this.u.uLod, lod);
       gl.viewport(0, 0, W, H);
       gl.clearColor(0, 0, 0, 0);
@@ -644,6 +653,7 @@ export class VideoGl {
            但畫面不會是空的）。空畫布＝看到底色＝閃一下，那才是最糟的結果。 */
         gl.useProgram(this.prog);
         gl.uniform1i(this.u.uHasMask, this.hasMask ? 1 : 0);
+        gl.uniform4f(this.u.uMid, 0, 0, 0, 0);
         gl.uniform2f(this.u.uPx, small ? c.w * over / W : 0, small ? c.h * over / H : 0);
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.imgTex);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -683,6 +693,7 @@ export class VideoGl {
       this.fbo = null;
       for (const p of this.fxProgs.values()) gl.deleteProgram(p);
       this.fxProgs.clear();
+      this.row?.close(); this.row = undefined;
       if (this.noiseTex) gl.deleteTexture(this.noiseTex);
       this.noiseTex = null;
     } catch { /* 收不掉算了 */ }

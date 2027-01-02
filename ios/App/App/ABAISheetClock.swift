@@ -97,7 +97,8 @@ final class ABAISheetClock: NSObject {
         }
         /* 只看到欄位、還沒看到頁面：再等一下（最多 80 毫秒），頁面沒有縮放（欄位高度不影響頁面）才用欄位的時間 */
         if let start, let go = ready, start.page || (!needPage && now > giveUp - 0.04) {
-            ready = nil; go(start.at)
+            /* 接上之後馬上送出去：新系統要等所有畫面更新的回呼跑完才一起送，頁面要是早一步送出，加號就會晚一格才動（1/2 實機量到第一格差 6～38 點） */
+            ready = nil; go(start.at); CATransaction.flush()
             #if DEBUG
             late = now - start.at
             pageLayer = start.layer

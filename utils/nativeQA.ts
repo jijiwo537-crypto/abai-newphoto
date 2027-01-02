@@ -6709,7 +6709,7 @@ async function scenarioPro(run: string) {
           judge(G.galleryRewarms > n0 && page[0]?.id !== top && ready === Math.min(G.FIRST_SCREEN, page.length), `存了新照片後：背景重新準備 ${G.galleryRewarms - n0} 次、第一張${page[0]?.id !== top ? '是新的' : '還是舊的'}、第一屏備好 ${ready} 張`);
           await press('剛存完新照片就點工具'); await shut(); }
       } catch (e: any) { judge(false, `出錯：${String(e?.message ?? e)}`); }
-      finally { await quiet(false); await shut().catch(() => null); await backHome(); await sleep(800); }
+      finally { await sleep(2200); /* 相簿關上 2 秒後才放縮圖，等它放完再量記憶體 */ await quiet(false); await shut().catch(() => null); await backHome(); await sleep(800); }
       return { ok, detail: out.join('；') };
     } },
     /* 只量、不判過不過：三支影片一起播時，手機上哪一種拿影格的方法最快（決定下一步怎麼改） */
