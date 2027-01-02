@@ -7231,12 +7231,12 @@ async function scenarioPro(run: string) {
     }
     note(`錄螢幕：${(window as any).__abaiHostRec ? '改由 Mac 截真螢幕，手機不用按（閃一下抓不到）' : 'Mac 截圖模式沒開成'}`);
   } else if (realAsked || steps.slice(st.idx % steps.length).some(x => REC_ITEMS.test(x.id))) {
-    note('要錄真正的螢幕：請在手機上按「錄製螢幕」（整輪只問這一次，最多等 2 分鐘）');
+    note('要錄真正的螢幕：請在手機上按「錄製螢幕」（整輪只問這一次，最多等 20 分鐘）');
     const qr = await nativePlugin<any>('ABAIQA').catch(() => null);
-    const r = await Promise.race([Promise.resolve(qr?.recStart?.({})).catch((e: unknown) => ({ ok: false, why: String(e) })), sleep(120000).then(() => null)]) as { ok?: boolean; why?: string } | null;
+    const r = await Promise.race([Promise.resolve(qr?.recStart?.({})).catch((e: unknown) => ({ ok: false, why: String(e) })), sleep(1200000).then(() => null)]) as { ok?: boolean; why?: string } | null;
     if (r?.ok) { await Promise.race([Promise.resolve(qr.recStop({ label: 'ask', keep: true })).catch(() => null), sleep(8000)]); note('錄螢幕：已允許');
       if (realAsked) { (window as any).__abaiReal = !!(await Promise.race([Promise.resolve(qr.recStart({ quiet: true, keepOld: true })).catch(() => null), sleep(8000).then(() => null)]))?.ok; note(`真螢幕模式：${(window as any).__abaiReal ? '開始（清晰度、位置用真螢幕量；跟手只記錄）' : '沒開成，照舊用系統快照'}`); } }
-    else { recDenied = true; note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '2 分鐘內沒人按'}），要錄影的項目會標成沒測到`); }
+    else { recDenied = true; note(`錄螢幕：沒有開成（${r ? r.why || '沒有允許' : '20 分鐘內沒人按'}），要錄影的項目會標成沒測到`); }
   }
   (window as any).__abaiQAOldSave = true;
   for (; st.idx < total; st.idx++) {
