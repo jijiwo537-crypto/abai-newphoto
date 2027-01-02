@@ -33,3 +33,7 @@ test('每一頁的背景色、底紋，每一種東西的動畫設定：打開�
   const d = readTemplate(packTemplate(a));
   assert.deepEqual(d.pages.map(p => [p.bgColor, p.pattern]), a.pages.map(p => [p.bgColor, p.pattern])); assert.deepEqual(d.pages[0].layouts[0].mo, a.pages[0].layouts[0].mo); assert.deepEqual(d.floatingImages.map(f => f.mo), a.floatingImages.map(f => f.mo)); assert.deepEqual(d.floatingImages.map(f => f.id), a.floatingImages.map(f => f.id));
 });
+test('App 完全關著時點範本：場景入口要把檔案和連結都交出去；網頁重來不會重開同一份', () => {
+  const scene = fs.readFileSync('ios/App/App/SceneDelegate.swift', 'utf8'), app = fs.readFileSync('App.tsx', 'utf8');
+  assert.match(scene, /willConnectTo[\s\S]*connectionOptions\.urlContexts[\s\S]*connectionOptions\.userActivities/); assert.match(app, /if \(first !== taken\) void fromFile\(first\)/);
+});

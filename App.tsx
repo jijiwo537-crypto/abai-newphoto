@@ -834,9 +834,10 @@ const App: React.FC = () => {
     let sub: { remove(): Promise<void> } | undefined, gone = false, last = '';
     if (isNative()) void (async () => {
       const [{ App: Shell }, { Filesystem, Encoding }] = await Promise.all([import('@capacitor/app'), import('@capacitor/filesystem')]);
+      const TAKEN = 'abai-template-taken';
       const fromFile = async (url?: string) => {
         if (!url || url === last || !/^file:.*\.abaitemplate$/i.test(url)) return;
-        last = url;
+        last = url; try { sessionStorage.setItem(TAKEN, url); } catch { /* 無 */ }
         try {
           const size = (await Filesystem.stat({ path: url })).size; if (size > 4 * 1024 * 1024) throw new Error('template-too-big');
           const { data } = await Filesystem.readFile({ path: url, encoding: Encoding.UTF8 }); take(String(data));
@@ -844,7 +845,9 @@ const App: React.FC = () => {
         finally { last = ''; if (/\/Documents\/Inbox\//.test(url)) void Filesystem.deleteFile({ path: url }).catch(() => {}); }   // 系統放進 App 的那份副本，讀完就刪
       };
       const s = await Shell.addListener('appUrlOpen', ({ url }) => void fromFile(url)); if (gone) { void s.remove(); return; } sub = s;
-      void fromFile((await Shell.getLaunchUrl())?.url);
+      /* 原生會一直記著最後那個網址：網頁被系統收掉重來時不能再打開一次（同一次開 App 已經拿過的就不拿） */
+      const first = (await Shell.getLaunchUrl())?.url; let taken: string | null = null; try { taken = sessionStorage.getItem(TAKEN); } catch { /* 無 */ }
+      if (first !== taken) void fromFile(first);
     })();
     return () => { gone = true; window.removeEventListener('abai:open-template', onText); void sub?.remove(); };
   }, []);

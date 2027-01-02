@@ -8048,6 +8048,29 @@ export async function runNativeQA(forced?: string) {
     return;
   }
 
+  /* 1/2：ABAI 完全關著時點範本檔 → 打開 ABAI 並直接進到那份拼圖。電腦用「關掉再帶檔案網址打開」重現，測完只刪這次新增的那一份 */
+  if (scenario === 'templatecold') {
+    const say = (ok: boolean, m: string) => log(`${ok ? '✅' : '❌'} 冷啟動開範本：${m}`), box = () => (window as any).__abaiLayoutQA, t0 = performance.now();
+    if (sessionStorage.getItem('abai-qa-cold2')) {   // 第二段：同一次開 App、網頁重新載入 → 不能再打開一次同一份範本
+      sessionStorage.removeItem('abai-qa-cold2'); let again = false; while (performance.now() - t0 < 8000) { if (box()?.floats?.().length) { again = true; break; } await sleep(50); }
+      say(!again, '網頁重新載入後不會又打開一次'); const { Filesystem, Directory } = await import('@capacitor/filesystem'); await Filesystem.deleteFile({ path: 'qa-cold.abaitemplate', directory: Directory.Documents }).catch(() => {});
+      log('冷啟動開範本 結束'); return;
+    }
+    try {
+      const url = (await (await import('@capacitor/app')).App.getLaunchUrl())?.url ?? ''; { const { Filesystem, Directory } = await import('@capacitor/filesystem'), here = (await Filesystem.getUri({ path: 'qa-cold.abaitemplate', directory: Directory.Documents })).uri; if (!url) { log(`範本位置 ${here}`); return; } if (url !== here) log(`⚠ 資料夾換了位置：${here}`); }   // 每次重裝資料夾位置會變，電腦先不帶檔案開一次問位置
+      say(/\.abaitemplate$/i.test(url), 'iOS 帶著範本檔把 ABAI 叫起來');
+      let n = 0; while (performance.now() - t0 < 30000) { n = box()?.floats?.().length ?? 0; if (n) break; await sleep(50); }
+      say(n > 0, `自動進到拼圖，${n} 個物件；開 App 後 ${Math.round(performance.now())} 毫秒`);
+      await sleep(3000); const f = box()?.floats?.() ?? [], slots = f.filter((v: any) => v.slot);
+      say(slots.length > 0, `空格子 ${slots.length} 個`); say(typeof (window as any).__abaiQAResume !== 'function', '沒有同時跳出「要繼續上次的編輯嗎」擋在上面');
+      const { listLayoutProjects, deleteLayoutProject } = await import('./collageDraft'), born = Date.now() - performance.now(), mine = (await listLayoutProjects()).filter(v => v.at >= born);
+      (window as any).__abaiQAExitAnswer = 'discard'; await backHome(); await sleep(1200);
+      const left = (await listLayoutProjects()).filter(v => mine.some(m => m.id === v.id));
+      if (mine.length === 1) { if (left.length) await deleteLayoutProject(mine[0].id); say(!(await listLayoutProjects()).some(v => v.id === mine[0].id), '只多了一份新的拼圖，測完已刪掉'); } else say(false, `新增了 ${mine.length} 份，沒有刪`);
+    } catch (e) { say(false, String(e)); }
+    await sleep(1500); sessionStorage.setItem('abai-qa-cold2', '1'); location.reload(); return;
+  }
+
   /* 閃退時要知道「當時誰佔了記憶體」：GPU 貼圖記帳＋畫布用量，每 0.25 秒送給原生（見 utils/qaGpuTrace）。
      紀錄裡「被關掉前最後回報」就會帶著這一段，一次測試就能定位，不必為了找位置再跑一次 */
   try {
