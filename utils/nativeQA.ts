@@ -8061,8 +8061,8 @@ export async function runNativeQA(forced?: string) {
       say(/\.abaitemplate$/i.test(url), 'iOS 帶著範本檔把 ABAI 叫起來');
       let n = 0; while (performance.now() - t0 < 30000) { n = box()?.floats?.().length ?? 0; if (n) break; await sleep(50); }
       say(n > 0, `自動進到拼圖，${n} 個物件；開 App 後 ${Math.round(performance.now())} 毫秒`);
-      await sleep(3000); const f = box()?.floats?.() ?? [], slots = f.filter((v: any) => v.slot);
-      say(slots.length > 0, `空格子 ${slots.length} 個`); say(typeof (window as any).__abaiQAResume !== 'function', '沒有同時跳出「要繼續上次的編輯嗎」擋在上面');
+      await sleep(3000); const f = box()?.floats?.() ?? [], slots = f.filter((_: any, i: number) => box().photo(i).slot);
+      say(slots.length === 2, `空格子（要 2 個） ${slots.length} 個`); say(typeof (window as any).__abaiQAResume !== 'function', '沒有同時跳出「要繼續上次的編輯嗎」擋在上面');
       const { listLayoutProjects, deleteLayoutProject } = await import('./collageDraft'), born = Date.now() - performance.now(), mine = (await listLayoutProjects()).filter(v => v.at >= born);
       (window as any).__abaiQAExitAnswer = 'discard'; await backHome(); await sleep(1200);
       const left = (await listLayoutProjects()).filter(v => mine.some(m => m.id === v.id));

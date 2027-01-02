@@ -1189,7 +1189,7 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// 這次開 App 已經交出過情境了嗎：網頁程序被 iOS 關掉、自己重新載入後又來問，就不要再從頭跑一次
     /// （以前會一直從頭重跑、一直被關掉，看起來像無限循環）
-    private static var answered = false
+    private static var answered = false, coldAgain = false
 
     @objc func scenario(_ call: CAPPluginCall) {
         let s = Self.scenarioName
@@ -1199,6 +1199,8 @@ public class QAPlugin: CAPPlugin, CAPBridgedPlugin {
             StabilityPlugin.write("⚠️ 專業測試中：網頁程序被 iOS 關掉後重新載入，接著做下一項")
             call.resolve(["scenario": s]); return
         }
+        /* 冷啟動範本自己會重新載入網頁一次（驗「不會重開同一份」）：只多交這一次 */
+        if s == "templatecold" && Self.answered && !Self.coldAgain { Self.coldAgain = true; call.resolve(["scenario": s]); return }
         if !s.isEmpty && Self.answered {
             Self.write("web asked again after a reload: not restarting \(s)")
             StabilityPlugin.write("⚠️ 自動測試中斷：網頁程序被 iOS 關掉了（上面那一行「開始」就是當時在做的那一項），不從頭重跑")
