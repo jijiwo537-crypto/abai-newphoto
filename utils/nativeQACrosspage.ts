@@ -506,7 +506,7 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
       fire('touchend', end.x, end.y, false); await k.sleep(300); r.say(!api().guideCount(), '放手後對齊線收掉');
       return r.out();
     } },
-    { id: 'crossSeamGuide', limitSec: 150, name: '跨頁拼圖：對齊線碰到兩頁的分割線時整條移到旁邊，虛線完整露出來（原生、網頁一樣）；照片照樣吸在原本的位置', run: async () => {
+    { id: 'crossSeamGuide', limitSec: 150, name: '跨頁拼圖：對齊線碰到兩頁的分割線時整條移到旁邊；物件中心對齊分割線時虛線在分割線正中間、疊在上面（原生、網頁一樣）；照片照樣吸在原本的位置', run: async () => {
       const r = report(), qa = await nativePlugin<any>('ABAIQA').catch(() => null), sg = await nativePlugin<any>('ABAICrossStage').catch(() => null); if (!qa?.screenGrab || !sg?.qaFingers) return { ok: false, detail: '這台沒有截圖接口' };
       await start(2); if (api().pages() < 2) api().pageAction(0, 'right'); await wait(() => all('[data-page-id]').length > 1); await k.sleep(900); const W = api().previewW, H = api().previewH, view = one('[data-grid-preview-viewport]')!, w = W * .4, h = W * .3, y = H * .5; if (all('[data-page-id]').length < 2) return { ok: false, detail: '✗ 沒有兩頁' };
       const { pick } = liftRig(r, qa, sg), d = window.devicePixelRatio || 3, seamX = () => all('[data-page-id]')[1].getBoundingClientRect().left, per = () => all('[data-page-id]')[1].getBoundingClientRect().width / W;
@@ -523,8 +523,8 @@ export function crosspageSteps(k: Kit): { id: string; name: string; run(): Promi
           const native = by === '原生', go = (to - from) * per(); if (native) await sg.qaFingers({ pts: [[x0, y0]] }); fire('touchstart', x0); if (native) await wait(() => api().stage().holding, 600); const holding = api().stage().holding;
           for (let i = 1; i <= 24; i++) { const x = x0 + go * i / 24; if (native) await sg.qaFingers({ pts: [[x, y0]] }); fire('touchmove', x); await frame(); await k.sleep(12); } await k.sleep(300);
           const lift = native ? (await sg.stats()).lift : null, s = await strip(); if (native) await sg.qaFingers({ off: true }); fire('touchend', x0 + go, false); await k.sleep(700);
-          const n = s.blue.length, lo = s.blue[0] ?? 0, hi = (s.blue[n - 1] ?? 0) + 1, side = name === '右頁的照片' ? 1 : -1, half = Math.max(1, Math.round(1.3 * d)) / d / 2 * s.px, clear = side > 0 ? lo - (s.seam + half) : (s.seam - half) - hi, x1 = api().floats()[0].x;
-          r.say(holding === native && n >= 4 && n <= 6 && hi - lo === n && clear > -.6 && clear < 3.5, `${name}（${by}）：虛線 ${n} 像素寬、在分割線${lo > s.seam ? '右' : '左'}邊、離分割線 ${clear.toFixed(1)} 像素${holding === native ? '' : `（接手的不對：${api().stage().liftWhy}）`}`);
+          const n = s.blue.length, lo = s.blue[0] ?? 0, hi = (s.blue[n - 1] ?? 0) + 1, mid = name === '騎在線上的照片', side = name === '右頁的照片' ? 1 : -1, half = Math.max(1, Math.round(1.3 * d)) / d / 2 * s.px, clear = side > 0 ? lo - (s.seam + half) : (s.seam - half) - hi, x1 = api().floats()[0].x;
+          r.say(holding === native && n >= 4 && n <= 6 && hi - lo === n && (mid ? Math.abs((lo + hi) / 2 - s.seam) <= 1 : clear > -.6 && clear < 3.5), `${name}（${by}）：虛線 ${n} 像素寬、${mid ? `中心離分割線中心 ${((lo + hi) / 2 - s.seam).toFixed(1)} 像素` : `在分割線${lo > s.seam ? '右' : '左'}邊、離分割線 ${clear.toFixed(1)} 像素`}${holding === native ? '' : `（接手的不對：${api().stage().liftWhy}）`}`);
           r.say(Math.abs(x1 - to) < .35, `${name}（${by}）：照片吸在原本的位置（差 ${(x1 - to).toFixed(2)}${lift && Math.abs(x1 - to) >= .35 ? `；原生 ${JSON.stringify(lift)}、沒寫回 ${api().stage().lost.join('、') || '無'}、保險 ${api().stage().stuck}` : ''}）`);
           r.say(!api().stage().lost.length, `${name}（${by}）：慢慢拖到一半沒有被長按互換搶走${api().stage().lost.length ? `（${api().stage().lost.join('、')}）` : ''}`);
           const o = outcome[name]; if (o && n) r.say(Math.abs(o[0] - (lo - s.seam)) <= 1.2, `${name}：原生跟網頁畫在同一個地方（差 ${(o[0] - (lo - s.seam)).toFixed(1)} 像素）`); else outcome[name] = [lo - s.seam];
@@ -1498,7 +1498,8 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       const r = report(), box = (f: any) => ['x', 'y', 'width', 'height', 'scale', 'rotation'].map(n => +Number(f[n]).toFixed(3)).join();
       await start(3); await k.sleep(800); api().addPage(); await k.sleep(1000); const W = api().previewW, H = api().previewH;
       api().placeFloats([{ i: 0, x: W * .08, y: H * .06, width: W * .5, height: W * .375 }, { i: 1, x: W * .75, y: H * .4, width: W * .5, height: W * .4 }, { i: 2, x: W * 1.3, y: H * .1, width: W * .3, height: W * .5 }]); await k.sleep(400);
-      api().styleFloat(0, { rotation: 12, imgRadius: 20, imgStrokeWidth: 4, imgStrokeColor: '#ff5577', fx: { contrast: 25 } }); api().addText({ text: '範本文字', x: W * .2, y: H * .7 }); await k.sleep(900); api().deselect(); await k.sleep(400);
+      api().styleFloat(0, { rotation: 12, imgRadius: 20, imgStrokeWidth: 4, imgStrokeColor: '#ff5577', fx: { contrast: 25 } }); api().addText({ text: '範本文字', x: W * .2, y: H * .7 }); await k.sleep(900); { const mo = { in: 'fade', dur: .8, delay: 0, idle: 'float', amp: 60, speed: 50 }; for (let i = 0; i < 4; i++) api().styleFloat(i, { mo: { ...mo, idle: i === 3 ? 'wobble' : 'float' } }); api().paintPage(0, '#ffd6e0'); api().paintPage(1, '#2a6f5b'); } await k.sleep(400); api().deselect(); await k.sleep(400);
+      const looks = () => JSON.stringify([api().pageColors(), api().floats().map((_: any, i: number) => api().photo(i).mo)]), look0 = looks();
       const before = api().floats(), had = before.map((_: any, i: number) => api().photo(i)), full = { left: 0, top: 0, width: innerWidth, height: innerHeight }; await keepShot('template-a', full);
       const t0 = performance.now(), text: string = await api().template(), ms = performance.now() - t0; r.say(!/blob:|data:|file:|_capacitor_file_|idb:|\.jpe?g|\.heic/i.test(text) && text.length < 30000, `範本 ${(text.length / 1024).toFixed(1)}KB、做了 ${ms.toFixed(0)} 毫秒，裡面沒有照片、檔名、路徑`);
       r.say(had.every((f: any, i: number) => api().photo(i).src === f.src), '做範本不會動到原作');
@@ -1507,6 +1508,8 @@ const { TEMPLATE_MAP } = await import('./layoutTemplates'), at = TEMPLATE_MAP[4]
       r.say(await wait(() => !!api() && api().floats().length === before.length, 12000), '主頁收到範本：自動打開成一份新的拼圖'); await k.settle(); await k.sleep(1500);
       const after = api().floats(), now = after.map((_: any, i: number) => api().photo(i));
       r.say(api().pages() === 2 && after.every((f: any, i: number) => box(f) === box(before[i])), `每一個的位置、大小、角度跟原作一模一樣（${after.length} 個）`);
+      r.say(looks() === look0, `背景色、每個物件的動畫跟原作一樣（${api().pageColors().join('、')}）`);
+      { const im = new Image(), c = document.createElement('canvas'); im.src = now[0].src; await im.decode(); c.width = c.height = 1; const g = c.getContext('2d')!; g.drawImage(im, 4, 4, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; r.say(d[0] === 18 && d[1] === 18 && d[2] === 18, `空格子的底色跟空佈局格一樣（${d[0]},${d[1]},${d[2]}）`); }
       r.say(now.slice(0, 3).every((f: any) => f.slot && f.src) && !now[3].slot && now[3].text === '範本文字', '照片都變成空格子，文字還在'); r.say(now[0].imgRadius === 20 && now[0].imgStrokeWidth === 4 && !now[0].fx && now[0].slotFx?.contrast === 25, '圓角、外框留著；濾鏡先收著'); await keepShot('template-b', full);
       /* 點空格子：下排只有「替換」 */
       const pick = async (i: number) => { api().deselect(); await k.sleep(300); const id = after[i].id, q = one(`[data-floating-id="${id}"]`)!.getBoundingClientRect(); await k.tapAt(q.left + q.width * .5, q.top + q.height * .5); await k.sleep(700); return api().selected() === id; };

@@ -70,11 +70,13 @@ export const readTemplate = (text: string): Layout => {
   return strip(d);
 };
 
+/** 空的佈局格的底色（LayoutPhotoSurface 真正畫在畫面上的那個顏色） */
+export const EMPTY_CELL = '#121212';
 /** 空格子的樣子：跟空的佈局格一樣（深灰底、正中間一個加號） */
 export const slotPicture = async (f: Pick<Slot, 'width' | 'height' | 'scale'>): Promise<string> => {
   const w = f.width * f.scale, h = f.height * f.scale, k = Math.min(3, 1200 / Math.max(w, h)), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-  const g = c.getContext('2d')!; g.fillStyle = '#0a0a0a'; g.fillRect(0, 0, c.width, c.height);
+  const g = c.getContext('2d')!; g.fillStyle = EMPTY_CELL; g.fillRect(0, 0, c.width, c.height);
   const { emptyPromptFit } = await import('./layoutLogic'), s = emptyPromptFit(w, h) * k; g.translate(c.width / 2, c.height / 2); g.scale(s, s); g.fillStyle = 'rgba(255,255,255,.2)';
   g.fill(new Path2D('M-1.1-12H1.1V-1.1H12V1.1H1.1V12H-1.1V1.1H-12V-1.1H-1.1Z'));
   const blob = await new Promise<Blob | null>(ok => c.toBlob(ok, 'image/png')); c.width = c.height = 1;

@@ -4310,6 +4310,15 @@ const MAX_DOCUMENT_IMPORT = 25;
 /** 頁面底到工作區底至少要留的高度：間距 15＋按鈕 28＋離工具列 6 */
 const PAGE_BTN_ROOM = 49;
 
+/** 分割線停著時對齊到哪幾個實體像素：X0＝最左邊那個、off＝畫布在螢幕上的起點（實體像素）、q＝一個實體像素是幾個畫布像素（場景有超取樣，通常 1.5）。
+    線的兩邊還要剛好落在畫布的整數像素上，不然畫布裡先被抗鋸齒成半透明、合成時又混一次，就變成每隔幾格一次的柔邊：
+    在最近的幾個實體像素位置裡挑兩種格子都對得上的那個（差不到一個實體像素，看不出位移） */
+const seamPixels = (ctx: CanvasRenderingContext2D, m: DOMMatrix, centre: number, k: number, dpr: number, devW: number) => {
+  const q = m.a / k / dpr, off = Number(ctx.canvas.dataset.deviceLeft) || 0, cx = off + (m.a * centre + m.e) / q, r0 = Math.round(cx - devW / 2);
+  const fits = (X: number) => [X, X + devW].every(v => { const c = (v - off) * q; return Math.abs(c - Math.round(c)) < .02; });
+  return { X0: [r0, r0 + 1, r0 - 1].find(fits) ?? r0, off, q };
+};
+
 /** 預先建立文字頁用的假文字（只在看不見的地方用一次） */
 const WARM_TEXT = { id: 'warm-text', src: '', x: 0, y: 0, width: 200, height: 96, scale: 1, rotation: 0, text: 'Aa', fontFamily: DEFAULT_FONT, fontSize: 20, color: '#1C1C1C', bold: false, italic: false, letterSpacing: 0, strokeColor: '#000000', glow: 0, glowColor: '#FFFFFF' } as unknown as FloatingImage;
 /** 工作區往上多伸多少：標題列 56 點＋狀態列 */
@@ -4657,7 +4666,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       return true;
     }).map(g => (g.type === 'horizontal' && pr && g.x0 == null)
       ? { ...g, x0: pr.left, x1: pr.right }
-      : g.type === 'vertical' && centerX != null ? { ...g, cx: centerX > g.coord + .75 ? g.coord + 1 : g.coord - 1 } : g);   // 只記在哪一邊，拖動時不會每一格都不同
+      : g.type === 'vertical' && centerX != null ? { ...g, cx: centerX > g.coord + .75 ? g.coord + 1 : centerX < g.coord - .75 ? g.coord - 1 : g.coord } : g);   // 只記在哪一邊，拖動時不會每一格都不同
   };
 
   /**
@@ -7749,15 +7758,7 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
              線會一次跳兩個像素、照片卻平順走，看起來就是分割線在抖。停下來才對齊成最銳利。 */
           const moving = !!(kAnimRef.current || sheetMoving() || canvasZoomRef.current || zoomSpringRef.current || crossScrollFrame.current);
           if (!moving && Math.abs(m.b) < 1e-9 && Math.abs(m.c) < 1e-9 && m.a > 0) {
-            const q = m.a / k / dpr;               // 畫布像素／實體像素（場景有超取樣）
-            const off = Number(ctx.canvas.dataset.deviceLeft) || 0;  // 畫布在螢幕上的起點（實體像素）
-            const cx = off + (m.a * (x + width / 2) + m.e) / q;     // 線中心，螢幕實體像素
-            /* 場景畫布有超取樣（一個實體像素＝q 個畫布像素，通常 1.5）：線的兩邊還要剛好落在畫布的整數像素上，
-               不然畫布裡先被抗鋸齒成半透明、合成時又混一次，就變成每隔幾格一次的柔邊。
-               在最近的幾個實體像素位置裡挑兩種格子都對得上的那個（差不到一個實體像素，看不出位移）。 */
-            const r0 = Math.round(cx - devW / 2);
-            const fits = (X: number) => [X, X + devW].every(v => { const c = (v - off) * q; return Math.abs(c - Math.round(c)) < .02; });
-            const X0 = [r0, r0 + 1, r0 - 1].find(fits) ?? r0;
+            const { X0, off, q } = seamPixels(ctx, m, x + width / 2, k, dpr, devW);
             ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
             const top = m.d * y + m.f, bottom = m.d * (y + h) + m.f;
             ctx.fillRect((X0 - off) * q, top, devW * q, bottom - top);
@@ -7815,13 +7816,18 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
         const width = 1.6 / k;
         const totalWidth = pages.length * previewW, dpr = Math.max(1, window.devicePixelRatio || 1);
         const seams = pages.slice(1).map((_, i) => (i + 1) * previewW), seamW = Math.max(1, Math.round(1.3 * dpr)) / dpr / k;
+        /* 疊在分割線上的虛線：中心對準分割線真正畫出來的那幾個像素（分割線停下來時有對齊像素格） */
+        const onSeam = (c: CanvasRenderingContext2D, at: number) => {
+          const m = c.getTransform(); if (!seams.includes(at) || m.a <= 0 || Math.abs(m.b) > 1e-9 || Math.abs(m.c) > 1e-9) return at;
+          const devW = Math.max(1, Math.round(1.3 * dpr)), { X0, off, q } = seamPixels(c, m, at, k, dpr, devW); return ((X0 + devW / 2 - off) * q - m.e) / m.a;
+        };
         let bounds: SceneBounds = { x: 0, y: 0, width: 0, height: 0 };
         ctx.strokeStyle = '#3b82f6';ctx.lineWidth=width;
         ctx.setLineDash([6/k,5/k]);ctx.lineDashOffset=-(performance.now()*.018%11)/k;
         for (const guide of activeGuidelines) {
           const vertical = guide.type === 'vertical';
           const x = vertical
-            ? Math.max(0, Math.min(totalWidth - width, guideBeside(guide.coord, seams, guide.cx ?? guide.coord, seamW, width, 1 / dpr / k) - width / 2))
+            ? Math.max(0, Math.min(totalWidth - width, onSeam(ctx, guideBeside(guide.coord, seams, guide.cx ?? guide.coord, seamW, width, 1 / dpr / k)) - width / 2))
             : guide.x0 ?? 0;
           const y = vertical ? 0 : Math.max(0, Math.min(previewH - width, guide.coord - width / 2));
           const w = vertical ? width : (guide.x1 ?? totalWidth) - x;
@@ -13088,6 +13094,8 @@ export const GridLayoutTool: React.FC<GridLayoutToolProps> = ({ histKey, onHome,
       photo: (i: number) => { const { file, ...rest } = (floatingImages[i] ?? {}) as any; return rest; },
       /* 僅供專業測試：這一份做成範本的內容 */
       template: () => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); return templateFile(latestDraftRef.current).text(); },
+      pageColors: () => pages.map(p => p.bgColor),
+      paintPage: (i: number, bgColor: string) => { if (typeof (window as any).__abaiQAFiles !== 'function') throw Error('僅限專業測試'); setPages(ps => ps.map((p, n) => n === i ? { ...p, bgColor } : p)); },
       selected: () => selectedFloatingId,
       deselect: () => crossDeselect(),
       /* 僅供專業測試：原生縮放那一層的狀態 */
